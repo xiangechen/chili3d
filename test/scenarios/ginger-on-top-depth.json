@@ -1,0 +1,28 @@
+{
+    "//": "Self-depth of on-top surfaces: the engine used to pin all on-top facets at z = w (NDC depth always 1), so at equal depth draw order decided what remained - the fillet command's value arrow (cone + cylinder) broke into patches. On-top surfaces now compress their own depth into a small span just before the near plane ([1-delta, 1]), preserving relative depth within and between objects. Assertions: both on-top quads are drawn behind the box (without on-top they would be occluded by the box); the near red one is drawn first and the far blue one second - by draw order blue would win, by depth red should win; the center pixel must be red with no blue. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, '置顶深度回归盒体'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '遮体', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 40, 40, 40) }); document.modelManager.addNode(node); transaction.commit(); view.cameraController.lookAt(new core.XYZ(0, -300, 0), core.XYZ.zero, new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); const quad = (y, color) => ({ position: new Float32Array([-50, y, -50, 50, y, -50, 50, y, 50, -50, y, 50]), normal: new Float32Array([0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0]), uv: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), index: new Uint32Array([0, 1, 2, 0, 2, 3]), color }); document.visual.context.displayMesh([quad(25, 0xff0000)], { meshOpacity: 1, onTop: true, unlit: true }); document.visual.context.displayMesh([quad(35, 0x0000ff)], { meshOpacity: 1, onTop: true, unlit: true }); view.update(); await view.whenReady(); const restore = view.beginImageCapture(400, 400); try { view.update(); await view.whenReady(); const image = await createImageBitmap(await (await fetch(view.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(400, 400); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const screen = view.cameraController.worldToScreen(core.XYZ.zero, 400, 400); const px = Math.round(screen.x); const py = Math.round(screen.y); const data = context.getImageData(px - 3, py - 3, 7, 7).data; let red = 0; let blue = 0; for (let i = 0; i < data.length; i += 4) { if (data[i] > 120 && data[i + 2] < 80) red++; else if (data[i + 2] > 120 && data[i] < 80) blue++; } const errors = globalThis.__errors.filter((message) => /Ginger|pick|不支持|does not support/.test(message)); const failure = { px, py, red, blue, errors }; if (blue > 0) throw new Error('the on-top quad is colored by draw order rather than depth: ' + JSON.stringify(failure)); if (red < 40) throw new Error('the nearer on-top quad did not cover the center (or was hidden by the box): ' + JSON.stringify(failure)); if (errors.length > 0) throw new Error('the on-top depth check reported errors: ' + JSON.stringify(failure)); return failure; } finally { restore(); } })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-on-top-depth",
+            "settle": false
+        }
+    ]
+}

@@ -65,8 +65,8 @@ export class SnapLengthAtPlaneHandler extends SnapEventHandler<SnapLengthAtPlane
         super(document, controller, [objectSnap, trackingSnap, planeSnap], lengthData);
     }
 
-    protected override setSnaped(view: IView, event: PointerEvent): void {
-        super.setSnaped(view, event);
+    protected override async setSnaped(view: IView, event: PointerEvent): Promise<void> {
+        await super.setSnaped(view, event);
         this.updateWorkplane();
     }
 

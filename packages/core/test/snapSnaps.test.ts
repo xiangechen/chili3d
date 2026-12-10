@@ -30,9 +30,39 @@ function createSnapTestView(overrides?: Partial<IView>): IView {
 // ============================================================================
 
 describe("AxisSnap", () => {
-    // Use unitY to avoid being parallel to the "right" vector
     const point = XYZ.zero;
     const direction = XYZ.unitY;
+
+    test("snaps an axis parallel to the screen right vector (the X axis)", () => {
+        const view = createSnapTestView();
+        // up Y × direction Z = X, so an X axis lies exactly along the screen right vector
+        const snap = new AxisSnap(XYZ.zero, XYZ.unitX);
+
+        const result = snap.snap(createMouseAndDetected(view, { mx: 450, my: 300 }));
+
+        expect(result).not.toBeUndefined();
+        expect(result!.type).toBe("axis");
+        expect(result!.point?.x).toBeCloseTo(50, 5);
+        expect(result!.point?.y).toBeCloseTo(0, 5);
+        expect(result!.point?.z).toBeCloseTo(0, 5);
+    });
+
+    test("snaps the front view's X axis, which lies along the screen right vector", () => {
+        const view = createMockView({
+            up: () => XYZ.unitZ,
+            direction: () => XYZ.unitY.reverse(),
+            rayAt: () => new Ray({ point: new XYZ({ x: 100, y: 40, z: 0 }), direction: XYZ.unitY.reverse() }),
+        });
+        const snap = new AxisSnap(XYZ.zero, XYZ.unitX);
+
+        const result = snap.snap(createMouseAndDetected(view, { mx: 500, my: 300 }));
+
+        expect(result).not.toBeUndefined();
+        expect(result!.type).toBe("axis");
+        expect(result!.point?.x).toBeCloseTo(100, 5);
+        expect(result!.point?.y).toBeCloseTo(0, 5);
+        expect(result!.point?.z).toBeCloseTo(0, 5);
+    });
 
     test("should be created with point and direction", () => {
         const snap = new AxisSnap(point, direction);
@@ -49,6 +79,29 @@ describe("AxisSnap", () => {
         expect(result).not.toBeNull();
         expect(result!.point).not.toBeNull();
         expect(result!.type).toBe("axis");
+    });
+
+    test("draws a viewport-sized dashed axis line", () => {
+        const view = createSnapTestView();
+        const displayMesh = rs.fn((_meshes: unknown[]) => 1);
+        view.document.visual.context.displayMesh = displayMesh as never;
+        const snap = new AxisSnap(point, direction);
+        snap.snap(createMouseAndDetected(view, { mx: 450, my: 300 }));
+
+        expect(displayMesh).toHaveBeenCalledTimes(1);
+        const mesh = (displayMesh.mock.calls[0][0] as { position: Float32Array; lineType: string }[])[0];
+        expect(mesh.lineType).toBe("dash");
+        const [x1, y1, z1, x2, y2, z2] = mesh.position;
+        // The start is the reference point on the axis; the length is scaled from viewport
+        // pixels instead of using a world length around 1e15 (at that magnitude the dash
+        // phase is completely distorted in f32, and the visible portion may fall entirely
+        // into a gap).
+        expect(x1).toBeCloseTo(point.x, 6);
+        expect(y1).toBeCloseTo(point.y, 6);
+        expect(z1).toBeCloseTo(point.z, 6);
+        const length = Math.hypot(x2 - x1, y2 - y1, z2 - z1);
+        expect(length).toBeGreaterThan(100);
+        expect(length).toBeLessThan(1e7);
     });
 
     test("clear should clean up temp lines", () => {
@@ -252,23 +305,23 @@ describe("SurfaceSnap", () => {
         } as unknown as VisualShapeData;
     }
 
-    test("should snap to a face surface", () => {
+    test("should snap to a face surface", async () => {
         Config.instance.snapType = ObjectSnapTypes.onSurface;
 
         const shapeData = createMockVisualShapeData();
         const view = createSnapTestView({
-            detectShapes: () => [shapeData],
+            detectShapes: async () => [shapeData],
         });
         const snap = new SurfaceSnap();
         const data = createMouseAndDetected(view);
 
-        const result = snap.snap(data);
+        const result = await snap.snap(data);
         expect(result).not.toBeNull();
         expect(result!.type).toBe("onSurface");
         expect(result!.shapes.length).toBe(1);
     });
 
-    test("projects the pick in the face's own frame under a non-uniform scale", () => {
+    test("projects the pick in the face's own frame under a non-uniform scale", async () => {
         Config.instance.snapType = ObjectSnapTypes.onSurface;
 
         // A placement `gp_Trsf` cannot represent: the body is squeezed 2.5× in z.
@@ -282,9 +335,9 @@ describe("SurfaceSnap", () => {
             indexes: [],
             point: transform.ofPoint(local),
         } as unknown as VisualShapeData;
-        const view = createSnapTestView({ detectShapes: () => [shapeData] });
+        const view = createSnapTestView({ detectShapes: async () => [shapeData] });
 
-        const result = new SurfaceSnap().snap(createMouseAndDetected(view));
+        const result = await new SurfaceSnap().snap(createMouseAndDetected(view));
 
         // the projection was asked in the shape's frame ...
         expect(project.mock.calls[0][0].isEqualTo(local)).toBe(true);
@@ -292,54 +345,54 @@ describe("SurfaceSnap", () => {
         expect(result!.point!.isEqualTo(transform.ofPoint(local))).toBe(true);
     });
 
-    test("passes the shape filter and hidden visual option to face detection", () => {
+    test("passes the shape filter and hidden visual option to face detection", async () => {
         Config.instance.snapType = ObjectSnapTypes.onSurface;
-        const detectShapes = rs.fn((..._args: unknown[]) => []);
+        const detectShapes = rs.fn(async (..._args: unknown[]) => []);
         const view = createSnapTestView({ detectShapes });
         const filter = { allow: () => true };
 
-        new SurfaceSnap().snap(createMouseAndDetected(view, { filter, includeHiddenVisuals: true }));
+        await new SurfaceSnap().snap(createMouseAndDetected(view, { filter, includeHiddenVisuals: true }));
 
         expect(detectShapes).toHaveBeenCalledTimes(1);
         expect(detectShapes.mock.calls[0][3]).toBe(filter);
         expect(detectShapes.mock.calls[0][5]).toBe(true);
     });
 
-    test("should return undefined without detecting faces when snap is globally disabled", () => {
+    test("should return undefined without detecting faces when snap is globally disabled", async () => {
         Config.instance.enableSnap = false;
         Config.instance.snapType = ObjectSnapTypes.onSurface;
-        const detectShapes = rs.fn(() => []);
+        const detectShapes = rs.fn(async () => []);
         const view = createSnapTestView({ detectShapes });
         const snap = new SurfaceSnap();
         const data = createMouseAndDetected(view);
 
-        const result = snap.snap(data);
+        const result = await snap.snap(data);
 
         expect(result).toBeUndefined();
         expect(detectShapes).not.toHaveBeenCalled();
     });
 
-    test("should return undefined when snap type does not include onSurface", () => {
+    test("should return undefined when snap type does not include onSurface", async () => {
         Config.instance.snapType = ObjectSnapTypes.none;
 
         const view = createSnapTestView();
         const snap = new SurfaceSnap();
         const data = createMouseAndDetected(view);
 
-        const result = snap.snap(data);
+        const result = await snap.snap(data);
         expect(result).toBeUndefined();
     });
 
-    test("should return undefined when no faces detected", () => {
+    test("should return undefined when no faces detected", async () => {
         Config.instance.snapType = ObjectSnapTypes.onSurface;
 
         const view = createSnapTestView({
-            detectShapes: () => [],
+            detectShapes: async () => [],
         });
         const snap = new SurfaceSnap();
         const data = createMouseAndDetected(view);
 
-        const result = snap.snap(data);
+        const result = await snap.snap(data);
         expect(result).toBeUndefined();
     });
 

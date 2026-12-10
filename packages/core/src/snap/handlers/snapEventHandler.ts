@@ -3,7 +3,7 @@
 
 import { Config, VisualConfig } from "../../config";
 import type { IDocument } from "../../document";
-import { type AsyncController, type MessageType, Precision, PubSub, Result } from "../../foundation";
+import { type AsyncController, Logger, type MessageType, Precision, PubSub, Result } from "../../foundation";
 import type { I18nKeys } from "../../i18n";
 import type { XYZ } from "../../math";
 import { NOT_REFERENCE_GEOMETRY_FILTER } from "../../selectionFilter";
@@ -21,6 +21,17 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
     protected showTempPoint: boolean = true;
     protected _snaped?: SnapResult;
     private _state: SnapState = "idle";
+    private snapRevision = 0;
+    private snapTask: Promise<void> = Promise.resolve();
+    private snapPoint?: { x: number; y: number };
+    /** Bumped whenever the pointer leaves or the handler goes away, to void a pending press. */
+    private gestureRevision = 0;
+    /**
+     * Bumped by every press, so only the newest one may retry or commit. Two overlapping
+     * presses each re-running the round to their own position would otherwise keep
+     * invalidating the other's result and never settle.
+     */
+    private pressRevision = 0;
 
     facePreviewOpion: MeshOption = { meshOpacity: 1 };
     /** Mesh option for the snapped-point marker; undefined keeps the default depth-tested rendering. */
@@ -47,6 +58,8 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
     }
 
     dispose() {
+        this.snapRevision++;
+        this.gestureRevision++;
         this._snaped = undefined;
         this._state = "completed";
     }
@@ -78,15 +91,25 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
         PubSub.default.pub("clearInput");
     }
 
-    pointerMove(view: IView, event: PointerEvent): void {
+    pointerMove(view: IView, event: PointerEvent): void | Promise<void> {
         this._state = "snapping";
-        this.removeTempVisuals();
-        this.updateSnapPoint(view, event);
-        this.updateVisualFeedback(view);
+        this.queueSnap(view, event);
+        return this.snapTask;
     }
 
-    private updateSnapPoint(view: IView, event: PointerEvent) {
-        this.setSnaped(view, event);
+    private queueSnap(view: IView, event: PointerEvent) {
+        const revision = ++this.snapRevision;
+        this.snapPoint = { x: event.offsetX, y: event.offsetY };
+        this.snapTask = (async () => {
+            await this.updateSnapPoint(view, event);
+            if (revision === this.snapRevision) this.updateVisualFeedback(view);
+        })().catch((error) => {
+            if (revision === this.snapRevision) Logger.error("Async snap pick failed", error);
+        });
+    }
+
+    private async updateSnapPoint(view: IView, event: PointerEvent) {
+        await this.setSnaped(view, event);
         if (this._snaped) {
             this.showSnapPrompt(this._snaped);
         } else {
@@ -95,13 +118,15 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
     }
 
     private updateVisualFeedback(view: IView) {
+        this.removeTempShapes();
         this.showTempShape(this._snaped?.point);
         view.document.visual.update();
     }
 
-    protected setSnaped(view: IView, event: PointerEvent) {
-        this.findSnapPoint(SnapEventHandler.detectShapeType(), view, event);
-
+    protected async setSnaped(view: IView, event: PointerEvent) {
+        const revision = this.snapRevision;
+        await this.findSnapPoint(SnapEventHandler.detectShapeType(), view, event);
+        if (revision !== this.snapRevision) return;
         this.snaps.forEach((snap) => snap.handleSnaped?.(view.document.visual.document, this._snaped));
     }
 
@@ -134,9 +159,10 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
         return minDist < Config.instance.SnapDistance ? nearest : undefined;
     }
 
-    protected findSnapPoint(shapeType: ShapeType, view: IView, event: PointerEvent) {
+    protected async findSnapPoint(shapeType: ShapeType, view: IView, event: PointerEvent) {
         const featurePoint = this.findNearestFeaturePoint(view, event);
         if (featurePoint) {
+            this.clearSnapDynamicObjects();
             this._snaped = {
                 view,
                 point: featurePoint.point,
@@ -145,10 +171,14 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
                 type: "feature",
             };
         } else {
-            const detected = this.detectShapes(shapeType, view, event);
+            const revision = this.snapRevision;
+            const detected = await this.detectShapes(shapeType, view, event);
+            if (revision !== this.snapRevision) return;
+            this.clearSnapDynamicObjects();
             for (const snap of this.snaps) {
-                const snaped = snap.snap(detected);
+                const snaped = await snap.snap(detected);
                 if (snaped && this.validateSnapPoint(snaped)) {
+                    if (revision !== this.snapRevision) return;
                     this._snaped = snaped;
                     return;
                 }
@@ -156,12 +186,21 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
         }
     }
 
+    /** Drops the guide objects the previous round drew, for a round that will draw its own. */
+    protected clearSnapDynamicObjects() {
+        this.snaps.forEach((snap) => snap.removeDynamicObject());
+    }
+
     private validateSnapPoint(snaped: SnapResult) {
         return !this.data.validator || this.data.validator(snaped.point!);
     }
 
-    private detectShapes(shapeType: ShapeType, view: IView, event: MouseEvent): MouseAndDetected {
-        const shapes = view.detectShapes(
+    private async detectShapes(
+        shapeType: ShapeType,
+        view: IView,
+        event: MouseEvent,
+    ): Promise<MouseAndDetected> {
+        const shapes = await view.detectShapes(
             shapeType,
             event.offsetX,
             event.offsetY,
@@ -269,23 +308,63 @@ export abstract class SnapEventHandler<D extends SnapData = SnapData> implements
         this._tempShapes = undefined;
     }
 
-    pointerDown(view: IView, event: PointerEvent): void {
-        if (event.pointerType === "mouse" && event.button === 0) {
-            if (this._snaped) {
-                this.handleSuccess();
+    /**
+     * Runs the snap round up to the pressed position and says how it ended.
+     *
+     * A round overtaken by a move was computed for the moved position; it is dropped and
+     * re-run here, starting from an empty result so a miss cannot inherit the moved snap.
+     * A press overtaken by a newer press is void, not a miss: the newer press owns the
+     * round, and reporting a miss for the older one would be a lie.
+     */
+    private async settleSnap(
+        view: IView,
+        event: PointerEvent,
+        press: number,
+    ): Promise<"settled" | "notFound" | "voided"> {
+        const gesture = this.gestureRevision;
+        for (;;) {
+            if (press !== this.pressRevision || gesture !== this.gestureRevision) return "voided";
+            const point = this.snapPoint;
+            const atPress = point !== undefined && point.x === event.offsetX && point.y === event.offsetY;
+            let revision: number;
+            if (atPress) {
+                revision = this.snapRevision;
             } else {
+                this._snaped = undefined;
+                this.queueSnap(view, event);
+                revision = this.snapRevision;
+            }
+            await this.snapTask;
+            if (press !== this.pressRevision || gesture !== this.gestureRevision) return "voided";
+            if (revision === this.snapRevision) {
+                return this._snaped !== undefined ? "settled" : "notFound";
+            }
+        }
+    }
+
+    async pointerDown(view: IView, event: PointerEvent): Promise<void> {
+        if (event.pointerType === "mouse" && event.button === 0) {
+            const outcome = await this.settleSnap(view, event, ++this.pressRevision);
+            if (outcome === "settled") {
+                this.handleSuccess();
+            } else if (outcome === "notFound") {
                 PubSub.default.pub("showToast", "toast.snap.notFoundValidPoint");
             }
         }
     }
 
-    pointerUp(view: IView, event: PointerEvent): void {
-        if (event.pointerType !== "mouse" && event.isPrimary && this._snaped) {
-            this.handleSuccess();
+    async pointerUp(view: IView, event: PointerEvent): Promise<void> {
+        if (event.pointerType !== "mouse" && event.isPrimary) {
+            if ((await this.settleSnap(view, event, ++this.pressRevision)) === "settled") {
+                this.handleSuccess();
+            }
         }
     }
 
     pointerOut(view: IView, event: PointerEvent) {
+        this.snapRevision++;
+        this.gestureRevision++;
+        this.snapPoint = undefined;
         this._snaped = undefined;
     }
 

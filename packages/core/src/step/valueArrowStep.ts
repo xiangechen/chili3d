@@ -154,7 +154,7 @@ export class ValueArrowPickHandler extends SubshapeSelectionHandler {
         super.pointerDown(view, event);
     }
 
-    override pointerMove(view: IView, event: PointerEvent): void {
+    override pointerMove(view: IView, event: PointerEvent): void | Promise<void> {
         this.trackCamera(view);
         if (this._dragging) {
             const value = Math.max(this.projectValue(view, event) - this._grabOffset, MIN_DRAG_VALUE);
@@ -163,22 +163,23 @@ export class ValueArrowPickHandler extends SubshapeSelectionHandler {
             PubSub.default.pub("showFloatTip", { level: "info", msg: value.toFixed(2) });
             return;
         }
-        super.pointerMove(view, event);
+        const task = super.pointerMove(view, event);
         const hovered = this.isOverArrow(view, event);
         if (hovered !== this._hovered) {
             this._hovered = hovered;
             this.refreshArrow(view);
         }
+        return task;
     }
 
-    override pointerUp(view: IView, event: PointerEvent): void {
+    override async pointerUp(view: IView, event: PointerEvent): Promise<void> {
         if (this._dragging) {
             this._dragging = false;
             this.pointerEventMap.delete(event.pointerId);
             PubSub.default.pub("clearFloatTip");
             return;
         }
-        super.pointerUp(view, event);
+        await super.pointerUp(view, event);
     }
 
     /** Rebuilds the arrow from the live arrow data; no data (nothing picked) removes it. */

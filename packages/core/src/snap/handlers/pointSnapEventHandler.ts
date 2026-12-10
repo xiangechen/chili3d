@@ -168,8 +168,12 @@ export class SnapPointPlaneEventHandler extends PointSnapEventHandler {
         return [new ObjectSnap(Config.instance.snapType), new PlaneSnap(pointData.plane)];
     }
 
-    protected override findSnapPoint(shapeType: ShapeType, view: IView, event: PointerEvent): void {
-        super.findSnapPoint(shapeType, view, event);
+    protected override async findSnapPoint(
+        shapeType: ShapeType,
+        view: IView,
+        event: PointerEvent,
+    ): Promise<void> {
+        await super.findSnapPoint(shapeType, view, event);
 
         if (this._snaped?.point) {
             // Re-evaluating the plane at the snapped point keeps this a fixed point

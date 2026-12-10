@@ -3,12 +3,11 @@
 
 import { AppBuilder } from "@chili3d/builder";
 import { type IApplication, Logger, PubSub, pendingWork, quietFrames } from "@chili3d/core";
-import { installApplicationErrorCapture } from "./errorCapture";
 import { Loading } from "./loading";
 import { registerServiceWorker } from "./pwa";
 import { parseStartupParams } from "./startupParams";
+import { readTestBootstrapGinger } from "./testBootstrap";
 
-installApplicationErrorCapture();
 registerServiceWorker(__IS_PRODUCTION__);
 
 const loading = new Loading();
@@ -25,7 +24,6 @@ function exposeTestSurface(): void {
     Object.defineProperty(globalThis, "__chiliTest", {
         value: {
             pendingWork,
-            quietFrames,
             settled: () => pendingWork.whenIdle().then(() => quietFrames()),
             // The same door a ribbon button knocks on. A scripted run names commands
             // rather than hunting for the button, so re-arranging the ribbon cannot break
@@ -36,38 +34,47 @@ function exposeTestSurface(): void {
     });
 }
 
+async function loadStartupContent(app: IApplication, search: string): Promise<void> {
+    const { plugins, fileUrl } = parseStartupParams(search);
+    for (const plugin of plugins) {
+        Logger.info(`loading plugin from: ${plugin}`);
+        await app.pluginManager.loadFromUrl(plugin);
+    }
+    if (fileUrl) {
+        Logger.info(`loading file from: ${fileUrl}`);
+        await app.loadFileFromUrl(fileUrl);
+    }
+}
+
 async function handleApplicaionBuilt(app: IApplication) {
     document.body.removeChild(loading);
 
-    const { plugins, fileUrl } = parseStartupParams(window.location.search);
     // A `?url=`/`?plugin=` load is async work like a command's, so it is marked BEFORE the
     // test surface appears: a scripted run that starts on such a page would otherwise ask
     // a page whose document is still loading and be told it had settled.
     const released = pendingWork.begin();
     try {
         exposeTestSurface();
-        for (const plugin of plugins) {
-            Logger.info(`loading plugin from: ${plugin}`);
-            await app.pluginManager.loadFromUrl(plugin);
-        }
-        if (fileUrl) {
-            Logger.info(`loading file from: ${fileUrl}`);
-            await app.loadFileFromUrl(fileUrl);
-        }
+        await loadStartupContent(app, window.location.search);
     } finally {
         released();
     }
 }
 
-// prettier-ignore
 new AppBuilder()
+    .useConfiguredRenderer(readTestBootstrapGinger())
     .useIndexedDB()
     .useWasmOcc()
     .useParametric()
-    .useThree()
     .useUI()
     .build()
     .then(handleApplicaionBuilt)
     .catch((err) => {
-        alert(err.message);
+        // Nothing could load. Drop the loading screen so the alert is not hidden behind it.
+        loading.remove();
+        if (__IS_PRODUCTION__) {
+            alert(err.message);
+        } else {
+            console.error(err);
+        }
     });

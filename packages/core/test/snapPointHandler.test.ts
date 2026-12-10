@@ -2,7 +2,7 @@
 // See LICENSE file in the project root for full license information.
 
 import { AsyncController, PubSub, XYZ } from "../src";
-import { Line, Plane } from "../src/math";
+import { Line, Plane, Ray } from "../src/math";
 import type {
     PointSnapData,
     SnapPointOnAxisData,
@@ -33,7 +33,7 @@ describe("PointSnapEventHandler", () => {
         controller.dispose();
     });
 
-    test("should be created with document, controller, and point data", () => {
+    test("should be created with document, controller, and point data", async () => {
         const pointData: PointSnapData = {
             dimension: 0b011,
             refPoint: () => XYZ.zero,
@@ -44,16 +44,16 @@ describe("PointSnapEventHandler", () => {
         expect(handler.isEnabled).toBe(true);
     });
 
-    test("should update state to snapping on pointerMove", () => {
+    test("should update state to snapping on pointerMove", async () => {
         const pointData: PointSnapData = {};
         const view = createHandlerMockView();
 
         const handler = new PointSnapEventHandler(document, controller, pointData);
-        handler.pointerMove(view, createPointerEvent());
+        await handler.pointerMove(view, createPointerEvent());
         expect(handler.state).toBe("snapping");
     });
 
-    test("should handle cancel on Escape key", () => {
+    test("should handle cancel on Escape key", async () => {
         const pointData: PointSnapData = {};
 
         let gotCancelled = false;
@@ -64,14 +64,14 @@ describe("PointSnapEventHandler", () => {
         const handler = new PointSnapEventHandler(document, controller, pointData);
         const view = createHandlerMockView();
 
-        handler.pointerMove(view, createPointerEvent());
+        await handler.pointerMove(view, createPointerEvent());
         handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
 
         expect(handler.state).toBe("cancelled");
         expect(gotCancelled).toBe(true);
     });
 
-    test("should handle success on pointerDown with snapped point", () => {
+    test("should handle success on pointerDown with snapped point", async () => {
         // Feature point at world (-300, -100, 0) maps to screen (100, 200)
         const pointData: PointSnapData = {
             featurePoints: [
@@ -90,14 +90,14 @@ describe("PointSnapEventHandler", () => {
         const handler = new PointSnapEventHandler(document, controller, pointData);
         const view = createHandlerMockView();
 
-        handler.pointerMove(view, createPointerEvent());
-        handler.pointerDown(view, createPointerEvent({ button: 0 }));
+        await handler.pointerMove(view, createPointerEvent());
+        await handler.pointerDown(view, createPointerEvent({ button: 0 }));
 
         expect(handler.state).toBe("completed");
         expect(gotSuccess).toBe(true);
     });
 
-    test("should show toast when pointerDown without snapped point", () => {
+    test("should show toast when pointerDown without snapped point", async () => {
         const pointData: PointSnapData = {};
 
         let toastMessage: string | undefined;
@@ -106,14 +106,16 @@ describe("PointSnapEventHandler", () => {
         });
 
         const handler = new PointSnapEventHandler(document, controller, pointData);
-        const view = createHandlerMockView();
+        const view = createHandlerMockView({
+            rayAt: () => new Ray({ point: new XYZ(1, 2, 3), direction: XYZ.unitX }),
+        });
 
-        handler.pointerDown(view, createPointerEvent({ button: 0 }));
+        await handler.pointerDown(view, createPointerEvent({ button: 0 }));
 
         expect(toastMessage).toBe("toast.snap.notFoundValidPoint");
     });
 
-    test("should handle pointerUp for non-mouse (touch) events", () => {
+    test("should handle pointerUp for non-mouse (touch) events", async () => {
         const pointData: PointSnapData = {
             featurePoints: [
                 {
@@ -131,13 +133,13 @@ describe("PointSnapEventHandler", () => {
         const handler = new PointSnapEventHandler(document, controller, pointData);
         const view = createHandlerMockView();
 
-        handler.pointerMove(view, createPointerEvent());
-        handler.pointerUp(view, createPointerEvent({ pointerType: "touch", isPrimary: true }));
+        await handler.pointerMove(view, createPointerEvent());
+        await handler.pointerUp(view, createPointerEvent({ pointerType: "touch", isPrimary: true }));
 
         expect(gotSuccess).toBe(true);
     });
 
-    test("should handle dispose correctly", () => {
+    test("should handle dispose correctly", async () => {
         const pointData: PointSnapData = {};
 
         const handler = new PointSnapEventHandler(document, controller, pointData);
@@ -145,18 +147,18 @@ describe("PointSnapEventHandler", () => {
         expect(handler.state).toBe("completed");
     });
 
-    test("should handle pointerOut by clearing snapped", () => {
+    test("should handle pointerOut by clearing snapped", async () => {
         const pointData: PointSnapData = {};
         const view = createHandlerMockView();
 
         const handler = new PointSnapEventHandler(document, controller, pointData);
-        handler.pointerMove(view, createPointerEvent());
-        handler.pointerOut(view, createPointerEvent());
+        await handler.pointerMove(view, createPointerEvent());
+        await handler.pointerOut(view, createPointerEvent());
 
         expect(handler.snaped).toBeUndefined();
     });
 
-    test("should cancel on Enter key", () => {
+    test("should cancel on Enter key", async () => {
         let gotCancelled = false;
         controller.onCancelled(() => {
             gotCancelled = true;
@@ -174,7 +176,7 @@ describe("PointSnapEventHandler", () => {
         expect(gotCancelled).toBe(true);
     });
 
-    test("should handle numeric input keyDown", () => {
+    test("should handle numeric input keyDown", async () => {
         let submit: ((text: string) => unknown) | undefined;
         const capture = (_text: string, handler: (text: string) => unknown): void => {
             submit = handler;
@@ -226,7 +228,7 @@ describe("SnapPointOnCurveEventHandler", () => {
         controller.dispose();
     });
 
-    test("should be created with curve snap data", () => {
+    test("should be created with curve snap data", async () => {
         const curve = createMockCurve();
         const pointData: SnapPointOnCurveData = { curve };
 
@@ -234,16 +236,24 @@ describe("SnapPointOnCurveEventHandler", () => {
         expect(handler.isEnabled).toBe(true);
     });
 
-    test("should handle pointer events without error", () => {
-        const curve = createMockCurve();
+    test("should snap on pointerMove", async () => {
+        // A curve with no nearest point falls through to the workplane snap, which also
+        // reports "onSurface" — the fixture has to give the curve snap somewhere to land,
+        // or this test would not be about the curve snap at all.
+        const nearestPoint = new XYZ({ x: 7, y: 0, z: 0 });
+        const curve = createMockCurve({ nearestPoint });
         const pointData: SnapPointOnCurveData = { curve };
         const view = createHandlerMockView();
 
         const handler = new SnapPointOnCurveEventHandler(document, controller, pointData);
-        expect(() => handler.pointerMove(view, createPointerEvent())).not.toThrow();
+        await handler.pointerMove(view, createPointerEvent());
+
+        expect(handler.state).toBe("snapping");
+        expect(handler.snaped?.type).toBe("nearCurve");
+        expect(handler.snaped?.point).toBe(nearestPoint);
     });
 
-    test("should handle dispose", () => {
+    test("should handle dispose", async () => {
         const curve = createMockCurve();
         const pointData: SnapPointOnCurveData = { curve };
 
@@ -270,7 +280,7 @@ describe("SnapPointOnAxisEventHandler", () => {
         controller.dispose();
     });
 
-    test("should be created with axis snap data", () => {
+    test("should be created with axis snap data", async () => {
         const ray = new Line({ point: XYZ.zero, direction: XYZ.unitX });
         const pointData: SnapPointOnAxisData = { ray };
 
@@ -278,16 +288,25 @@ describe("SnapPointOnAxisEventHandler", () => {
         expect(handler).not.toBeNull();
     });
 
-    test("should handle pointerMove without error", () => {
+    test("should snap to the axis on pointerMove", async () => {
+        // the front view's X axis lies along the view's right vector; the snap plane must
+        // still be derivable (up × axis) rather than degenerate
         const ray = new Line({ point: XYZ.zero, direction: XYZ.unitX });
         const pointData: SnapPointOnAxisData = { ray };
-        const view = createHandlerMockView();
+        const view = createHandlerMockView({
+            rayAt: () => new Ray({ point: new XYZ({ x: 25, y: 10, z: 0 }), direction: XYZ.unitY.reverse() }),
+        });
 
         const handler = new SnapPointOnAxisEventHandler(document, controller, pointData);
-        expect(() => handler.pointerMove(view, createPointerEvent())).not.toThrow();
+        await handler.pointerMove(view, createPointerEvent());
+
+        expect(handler.state).toBe("snapping");
+        expect(handler.snaped?.type).toBe("axis");
+        expect(handler.snaped?.point?.x).toBeCloseTo(25, 5);
+        expect(handler.snaped?.point?.y).toBeCloseTo(0, 5);
     });
 
-    test("should cancel on Escape key", () => {
+    test("should cancel on Escape key", async () => {
         const ray = new Line({ point: XYZ.zero, direction: XYZ.unitX });
         const pointData: SnapPointOnAxisData = { ray };
         const view = createHandlerMockView();
@@ -303,7 +322,7 @@ describe("SnapPointOnAxisEventHandler", () => {
         expect(gotCancelled).toBe(true);
     });
 
-    test("should handle dispose", () => {
+    test("should handle dispose", async () => {
         const ray = new Line({ point: XYZ.zero, direction: XYZ.unitX });
         const pointData: SnapPointOnAxisData = { ray };
 
@@ -330,7 +349,7 @@ describe("SnapPointPlaneEventHandler", () => {
         controller.dispose();
     });
 
-    test("should require a plane in point data", () => {
+    test("should require a plane in point data", async () => {
         const pointData: PointSnapData = {
             plane: () => Plane.XY,
         };
@@ -339,7 +358,7 @@ describe("SnapPointPlaneEventHandler", () => {
         expect(handler).not.toBeNull();
     });
 
-    test("should throw if plane is not provided", () => {
+    test("should throw if plane is not provided", async () => {
         const pointData: PointSnapData = {};
 
         expect(() => {
@@ -347,7 +366,7 @@ describe("SnapPointPlaneEventHandler", () => {
         }).toThrow("plane is required");
     });
 
-    test("should project snapped point onto plane", () => {
+    test("should project snapped point onto plane", async () => {
         const pointData: PointSnapData = {
             plane: () => Plane.XY,
             featurePoints: [
@@ -360,7 +379,7 @@ describe("SnapPointPlaneEventHandler", () => {
         const view = createHandlerMockView();
 
         const handler = new SnapPointPlaneEventHandler(document, controller, pointData);
-        handler.pointerMove(view, createPointerEvent());
+        await handler.pointerMove(view, createPointerEvent());
 
         const snaped = handler.snaped;
         expect(snaped).not.toBeNull();
@@ -370,7 +389,7 @@ describe("SnapPointPlaneEventHandler", () => {
         }
     });
 
-    test("should handle dispose", () => {
+    test("should handle dispose", async () => {
         const pointData: PointSnapData = { plane: () => Plane.XY };
 
         const handler = new SnapPointPlaneEventHandler(document, controller, pointData);
@@ -396,7 +415,7 @@ describe("PointSnapEventHandler — getPointFromInput", () => {
         controller.dispose();
     });
 
-    test("should parse absolute coordinates with # prefix", () => {
+    test("should parse absolute coordinates with # prefix", async () => {
         const handler = new PointSnapEventHandler(document, controller, {
             dimension: 0b111,
         });
@@ -408,7 +427,7 @@ describe("PointSnapEventHandler — getPointFromInput", () => {
         expect(result.type).toBe("input");
     });
 
-    test("should parse relative 2D coordinates from plane", () => {
+    test("should parse relative 2D coordinates from plane", async () => {
         const handler = new PointSnapEventHandler(document, controller, {
             dimension: 0b011,
             refPoint: () => XYZ.zero,
@@ -421,7 +440,7 @@ describe("PointSnapEventHandler — getPointFromInput", () => {
         expect(result.point!.z).toBe(0);
     });
 
-    test("should parse relative 3D coordinates from plane", () => {
+    test("should parse relative 3D coordinates from plane", async () => {
         const handler = new PointSnapEventHandler(document, controller, {
             dimension: 0b111,
             refPoint: () => XYZ.zero,
@@ -441,24 +460,25 @@ describe("PointSnapEventHandler — getPointFromInput", () => {
         ["one axis behind", new XYZ({ x: -10, y: 5, z: 0 }), new XYZ({ x: -10, y: 5, z: 0 })],
     ];
 
-    test.each(
-        typedPairCases,
-    )("should read a typed pair the way the pointer stands, %s", (_pointer, snaped, expected) => {
-        const handler = new PointSnapEventHandler(document, controller, {
-            dimension: 0b011,
-            refPoint: () => XYZ.zero,
-            plane: () => Plane.XY,
-        });
-        const view = createHandlerMockView({ workplane: Plane.XY });
-        (handler as unknown as { _snaped: { point: XYZ } })._snaped = { point: snaped };
+    test.each(typedPairCases)(
+        "should read a typed pair the way the pointer stands, %s",
+        (_pointer, snaped, expected) => {
+            const handler = new PointSnapEventHandler(document, controller, {
+                dimension: 0b011,
+                refPoint: () => XYZ.zero,
+                plane: () => Plane.XY,
+            });
+            const view = createHandlerMockView({ workplane: Plane.XY });
+            (handler as unknown as { _snaped: { point: XYZ } })._snaped = { point: snaped };
 
-        const result = handler["getPointFromInput"](view, "10,5");
+            const result = handler["getPointFromInput"](view, "10,5");
 
-        expect(result.point!.x).toBeCloseTo(expected.x, 5);
-        expect(result.point!.y).toBeCloseTo(expected.y, 5);
-    });
+            expect(result.point!.x).toBeCloseTo(expected.x, 5);
+            expect(result.point!.y).toBeCloseTo(expected.y, 5);
+        },
+    );
 
-    test("should calculate point from single distance along snapped direction", () => {
+    test("should calculate point from single distance along snapped direction", async () => {
         // Set up handler with a snapped point
         const handler = new PointSnapEventHandler(document, controller, {
             dimension: 0b111,
@@ -491,21 +511,21 @@ describe("PointSnapEventHandler — inputError", () => {
         controller.dispose();
     });
 
-    test("should return error for absolute coordinates that are not 3 numbers", () => {
+    test("should return error for absolute coordinates that are not 3 numbers", async () => {
         const handler = new PointSnapEventHandler(document, controller, {
             dimension: 0b111,
         });
         expect(handler["inputError"]("#10,20")).toBe("error.input.threeNumberCanBeInput");
     });
 
-    test("should return no error for valid absolute 3D coordinates", () => {
+    test("should return no error for valid absolute 3D coordinates", async () => {
         const handler = new PointSnapEventHandler(document, controller, {
             dimension: 0b111,
         });
         expect(handler["inputError"]("#10,20,30")).toBeUndefined();
     });
 
-    test("should return error for unsupported dimension", () => {
+    test("should return error for unsupported dimension", async () => {
         const handler = new PointSnapEventHandler(document, controller, {
             dimension: 0b001, // Only D1
             refPoint: () => XYZ.zero,
@@ -514,14 +534,14 @@ describe("PointSnapEventHandler — inputError", () => {
         expect(handler["inputError"]("10,20")).toBe("error.input.unsupportedInputs");
     });
 
-    test("should return error for NaN input", () => {
+    test("should return error for NaN input", async () => {
         const handler = new PointSnapEventHandler(document, controller, {
             dimension: 0b111,
         });
         expect(handler["inputError"]("abc,def")).toBe("error.input.invalidNumber");
     });
 
-    test("should return error when no refPoint and input has not 3 numbers", () => {
+    test("should return error when no refPoint and input has not 3 numbers", async () => {
         const handler = new PointSnapEventHandler(document, controller, {
             dimension: 0b111, // Allow D1
         });
@@ -529,7 +549,7 @@ describe("PointSnapEventHandler — inputError", () => {
         expect(handler["inputError"]("10")).toBe("error.input.threeNumberCanBeInput");
     });
 
-    test("should return error for single number when snapped equals refPoint", () => {
+    test("should return error for single number when snapped equals refPoint", async () => {
         const handler = new PointSnapEventHandler(document, controller, {
             dimension: 0b001,
             refPoint: () => XYZ.zero,
@@ -541,7 +561,7 @@ describe("PointSnapEventHandler — inputError", () => {
         expect(handler["inputError"]("10")).toBe("error.input.cannotInputANumber");
     });
 
-    test("should return no error for valid single number with snapped different from refPoint", () => {
+    test("should return no error for valid single number with snapped different from refPoint", async () => {
         const handler = new PointSnapEventHandler(document, controller, {
             dimension: 0b001,
             refPoint: () => XYZ.zero,

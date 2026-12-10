@@ -1,0 +1,94 @@
+{
+    "//": "Polar-tracking regression: while moving along the world X axis projected from an already picked point, the axis line must not be swallowed by the per-frame intermediate state. SnapEventHandler used to call removeDynamicObject() at the start of pointerMove and then wait for asynchronous snapping, so every frame in between drew the \"axis removed\" state; the clear now happens inside findSnapPoint after picking completes, in the same synchronous section as the new axis. The document's transient visual count is recorded per frame: once tracking is active it should be 4 (snap-point marker + two-point-and-line preview + axis), and the assertion is that once 4 has appeared, later frames must never fall back below 4. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, '极轴回归 box'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 20, 20, 20); const node = new core.EditableShapeNode({ document, name: '极轴回归 box', shape }); document.modelManager.addNode(node); transaction.commit(); const view = globalThis.activeView; view.cameraController.fitContent({ duration: 0 }); view.update(); await view.whenReady(); return { width: view.width, height: view.height }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(() => { const view = globalThis.activeView; const renderer = view.renderer; const context = view.document.visual.context; const rect = view.dom.getBoundingClientRect(); const frames = []; const originalRedraw = renderer.redrawView; renderer.redrawView = function (...args) { frames.push(context.transient.count); return originalRedraw.apply(this, args); }; globalThis.__axisTracking = { view, renderer, context, frames }; globalThis.__axisFirst = { x: rect.left + view.width / 2, y: rect.top + view.height / 2 }; return globalThis.__axisFirst; })()"
+        },
+        {
+            "kind": "runCommand",
+            "name": "create.line",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__axisFirst",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 400,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const view = globalThis.activeView; const handler = view.document.visual.eventHandler; const p = handler.data?.refPoint?.() ?? handler.snaped?.point; if (!p) throw new Error('the first point was not picked: handler=' + handler?.constructor?.name); const XYZ = globalThis.Chili3dCore.XYZ; const s0 = view.worldToScreen(p); const s1 = view.worldToScreen(new XYZ({ x: p.x + 1, y: p.y, z: p.z })); let dx = s1.x - s0.x; let dy = s1.y - s0.y; const len = Math.hypot(dx, dy); if (!len) throw new Error('the X axis degenerates on screen'); dx /= len; dy /= len; const rect = view.dom.getBoundingClientRect(); globalThis.__axisMoves = [2, 4, 6, 8, 10, 12].map((k) => ({ x: rect.left + s0.x + dx * k, y: rect.top + s0.y + dy * k })); return { point: [p.x, p.y, p.z], screen: [s0.x, s0.y], dir: [dx, dy] }; })()"
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__axisMoves[0]",
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__axisMoves[1]",
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__axisMoves[2]",
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__axisMoves[3]",
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__axisMoves[4]",
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__axisMoves[5]",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const { frames, view } = globalThis.__axisTracking; const handler = view.document.visual.eventHandler; const type = handler?.snaped?.type; if (type !== 'trace') throw new Error('polar tracking did not take effect: ' + type); const shown = frames.findIndex((count) => count >= 4); if (shown < 0) throw new Error('the axis line was never drawn during tracking: ' + JSON.stringify(frames)); const dropped = frames.slice(shown).filter((count) => count < 4).length; if (dropped > 0) throw new Error('the axis line was swallowed by intermediate frames ' + dropped + ' times: ' + JSON.stringify(frames)); return { shown, frames }; })()"
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        }
+    ]
+}

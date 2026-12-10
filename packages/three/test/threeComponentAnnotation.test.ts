@@ -112,11 +112,13 @@ describe("ThreeComponentObject member annotations — picking", () => {
         // over visuals() can find it — the SelectionBox pass cannot.
         const corner1 = view.worldToScreen(new XYZ({ x: -8.5, y: 23, z: 0 }));
         const corner2 = view.worldToScreen(new XYZ({ x: -5, y: 27, z: 0 }));
-        expect(view.detectVisualRect(corner1.x, corner1.y, corner2.x, corner2.y)).toContain(annotationVisual);
+        expect(await view.detectVisualRect(corner1.x, corner1.y, corner2.x, corner2.y)).toContain(
+            annotationVisual,
+        );
 
         const far1 = view.worldToScreen(new XYZ({ x: 40, y: 40, z: 0 }));
         const far2 = view.worldToScreen(new XYZ({ x: 50, y: 50, z: 0 }));
-        expect(view.detectVisualRect(far1.x, far1.y, far2.x, far2.y)).not.toContain(annotationVisual);
+        expect(await view.detectVisualRect(far1.x, far1.y, far2.x, far2.y)).not.toContain(annotationVisual);
     });
 
     test("point picking raycasts the component's annotation batch and resolves the annotation", async () => {
@@ -129,7 +131,7 @@ describe("ThreeComponentObject member annotations — picking", () => {
         try {
             // the middle of the dimension line, world (-3, 25, 0)
             const p = view.worldToScreen(new XYZ({ x: -3, y: 25, z: 0 }));
-            const detected = view.detectVisual(p.x, p.y);
+            const detected = await view.detectVisual(p.x, p.y);
 
             expect(detected).toContain(annotationVisual);
             expect(spy).toHaveBeenCalled();
@@ -150,19 +152,23 @@ describe("ThreeComponentObject member annotations — picking", () => {
         const p = view.worldToScreen(new XYZ({ x: -3, y: 25, z: 0 }));
         const corner1 = view.worldToScreen(new XYZ({ x: -8.5, y: 23, z: 0 }));
         const corner2 = view.worldToScreen(new XYZ({ x: -5, y: 27, z: 0 }));
-        expect(view.detectVisual(p.x, p.y)).toContain(annotationVisual);
-        expect(view.detectVisualRect(corner1.x, corner1.y, corner2.x, corner2.y)).toContain(annotationVisual);
+        expect(await view.detectVisual(p.x, p.y)).toContain(annotationVisual);
+        expect(await view.detectVisualRect(corner1.x, corner1.y, corner2.x, corner2.y)).toContain(
+            annotationVisual,
+        );
 
         componentNode.visible = false;
         expect(annotationVisual.visible).toBe(false);
-        expect(view.detectVisual(p.x, p.y)).not.toContain(annotationVisual);
-        expect(view.detectVisualRect(corner1.x, corner1.y, corner2.x, corner2.y)).not.toContain(
+        expect(await view.detectVisual(p.x, p.y)).not.toContain(annotationVisual);
+        expect(await view.detectVisualRect(corner1.x, corner1.y, corner2.x, corner2.y)).not.toContain(
             annotationVisual,
         );
 
         componentNode.visible = true;
         expect(annotationVisual.visible).toBe(true);
-        expect(view.detectVisualRect(corner1.x, corner1.y, corner2.x, corner2.y)).toContain(annotationVisual);
+        expect(await view.detectVisualRect(corner1.x, corner1.y, corner2.x, corner2.y)).toContain(
+            annotationVisual,
+        );
     });
 
     test("removing the component unregisters its member annotations", async () => {

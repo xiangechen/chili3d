@@ -99,7 +99,7 @@ export class Document extends Observable implements IDocument {
         // courtesy — a view that cannot be captured, or a store that refuses the write,
         // must not turn a written document into a failed save (and a missing success toast).
         try {
-            const image = this.application.activeView?.toImage();
+            const image = await this.application.activeView?.toImage();
             await this.application.storage.put(Constants.DBName, Constants.RecentTable, this.id, {
                 id: this.id,
                 name: this.name,

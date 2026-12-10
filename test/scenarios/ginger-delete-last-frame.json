@@ -1,0 +1,45 @@
+{
+    "//": "After deleting the last object the viewport must not freeze on the old frame. A Three scene always has the origin axes, so even an empty document has an image; Ginger now likewise keeps a hidden anchor instance for the origin axes, so after deleting the last object both renderer and canvas remain and the viewport redraws a frame containing only the axes rather than stopping on the old frame. Assertions: after deletion the renderer still exists, the canvas is not replaced and is still attached to the view, its size is unchanged, the view DOM still contains only the view canvas and the orientation-gizmo canvas, and picking an empty document returns an empty array; creating another object then reuses the same canvas and picking works. Run with CHILI3D_WEBGPU=1 CHILI3D_URL=http://127.0.0.1:8080/?renderer=ginger.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, '删除最后一个对象前'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '立方体', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 40, 30, 20) }); document.modelManager.addNode(node); transaction.commit(); globalThis.__deleteLast = { node, before: view.canvasElement }; view.cameraController.fitContent({ scope: 'all', duration: 0 }); view.update(); await view.whenReady(); const before = globalThis.__deleteLast.before; const rect = view.dom.getBoundingClientRect(); if (!before.isConnected || view.canvasElement !== before) throw new Error('the initial canvas is not attached to the view'); if (view.renderer === undefined) throw new Error('the cube produced no renderer'); return { rect: [rect.left, rect.top, rect.width, rect.height], size: [before.width, before.height], canvases: view.dom.querySelectorAll('canvas').length }; })()",
+            "settle": false
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-with-cube",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const { node, before } = globalThis.__deleteLast; document.selection.setSelectedNodes([node], false); view.update(); await view.whenReady(); globalThis.__chiliTest.dispatch('modify.deleteNode'); const deadline = Date.now() + 8000; while (!globalThis.__chiliTest.pendingWork.isIdle && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50)); if (!globalThis.__chiliTest.pendingWork.isIdle) throw new Error('the delete command did not finish'); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 300)); const nodes = Array.from(core.NodeUtils.children(document.modelManager.rootNode)).length; const after = view.canvasElement; const canvases = view.dom.querySelectorAll('canvas').length; let pick = 'threw'; try { pick = (await view.detectShapes(core.ShapeTypes.face, before.width / 2, before.height / 2)).length; } catch (error) { pick = String(error); } const failure = { nodes, renderer: view.renderer !== undefined, replaced: after !== before, beforeConnected: before.isConnected, size: [after.width, after.height], beforeSize: [before.width, before.height], canvases, pick }; if (nodes !== 0) throw new Error('the object was not deleted: ' + JSON.stringify(failure)); if (view.renderer === undefined) throw new Error('an empty scene should keep the renderer to draw the origin coordinate system: ' + JSON.stringify(failure)); if (after !== before) throw new Error('an empty scene should not replace the canvas: ' + JSON.stringify(failure)); if (!before.isConnected) throw new Error('the canvas should stay attached to the document: ' + JSON.stringify(failure)); if (after.width !== before.width || after.height !== before.height) throw new Error('the new canvas size differs from the old one: ' + JSON.stringify(failure)); if (canvases !== 2) throw new Error('the view DOM should contain only the view canvas and the orientation gizmo canvas: ' + JSON.stringify(failure)); if (pick !== 0) throw new Error('picking in an empty document should return an empty array: ' + JSON.stringify(failure)); return failure; })()",
+            "settle": false
+        },
+        {
+            "kind": "screenshot",
+            "name": "02-after-delete",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const reset = view.canvasElement; const transaction = new core.Transaction(document, '删除后重新创建'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '立方体2', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 20, 15, 12) }); document.modelManager.addNode(node); transaction.commit(); view.update(); await view.whenReady(); const rect = view.dom.getBoundingClientRect(); const point = view.worldToScreen(new core.XYZ(0, 0, 12)); const hits = await view.detectShapes(core.ShapeTypes.face, point.x, point.y); const failure = { renderer: view.renderer !== undefined, canvasKept: view.canvasElement === reset, connected: reset.isConnected, hits: hits.length }; if (!failure.renderer) throw new Error('the renderer was not restored after re-creation: ' + JSON.stringify(failure)); if (!failure.canvasKept || !failure.connected) throw new Error('rebuilding the renderer did not reuse the reset canvas: ' + JSON.stringify(failure)); if (hits.length === 0) throw new Error('picking is unavailable after re-creation: ' + JSON.stringify(failure) + ' rect=' + JSON.stringify([rect.left, rect.top, rect.width, rect.height])); return failure; })()",
+            "settle": false
+        },
+        {
+            "kind": "screenshot",
+            "name": "03-recreated",
+            "settle": false
+        }
+    ]
+}

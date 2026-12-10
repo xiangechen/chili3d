@@ -438,10 +438,10 @@ export class SketchArraySession extends AxisDragHandler {
         this.data.picking.pointerMove(view, additivePick(event));
     }
 
-    override pointerUp(view: IView, event: PointerEvent): void {
+    override async pointerUp(view: IView, event: PointerEvent): Promise<void> {
         this.updateBadgeInterception(view, event);
         if (this.moveMode || this.arrowGesture) {
-            super.pointerUp(view, event);
+            await super.pointerUp(view, event);
             this.arrowGesture = false;
             this._activeHandle = undefined;
             // a click that only opened the click-move-click gesture has not ended it

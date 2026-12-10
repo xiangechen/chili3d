@@ -390,6 +390,31 @@ describe("TrackingSnap", () => {
         };
         expect(() => snap.snap(data)).not.toThrow();
     });
+
+    test("draws a one-way tracking line from the reference point toward the pointer", () => {
+        Config.instance.enableSnapTracking = true;
+        const snap = new TrackingSnap(() => XYZ.zero, false);
+        const view = createMockView();
+        const displayMesh = rs.fn((_datas: unknown[]) => 1);
+        view.document.visual.context.displayMesh = displayMesh as never;
+        // The mouse at (500, 300) maps to world (100, 0, 0), which lies on the X axis.
+        const result = snap.snap({ view, mx: 500, my: 300, shapes: [] });
+
+        expect(result?.type).toBe("trace");
+        expect(displayMesh).toHaveBeenCalledTimes(1);
+        const data = (displayMesh.mock.calls[0][0] as { position: Float32Array; lineType: string }[])[0];
+        expect(data.lineType).toBe("dash");
+        const [x1, y1, z1, x2, y2, z2] = data.position;
+        // Starts at the reference point, extends along the cursor direction (+X), and is
+        // long enough to cover the cursor's x = 100.
+        expect(x1).toBeCloseTo(0, 6);
+        expect(y1).toBeCloseTo(0, 6);
+        expect(z1).toBeCloseTo(0, 6);
+        expect(x2).toBeGreaterThanOrEqual(200);
+        expect(y2).toBeCloseTo(0, 6);
+        expect(z2).toBeCloseTo(0, 6);
+        snap.clear();
+    });
 });
 
 // ============================================================================

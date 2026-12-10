@@ -1,36 +1,9 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { CAMERA_FLY_DURATION, type XYZ } from "@chili3d/core";
-import { PerspectiveCamera, Vector3 } from "three";
+import { type Axis, CAMERA_FLY_DURATION, ViewGizmo, XYZ } from "@chili3d/core";
 import type { CameraController } from "../src/cameraController";
 import type { ThreeView } from "../src/threeView";
-import type { Axis, ViewGizmo } from "../src/viewGizmo";
-
-let ViewGizmoCtor: typeof ViewGizmo;
-
-beforeAll(async () => {
-    // Importing the real module registers the "view-gizmo" custom element tag, but the test
-    // stub (test/viewGizmo.ts, wired via the "./viewGizmo" alias used by threeView) may have
-    // claimed that tag already, depending on test-file evaluation order. Skip duplicate
-    // registrations so the import cannot throw in either order.
-    const originalDefine = customElements.define.bind(customElements);
-    customElements.define = (name, ctor, options) => {
-        if (!customElements.get(name)) {
-            originalDefine(name, ctor, options);
-        }
-    };
-    try {
-        ViewGizmoCtor = (await import("../src/viewGizmo")).ViewGizmo;
-    } finally {
-        customElements.define = originalDefine;
-    }
-    // Happy-DOM rejects `new` on unregistered custom element classes, so make sure the real
-    // class is registered under some tag even when the stub owns "view-gizmo".
-    if (customElements.get("view-gizmo") !== ViewGizmoCtor) {
-        customElements.define("view-gizmo-real", ViewGizmoCtor);
-    }
-});
 
 /**
  * Happy-DOM does not implement the 2D canvas context, so stub getContext
@@ -85,8 +58,9 @@ afterEach(() => {
 });
 
 interface MockController {
-    camera: PerspectiveCamera;
-    target: Vector3;
+    cameraPosition: XYZ;
+    cameraTarget: XYZ;
+    cameraUp: XYZ;
     rotate: ReturnType<typeof rs.fn>;
     setRotateCenterToSelected: ReturnType<typeof rs.fn>;
     lookAt: ReturnType<typeof rs.fn>;
@@ -94,17 +68,17 @@ interface MockController {
 
 function createGizmo(): { gizmo: ViewGizmo; cc: MockController; update: ReturnType<typeof rs.fn> } {
     const cc: MockController = {
-        camera: new PerspectiveCamera(),
-        target: new Vector3(0, 0, 0),
+        cameraPosition: new XYZ(0, 0, 100),
+        cameraTarget: XYZ.zero,
+        cameraUp: XYZ.unitY,
         rotate: rs.fn(),
         setRotateCenterToSelected: rs.fn(),
         lookAt: rs.fn(),
     };
-    cc.camera.position.set(0, 0, 100);
 
     const update = rs.fn();
     const view = { cameraController: cc, update } as unknown as ThreeView;
-    const gizmo = new ViewGizmoCtor(view);
+    const gizmo = new ViewGizmo(view);
     return { gizmo, cc, update };
 }
 
@@ -125,11 +99,11 @@ describe("ViewGizmo — construction and dom", () => {
         const { gizmo, cc } = createGizmo();
 
         const canvas = canvasOf(gizmo);
-        expect(gizmo.children.length).toBe(1);
-        expect(gizmo.children[0]).toBe(canvas);
+        expect(gizmo.element.children.length).toBe(1);
+        expect(gizmo.element.children[0]).toBe(canvas);
         expect(canvas.width).toBe(200);
         expect(canvas.height).toBe(200);
-        expect(gizmo.style.position).toBe("absolute");
+        expect(gizmo.element.style.position).toBe("absolute");
         expect(gizmo.cameraController).toBe(cc as unknown as CameraController);
     });
 
@@ -139,8 +113,8 @@ describe("ViewGizmo — construction and dom", () => {
         document.body.appendChild(dom);
         try {
             gizmo.setDom(dom);
-            expect(dom.contains(gizmo)).toBe(true);
-            expect(gizmo.parentElement).toBe(dom);
+            expect(dom.contains(gizmo.element)).toBe(true);
+            expect(gizmo.element.parentElement).toBe(dom);
         } finally {
             dom.remove();
         }
@@ -150,37 +124,37 @@ describe("ViewGizmo — construction and dom", () => {
         const { gizmo } = createGizmo();
         const dom = document.createElement("div");
         gizmo.setDom(dom);
-        expect(dom.contains(gizmo)).toBe(true);
+        expect(dom.contains(gizmo.element)).toBe(true);
 
         gizmo.dispose();
-        expect(dom.contains(gizmo)).toBe(false);
+        expect(dom.contains(gizmo.element)).toBe(false);
     });
 });
 
 describe("ViewGizmo — pointer interaction", () => {
     test("pointerenter sets the background, pointerout resets it and clears the mouse", () => {
         const { gizmo } = createGizmo();
-        document.body.appendChild(gizmo);
+        document.body.appendChild(gizmo.element);
         try {
             canvasOf(gizmo).dispatchEvent(new PointerEvent("pointerenter"));
-            expect(gizmo.style.backgroundColor).toBe("rgba(66, 66, 66, .9)");
+            expect(gizmo.element.style.backgroundColor).toBe("rgba(66, 66, 66, .9)");
 
-            (gizmo as any)._mouse = new Vector3(1, 2, 0);
+            (gizmo as any)._mouse = new XYZ(1, 2, 0);
             canvasOf(gizmo).dispatchEvent(new PointerEvent("pointerout"));
-            expect(gizmo.style.backgroundColor).toBe("transparent");
+            expect(gizmo.element.style.backgroundColor).toBe("transparent");
             expect((gizmo as any)._mouse).toBeUndefined();
         } finally {
-            gizmo.remove();
+            gizmo.dispose();
         }
     });
 
     test("detached gizmo no longer reacts to canvas events", () => {
         const { gizmo } = createGizmo();
-        document.body.appendChild(gizmo);
-        gizmo.remove();
+        document.body.appendChild(gizmo.element);
+        gizmo.dispose();
 
         canvasOf(gizmo).dispatchEvent(new PointerEvent("pointerenter"));
-        expect(gizmo.style.backgroundColor).toBe("");
+        expect(gizmo.element.style.backgroundColor).toBe("");
     });
 
     test("left-button drag rotates the camera by 4x the movement", () => {
@@ -195,7 +169,7 @@ describe("ViewGizmo — pointer interaction", () => {
         expect((gizmo as any)._canClick).toBe(false);
         expect(update).toHaveBeenCalledTimes(1);
         // The mouse position is tracked in canvas coordinates, scaled by 2
-        expect((gizmo as any)._mouse).toEqual(new Vector3(20, 20, 0));
+        expect((gizmo as any)._mouse).toEqual(new XYZ(20, 20, 0));
     });
 
     test("pointer move without left button only tracks the mouse", () => {
@@ -255,7 +229,7 @@ describe("ViewGizmo — click to align camera", () => {
         (gizmo as any)._onClick(pointerEvent({}));
 
         expect(cc.lookAt).not.toHaveBeenCalled();
-        expect(cc.camera.position.toArray()).toEqual([0, 0, 100]);
+        expect(cc.cameraPosition.toArray()).toEqual([0, 0, 100]);
     });
 
     test.each([
@@ -319,7 +293,7 @@ describe("ViewGizmo — update rendering", () => {
 
         gizmo.update();
         const xAxis = axesOf(gizmo).find((x) => x.axis === "x")!;
-        (gizmo as any)._mouse = xAxis.position.clone();
+        (gizmo as any)._mouse = new XYZ(xAxis.position);
 
         gizmo.update();
         expect((gizmo as any)._selectedAxis?.axis).toBe("x");
@@ -328,7 +302,7 @@ describe("ViewGizmo — update rendering", () => {
     test("update selects nothing when the mouse is far from every axis", () => {
         const { gizmo } = createGizmo();
 
-        (gizmo as any)._mouse = new Vector3(0, 0, 0);
+        (gizmo as any)._mouse = new XYZ(0, 0, 0);
         gizmo.update();
         expect((gizmo as any)._selectedAxis).toBeUndefined();
     });
@@ -338,7 +312,7 @@ describe("ViewGizmo — update rendering", () => {
 
         gizmo.update();
         const yAxis = axesOf(gizmo).find((x) => x.axis === "y")!;
-        (gizmo as any)._mouse = yAxis.position.clone();
+        (gizmo as any)._mouse = new XYZ(yAxis.position);
         gizmo.update();
         expect((gizmo as any)._selectedAxis?.axis).toBe("y");
 

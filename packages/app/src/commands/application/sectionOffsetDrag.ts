@@ -72,6 +72,7 @@ export class SectionOffsetDragHandler implements IEventHandler {
     private capturedPointer?: { dom: HTMLElement; id: number };
     private sectionHover?: IVisualObject;
     private sectionPointerDown?: SectionPick;
+    private sectionRevision = 0;
     private disposed = false;
 
     constructor(
@@ -117,11 +118,11 @@ export class SectionOffsetDragHandler implements IEventHandler {
         this.document.visual.update();
     }
 
-    pointerDown(view: IView, event: PointerEvent): void {
+    async pointerDown(view: IView, event: PointerEvent): Promise<void> {
         if (event.button !== 0 || !event.isPrimary) return;
         const handle = this.handleAt(view, event);
         if (handle === undefined) {
-            this.sectionPointerDown = this.sectionAt(view, event);
+            this.sectionPointerDown = await this.sectionAt(view, event);
             if (this.sectionPointerDown) event.preventDefault();
             return;
         }
@@ -149,9 +150,13 @@ export class SectionOffsetDragHandler implements IEventHandler {
         this.setHovered(view, handle);
     }
 
-    pointerMove(view: IView, event: PointerEvent): void {
+    async pointerMove(view: IView, event: PointerEvent): Promise<void> {
         if (event.buttons === MOUSE_MIDDLE) return;
-        if (this.dragging === undefined) this.updateSectionHover(view, event);
+        const hovering = this.dragging === undefined;
+        if (hovering) await this.updateSectionHover(view, event);
+        // The hover pick can await a frame; a press arriving meanwhile makes this move
+        // stale, and its buttons===0 must not end the drag that press began.
+        if (hovering && this.dragging !== undefined) return;
         if (this.dragging !== undefined && event.buttons === 0) {
             this.endDrag(event);
             return;
@@ -179,7 +184,7 @@ export class SectionOffsetDragHandler implements IEventHandler {
         }
     }
 
-    pointerUp(view: IView, event: PointerEvent): void {
+    async pointerUp(view: IView, event: PointerEvent): Promise<void> {
         if (this.dragging !== undefined) {
             this.endDrag(event);
             return;
@@ -187,7 +192,7 @@ export class SectionOffsetDragHandler implements IEventHandler {
         const picked = this.sectionPointerDown;
         this.sectionPointerDown = undefined;
         if (!picked) return;
-        if (this.sectionAt(view, event)?.visual === picked.visual) {
+        if ((await this.sectionAt(view, event))?.visual === picked.visual) {
             this.document.selection.setSelectedNodes([picked.node], event.shiftKey === true);
         }
         event.preventDefault();
@@ -267,17 +272,18 @@ export class SectionOffsetDragHandler implements IEventHandler {
         );
     }
 
-    private sectionAt(view: IView, event: MouseEvent): SectionPick | undefined {
-        for (const visual of view.detectVisual(event.offsetX, event.offsetY)) {
+    private async sectionAt(view: IView, event: MouseEvent): Promise<SectionPick | undefined> {
+        for (const visual of await view.detectVisual(event.offsetX, event.offsetY)) {
             const node = this.document.visual.context.getNode(visual);
             if (node instanceof SectionPlaneNode) return { visual, node };
         }
         return undefined;
     }
 
-    private updateSectionHover(view: IView | undefined, event: MouseEvent | undefined): void {
-        const next = view && event ? this.sectionAt(view, event)?.visual : undefined;
-        if (next === this.sectionHover) return;
+    private async updateSectionHover(view: IView | undefined, event: MouseEvent | undefined): Promise<void> {
+        const revision = ++this.sectionRevision;
+        const next = view && event ? (await this.sectionAt(view, event))?.visual : undefined;
+        if (revision !== this.sectionRevision || next === this.sectionHover) return;
         if (this.sectionHover) {
             this.document.visual.highlighter.removeState(
                 this.sectionHover,

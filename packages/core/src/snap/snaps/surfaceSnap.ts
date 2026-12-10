@@ -28,12 +28,12 @@ function projectOntoWorldSurface(data: VisualShapeData): XYZ | undefined {
 }
 
 export class SurfaceSnap implements ISnap {
-    snap(data: MouseAndDetected): SnapResult | undefined {
+    async snap(data: MouseAndDetected): Promise<SnapResult | undefined> {
         if (!Config.instance.enableSnap) return undefined;
         if (!ObjectSnapTypeUtils.hasType(Config.instance.snapType, ObjectSnapTypes.onSurface))
             return undefined;
 
-        const shapes = data.view.detectShapes(
+        const shapes = await data.view.detectShapes(
             ShapeTypes.face,
             data.mx,
             data.my,

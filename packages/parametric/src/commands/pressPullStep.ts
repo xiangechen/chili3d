@@ -170,7 +170,7 @@ export class PressPullHandler extends AxisDragHandler {
         return { meshes: meshes ?? [] };
     }
 
-    protected override onHover(view: IView, event: PointerEvent): void {
+    protected override async onHover(view: IView, event: PointerEvent): Promise<void> {
         if (this.arrowLength === undefined) this.refreshArrow(view);
         if (this.isOverArrow(view, event)) {
             this.clearHover();
@@ -179,8 +179,9 @@ export class PressPullHandler extends AxisDragHandler {
         }
         this.setArrowHover(view, false);
 
-        const shape = this.detect(view, event);
-        if (shape === this.hovered) return;
+        const revision = this.interactionRevision;
+        const shape = await this.detect(view, event);
+        if (revision !== this.interactionRevision || shape === this.hovered) return;
         this.clearHover();
         this.hovered = shape;
         if (shape !== undefined) {
@@ -237,8 +238,8 @@ export class PressPullHandler extends AxisDragHandler {
         this.hovered = undefined;
     }
 
-    protected override onClick(view: IView, event: PointerEvent): void {
-        const shape = this.detect(view, event);
+    protected override async onClick(view: IView, event: PointerEvent): Promise<void> {
+        const shape = await this.detect(view, event);
         if (shape === undefined) return;
         const at = this.picked.findIndex((x) => PressPullHandler.same(x, shape));
         if (at >= 0) {
@@ -280,8 +281,8 @@ export class PressPullHandler extends AxisDragHandler {
      * PROFILES alone: a sketch's edges are the lines that draw those profiles, and pushing one is
      * not a thing (the edge branch would open a Fillet on a sketch line).
      */
-    private detect(view: IView, event: PointerEvent): VisualShapeData | undefined {
-        const detected = view.detectShapes(
+    private async detect(view: IView, event: PointerEvent): Promise<VisualShapeData | undefined> {
+        const detected = await view.detectShapes(
             (ShapeTypes.face | ShapeTypes.edge) as typeof ShapeTypes.face,
             event.offsetX,
             event.offsetY,

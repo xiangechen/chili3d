@@ -73,6 +73,13 @@ export class IndexedDBStorage implements IStorage {
         });
     }
 
+    async pageEntries(database: string, table: string, page: number): Promise<{ id: string; value: any }[]> {
+        const db = await this.open(database);
+        return Promise.try(IndexedDBStorage.getPageEntries, db, table, page).finally(() => {
+            db.close();
+        });
+    }
+
     private open(dbName: string): Promise<IDBDatabase> {
         const request = window.indexedDB.open(dbName);
         return new Promise((resolve, reject) => {
@@ -116,7 +123,18 @@ export class IndexedDBStorage implements IStorage {
         page: number,
         count: number = 20,
     ): Promise<any[]> {
-        const result: any[] = [];
+        return IndexedDBStorage.getPageEntries(db, storeName, page, count).then((entries) =>
+            entries.map((entry) => entry.value),
+        );
+    }
+
+    private static getPageEntries(
+        db: IDBDatabase,
+        storeName: string,
+        page: number,
+        count: number = 20,
+    ): Promise<{ id: string; value: any }[]> {
+        const result: { id: string; value: any }[] = [];
         let index = 0;
         let isAdvanced = false;
         const request = db.transaction([storeName], "readonly").objectStore(storeName).openCursor();
@@ -131,7 +149,7 @@ export class IndexedDBStorage implements IStorage {
                     isAdvanced = true;
                     cursor.advance(page * count);
                 } else {
-                    result.push(cursor.value);
+                    result.push({ id: String(cursor.primaryKey), value: cursor.value });
                     index++;
                     cursor.continue();
                 }

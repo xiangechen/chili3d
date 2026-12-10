@@ -61,6 +61,7 @@ const sharedApp = new Application({
         put: async () => true,
         delete: async () => true,
         page: async () => [],
+        pageEntries: async () => [],
     },
     dataExchange: {
         import: async () => {},

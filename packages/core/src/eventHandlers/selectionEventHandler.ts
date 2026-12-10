@@ -2,7 +2,7 @@
 // See LICENSE file in the project root for full license information.
 
 import type { IDocument } from "../document";
-import type { AsyncController } from "../foundation";
+import { type AsyncController, Logger } from "../foundation";
 import type { IEventHandler, IView } from "../visual";
 
 const MOUSE_MIDDLE = 4;
@@ -28,8 +28,13 @@ interface SelectionRect {
 export abstract class SelectionHandler implements IEventHandler {
     protected rect?: SelectionRect;
     protected showRect = true;
+    protected suppressRect = false;
     protected mouse = { isDown: false, x: 0, y: 0 };
     protected readonly pointerEventMap: Map<number, PointerEvent> = new Map();
+    protected detectionRevision = 0;
+    protected gestureRevision = 0;
+    private highlightTask: Promise<void> = Promise.resolve();
+    private highlightPoint?: { x: number; y: number };
 
     isEnabled = true;
     /**
@@ -59,17 +64,29 @@ export abstract class SelectionHandler implements IEventHandler {
     };
 
     protected disposeInternal() {
+        this.detectionRevision++;
+        this.gestureRevision++;
+        this.removeRect();
         this.pointerEventMap.clear();
     }
 
-    pointerMove(view: IView, event: PointerEvent): void {
+    pointerMove(view: IView, event: PointerEvent): void | Promise<void> {
         if (event.buttons === MOUSE_MIDDLE) return;
         if (this.rect) this.updateRect(this.rect, event);
-
-        this.setHighlight(view, event);
+        this.queueHighlight(view, event);
+        return this.highlightTask;
     }
 
-    protected abstract setHighlight(view: IView, event: PointerEvent): void;
+    private queueHighlight(view: IView, event: PointerEvent) {
+        this.detectionRevision++;
+        this.highlightPoint = { x: event.offsetX, y: event.offsetY };
+        const revision = this.detectionRevision;
+        this.highlightTask = (async () => this.setHighlight(view, event))().catch((error) => {
+            if (revision === this.detectionRevision) Logger.error("Async pick failed", error);
+        });
+    }
+
+    protected abstract setHighlight(view: IView, event: PointerEvent): void | Promise<void>;
 
     protected abstract cleanHighlights(): void;
 
@@ -89,6 +106,11 @@ export abstract class SelectionHandler implements IEventHandler {
     pointerDown(view: IView, event: PointerEvent): void {
         event.preventDefault();
         if (event.button === 0 && event.isPrimary) {
+            // A new press owns the pointer from here on: a release still waiting on its own
+            // pick belongs to the previous gesture and must not commit (or tear down the
+            // rect) over this one.
+            this.gestureRevision++;
+            this.removeRect();
             this.mouse = { isDown: true, x: event.offsetX, y: event.offsetY };
             if (this.multiMode && this.showRect) {
                 this.rect = this.initRect(event);
@@ -105,7 +127,7 @@ export abstract class SelectionHandler implements IEventHandler {
     }
 
     protected updateRect(rect: SelectionRect, event: PointerEvent) {
-        if (this.pointerEventMap.size !== 1) return;
+        if (this.suppressRect || this.pointerEventMap.size !== 1) return;
         rect.element.style.display = "block";
         const [x1, y1] = [Math.min(rect.clientX, event.clientX), Math.min(rect.clientY, event.clientY)];
         const [x2, y2] = [Math.max(rect.clientX, event.clientX), Math.max(rect.clientY, event.clientY)];
@@ -117,27 +139,66 @@ export abstract class SelectionHandler implements IEventHandler {
         });
     }
 
-    pointerOut(view: IView, event: PointerEvent): void {
+    pointerOut(_view: IView, event: PointerEvent): void {
+        this.detectionRevision++;
+        this.highlightPoint = undefined;
         if (event.isPrimary) {
+            this.gestureRevision++;
             this.mouse.isDown = false;
-            this.removeRect(view);
+            this.removeRect();
             this.cleanHighlights();
         }
         this.pointerEventMap.delete(event.pointerId);
     }
 
-    pointerUp(view: IView, event: PointerEvent): void {
+    async pointerUp(view: IView, event: PointerEvent): Promise<void> {
         event.preventDefault();
+        if (event.isPrimary) this.gestureRevision++;
+        const gesture = this.gestureRevision;
 
         if (this.mouse.isDown && event.isPrimary) {
-            this.completeSelection(view, event);
+            // The pick can await a frame while a move (or a pointer out) arrives; only what
+            // was under the released position, in the gesture it released, may be committed.
+            if (await this.settleHighlight(view, event, gesture)) {
+                this.completeSelection(view, event);
+            }
+        } else if (!this.mouse.isDown) {
+            this.removeRect();
         }
+        this.pointerEventMap.delete(event.pointerId);
+    }
+
+    /**
+     * Drives the highlight round up to the released position. A round overtaken by a move has
+     * its result dropped by the revision check in `setHighlight`, so it is run again there;
+     * the last round, with no newer revision, is the one `select` may read.
+     */
+    private async settleHighlight(view: IView, event: PointerEvent, gesture: number): Promise<boolean> {
+        for (;;) {
+            if (gesture !== this.gestureRevision) return false;
+            const point = this.highlightPoint;
+            if (!point || point.x !== event.offsetX || point.y !== event.offsetY) {
+                this.queueHighlight(view, event);
+            }
+            const revision = this.detectionRevision;
+            await this.highlightTask;
+            if (gesture !== this.gestureRevision) return false;
+            if (revision === this.detectionRevision) return true;
+        }
+    }
+
+    pointerCancel(_view: IView, event: PointerEvent): void {
+        this.detectionRevision++;
+        this.gestureRevision++;
+        this.mouse.isDown = false;
+        this.removeRect();
+        this.cleanHighlights();
         this.pointerEventMap.delete(event.pointerId);
     }
 
     protected completeSelection(view: IView, event: PointerEvent): number {
         this.mouse.isDown = false;
-        this.removeRect(view);
+        this.removeRect();
         const count = this.select(view, event);
         this.cleanHighlights();
         view.update();
@@ -147,7 +208,7 @@ export abstract class SelectionHandler implements IEventHandler {
         return count;
     }
 
-    protected removeRect(view: IView) {
+    protected removeRect() {
         this.rect?.element.remove();
         this.rect = undefined;
     }

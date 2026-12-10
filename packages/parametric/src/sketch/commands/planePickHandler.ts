@@ -145,12 +145,15 @@ export class PlanePickHandler extends BasePlanePickHandler<PlanePickResult> {
         return point === undefined ? undefined : { kind: "face", data: face, point };
     }
 
-    protected override setHighlight(view: IView, event: PointerEvent): void {
+    protected override async setHighlight(view: IView, event: PointerEvent): Promise<void> {
+        const revision = this.detectionRevision;
         const ray = view.rayAt(event.offsetX, event.offsetY);
         const hoveredDatum = this.detectDatum(ray);
         const hoveredPlaneNode = hoveredDatum >= 0 ? -1 : this.detectPlaneNode(ray);
         if (hoveredDatum >= 0 || hoveredPlaneNode >= 0) this.cleanHighlights();
-        else super.setHighlight(view, event);
+        else await super.setHighlight(view, event);
+        // A face pick awaited a frame: a newer hover may have replaced this one meanwhile.
+        if (revision !== this.detectionRevision) return;
         this.setHoveredDatum(view, hoveredDatum);
         this.setHoveredPlaneNode(view, hoveredPlaneNode);
     }

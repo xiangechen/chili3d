@@ -1,0 +1,33 @@
+{
+    "//": "Subpixel line visibility: a 0.3 CSS-pixel shallow diagonal is rasterized with a one-physical-pixel distance field and alpha-compensated back to its requested width. At the body and round caps, integrate raw pixel alpha down nearby vertical columns and retain the best local column to avoid pixel-column quantization: coverage must stay near 0.3 instead of becoming a full one-pixel line or disappearing. Native display readback covers both 1x and 4x; this scenario verifies the browser/GCAD path. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; core.VisualConfig.defaultEdgeColor = 0xffffff; const transaction = new core.Transaction(document, '亚像素线宽回归'); transaction.start(); const shape = document.application.shapeProvider.factory.line(new core.XYZ(-100, -75, 0), new core.XYZ(100, -45, 0)); const node = new core.EditableShapeNode({ document, name: '亚像素白线', shape }); document.modelManager.addNode(node); transaction.commit(); const edges = node.mesh.edges; if (!edges) throw new Error('line mesh is missing'); edges.lineWidth = 0.3; document.visual.context.redrawNode([node]); view.cameraController.lookAt(new core.XYZ(0, -60, 300), new core.XYZ(0, -60, 0), new core.XYZ(0, 1, 0), { duration: 0 }); view.update(); await view.whenReady(); globalThis.__subpixelLine = { view, a: [-100, -75], b: [100, -45] }; return { width: view.width, height: view.height, pixelRatio: view.pixelRatio() }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const { view, a, b } = globalThis.__subpixelLine; const width = 740; const height = 478; const restore = view.beginImageCapture(width, height); try { view.update(); await view.whenReady(); const url = view.canvasElement.toDataURL(); globalThis.__subpixelLine.image = url; const image = await createImageBitmap(await (await fetch(url)).blob()); const canvas = new OffscreenCanvas(width, height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const data = context.getImageData(0, 0, width, height).data; const alphaAt = (x, y) => data[(y * width + x) * 4 + 3]; const background = alphaAt(4, 4); const project = (point) => view.cameraController.worldToScreen(new core.XYZ(point[0], point[1], 0), width, height); const start = project(a); const end = project(b); const delta = { x: end.x - start.x, y: end.y - start.y }; const sample = (t) => { const center = { x: start.x + delta.x * t, y: start.y + delta.y * t }; const centerY = Math.round(center.y); let best = 0; for (let x = Math.floor(center.x) - 1; x <= Math.ceil(center.x) + 1; x++) { let area = 0; for (let y = centerY - 8; y <= centerY + 8; y++) area += Math.max(0, alphaAt(x, y) - background); best = Math.max(best, area); } return best / 255; }; const samples = [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1].map((t) => ({ t, area: sample(t) })); const areas = samples.map((entry) => entry.area); const min = Math.min(...areas); const max = Math.max(...areas); const average = areas.reduce((sum, area) => sum + area, 0) / areas.length; const ratio = max / Math.max(min, 1e-6); const result = { background, samples, average, ratio, msaa: JSON.parse(view.renderer.statsJson()).msaaSamples }; globalThis.__subpixelLine.result = result; return result; } finally { restore(); } })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const image = document.createElement('img'); image.src = globalThis.__subpixelLine.image; image.style.display = 'block'; image.style.width = '740px'; image.style.height = '478px'; document.body.replaceChildren(image); document.body.style.margin = '0'; document.body.style.background = '#202224'; return true; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-line-subpixel",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const result = globalThis.__subpixelLine.result; const detail = JSON.stringify(result); if (result.average < 0.15 || result.average > 0.45) throw new Error('subpixel line should retain its requested integrated coverage: ' + detail); if (result.samples.some((entry) => entry.area < 0.08) || result.samples.some((entry) => entry.area > 0.55) || result.ratio > 1.8) throw new Error('subpixel line is discontinuous, unattenuated, or has inconsistent caps: ' + detail); return true; })()"
+        }
+    ]
+}

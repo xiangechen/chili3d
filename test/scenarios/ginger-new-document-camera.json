@@ -1,0 +1,29 @@
+{
+    "//": "After creating a new empty document, the view must not move by itself when the first model is drawn: GingerView used to have fitInitialFrame auto-framing - it called fitContent for views whose camera had never been set explicitly, and deliberately did not mark an empty document as framed, framing later once nodes were added, so the first model drawn in an empty document was pulled to the center of the screen and its distance recomputed (measured: the camera jumped from (1500,1500,1500)/target (0,0,0) to (700.05,700.05,200.05)/target (520,520,20)). Three never auto-frames: after opening/importing a file, framing is done explicitly by the application layer via fitContent (doc.open, recent documents on the home page, drag-drop of .cd, importFiles, and the AI fit_view tool all do it), so the adapter simply removes auto-framing and keeps no second framing policy. The scenario records the default camera in a brand-new document, then draws a box far from the origin and asserts that neither camera position nor target changed. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const view = globalThis.activeView; const controller = view.cameraController; await view.whenReady(); globalThis.__fresh = { position: controller.cameraPosition, target: controller.cameraTarget }; return { nodes: (globalThis.activeDocument.modelManager.rootNode?.length ?? 0), position: controller.cameraPosition.toArray?.() ?? controller.cameraPosition, target: controller.cameraTarget.toArray?.() ?? controller.cameraTarget }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const document = view.document; const transaction = new core.Transaction(document, '首个盒体'); transaction.start(); const shape = document.application.shapeProvider.factory.box(new core.Plane({ origin: new core.XYZ(500, 500, 0), normal: core.XYZ.unitZ, xvec: core.XYZ.unitX }), 40, 40, 40); const node = new core.EditableShapeNode({ document, name: '首个盒体', shape }); document.modelManager.addNode(node); transaction.commit(); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 300)); const controller = view.cameraController; const moved = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); const position = controller.cameraPosition; const target = controller.cameraTarget; const result = { positionMoved: moved(position, globalThis.__fresh.position), targetMoved: moved(target, globalThis.__fresh.target), position: position.toArray(), target: target.toArray(), errors: globalThis.__errors }; if (result.positionMoved > 1e-6 || result.targetMoved > 1e-6) throw new Error('the camera moved on its own after drawing the first model: ' + JSON.stringify(result)); if (result.errors.length > 0) throw new Error('drawing reported errors: ' + JSON.stringify(result.errors)); return result; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-after-first-box",
+            "settle": false
+        }
+    ]
+}

@@ -1,0 +1,45 @@
+{
+    "//": "Bulk-creation regression: reproduce the 8000 boxes of the \"performance test\" command (20^3 on a spacing of 11), timing each batch of 1000. The adapter used to scan the whole document in syncSectionNodes every time a node was added and call view.update(), while updateSectionFrames walked every visual to compute the scene bounding box even with no section planes - creation degraded to O(N^2) (measured: 8000 boxes took 31.2 s versus 3.8 s in Three; orbit frames 133-233 ms). After the fix, per-batch time is independent of the number of existing nodes (8000 in 0.4-0.55 s) and orbit frames are about 9 ms. The scenario asserts the last batch takes no more than 4x the first and checks the instance count at the end. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } return true; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; if (document.visual.constructor.name !== 'GingerVisual') throw new Error('not using GingerVisual'); const factory = document.application.shapeProvider.factory; const material = document.modelManager.materials.at(0); const ready = async () => view.whenReady ? view.whenReady() : new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); const transaction = new core.Transaction(document, '批量创建回归 8000'); transaction.start(); const batches = []; let index = 0; for (let batch = 0; batch < 8; batch++) { const start = performance.now(); for (let item = 0; item < 1000; item++) { const x = index % 20; const y = Math.floor(index / 20) % 20; const z = Math.floor(index / 400); const plane = core.Plane.XY.translateTo(new core.XYZ(x * 11, y * 11, z * 11)); const shape = factory.box(plane, 7 + (index % 3), 6 + (index % 3), 5 + (index % 3)); document.modelManager.addNode(new core.EditableShapeNode({ document, name: 'perf box ' + index, shape, materialId: material.id })); index++; } batches.push(performance.now() - start); } transaction.commit(); view.cameraController.lookAt(new core.XYZ(760, 760, 980), new core.XYZ(105, 105, 105), new core.XYZ(0, 0, 1), { duration: 0 }); const first = performance.now(); view.update(); await ready(); const firstFrameMs = performance.now() - first; const context = document.visual.context; const stats = view.renderer && view.renderer.statsJson ? JSON.parse(view.renderer.statsJson()) : undefined; globalThis.__createMany = { view, ready }; if (context.shapeCount !== 8000) throw new Error('entity count mismatch: ' + context.shapeCount); if (!stats || stats.instances !== 16000) throw new Error('instance count mismatch (8000 surfaces + 8000 edges): ' + JSON.stringify(stats ? { instances: stats.instances } : undefined)); if (batches[7] > batches[0] * 4) throw new Error('node creation time grows with the existing node count (suspected O(N²)): ' + JSON.stringify(batches)); return { batches, firstFrameMs, instances: stats.instances }; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "00-created",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const state = globalThis.__createMany; const view = state.view; const frames = []; for (let step = 1; step <= 4; step++) { const angle = (Math.PI / 3) * (step / 4); const eye = new core.XYZ(105 + 900 * Math.cos(angle), 105 + 900 * Math.sin(angle), 700); view.cameraController.lookAt(eye, new core.XYZ(105, 105, 105), new core.XYZ(0, 0, 1), { duration: 0 }); const start = performance.now(); view.update(); await state.ready(); frames.push(performance.now() - start); } for (const frame of frames) if (!Number.isFinite(frame) || frame > 5000) throw new Error('abnormal orbit frame: ' + JSON.stringify(frames)); return { frames }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const errors = globalThis.__errors; if (errors.length > 0) throw new Error('batch creation reported errors: ' + JSON.stringify(errors)); return { errors }; })()"
+        }
+    ]
+}

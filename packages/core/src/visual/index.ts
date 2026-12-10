@@ -11,7 +11,7 @@ export * from "./highlighter";
 export * from "./meshExporter";
 export * from "./previewVisual";
 export * from "./view";
-export * from "./viewGizmo";
+export * from "./viewGizmoElement";
 export * from "./viewport";
 export * from "./viewUtils";
 export * from "./visual";

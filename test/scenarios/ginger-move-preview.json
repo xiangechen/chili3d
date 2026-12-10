@@ -1,0 +1,98 @@
+{
+    "//": "Move preview no longer rebuilds the whole scene: the preview is a transient visual, and previously every pointer move made transientDirty trigger a full-group rebuild (about 2 s per frame with 8000 entities). Transient visual changes now go through an engine-side local patch that only adds/removes transient entities. Assertions: after selecting all 1000 boxes and entering modify.move, during pointer movement replaceCadBinaryScene calls are 0, applyCadPatch calls are greater than 0, and the transient visual exists; after cancelling, transient visuals are cleared and there is still no full rebuild. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const transaction = new core.Transaction(document, '移动预览回归'); transaction.start(); const nodes = []; for (let x = 0; x < 10; x++) for (let y = 0; y < 10; y++) for (let z = 0; z < 10; z++) { const position = core.XYZ.zero.add(core.XYZ.unitX.multiply(x * 11)).add(core.XYZ.unitY.multiply(y * 11)).add(core.XYZ.unitZ.multiply(z * 11)); const box = document.application.shapeProvider.factory.box(core.Plane.XY.translateTo(position), 8, 8, 8); const node = new core.EditableShapeNode({ document, name: 'box', shape: box }); document.modelManager.addNode(node); nodes.push(node); } transaction.commit(); document.selection.setSelectedNodes(nodes, false); view.cameraController.lookAt(new core.XYZ(30, -30, 30), new core.XYZ(55, 55, 55), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); globalThis.__movePreview = { nodes, replaces: 0, transientCalls: 0 }; const renderer = view.renderer; const replace = renderer.replaceCadBinaryScene.bind(renderer); renderer.replaceCadBinaryScene = (...args) => { globalThis.__movePreview.replaces++; return replace(...args); }; const transient = renderer.setTransientScene.bind(renderer); renderer.setTransientScene = (...args) => { globalThis.__movePreview.transientCalls++; return transient(...args); }; const rect = view.dom.getBoundingClientRect(); const center = { x: rect.left + view.width / 2, y: rect.top + view.height / 2 }; globalThis.__movePoints = { first: center, moves: [ { x: center.x + 60, y: center.y - 40 }, { x: center.x + 90, y: center.y - 60 }, { x: center.x + 120, y: center.y - 80 } ] }; return { nodes: nodes.length, replaces: globalThis.__movePreview.replaces }; })()"
+        },
+        {
+            "kind": "runCommand",
+            "name": "modify.move",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__movePoints.first",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 400,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__movePoints.first",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 400,
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__movePoints.moves[0]",
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__movePoints.moves[1]",
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__movePoints.moves[2]",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const view = globalThis.activeView; const context = view.document.visual.context; const state = globalThis.__movePreview; const failure = { replaces: state.replaces, transientCalls: state.transientCalls, transient: context.transient.count, errors: globalThis.__errors.filter((message) => /Ginger|failed|失败/.test(message)) }; if (failure.replaces !== 0) throw new Error('move preview triggered a whole-group rebuild: ' + JSON.stringify(failure)); if (failure.transientCalls === 0) throw new Error('move preview did not use the engine transient layer: ' + JSON.stringify(failure)); if (failure.transient === 0) throw new Error('move preview drew no transient visual: ' + JSON.stringify(failure)); if (failure.errors.length > 0) throw new Error('move preview reported errors: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(() => { const view = globalThis.activeView; const context = view.document.visual.context; const state = globalThis.__movePreview; if (context.transient.count !== 0) throw new Error('transient visuals were not cleaned up after cancelling: ' + context.transient.count); if (state.replaces !== 0) throw new Error('a failed cancel caused a whole-group rebuild: ' + state.replaces); return { replaces: state.replaces, transientCalls: state.transientCalls, transient: context.transient.count }; })()"
+        }
+    ]
+}

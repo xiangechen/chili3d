@@ -96,7 +96,7 @@ describe("ExtrudeDragHandler", () => {
         });
     }
 
-    test("shows the confirm control from the start and confirms a non-zero drag", () => {
+    test("shows the confirm control from the start and confirms a non-zero drag", async () => {
         const data = dragData();
         const pub = rs.spyOn(PubSub.default, "pub").mockImplementation(() => {});
         const handler = new ExtrudeDragHandler(doc, controller, data);
@@ -107,12 +107,12 @@ describe("ExtrudeDragHandler", () => {
         expect(confirmControl).toBeDefined();
         expect(controller.result).toBeUndefined();
 
-        handler.pointerDown(view, createPointerEvent({ offsetX: 100, offsetY: 200 }));
+        await handler.pointerDown(view, createPointerEvent({ offsetX: 100, offsetY: 200 }));
         // crossing the drag threshold grabs the current projection: no jump
-        handler.pointerMove(view, createPointerEvent({ offsetX: 113, offsetY: 200 }));
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 113, offsetY: 200 }));
         expect(handler.state.dist).toBeCloseTo(0);
-        handler.pointerMove(view, createPointerEvent({ offsetX: 120, offsetY: 200 }));
-        handler.pointerUp(view, createPointerEvent({ offsetX: 120, offsetY: 200 }));
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 120, offsetY: 200 }));
+        await handler.pointerUp(view, createPointerEvent({ offsetX: 120, offsetY: 200 }));
 
         // The release does not commit; confirming (the button) does.
         expect(controller.result).toBeUndefined();
@@ -123,7 +123,7 @@ describe("ExtrudeDragHandler", () => {
         pub.mockRestore();
     });
 
-    test("overlays are drawn translucent and on top of the preview", () => {
+    test("overlays are drawn translucent and on top of the preview", async () => {
         const pub = rs.spyOn(PubSub.default, "pub").mockImplementation(() => {});
         const overlay = fakeMesh();
         const data = dragData();
@@ -141,7 +141,7 @@ describe("ExtrudeDragHandler", () => {
         handler.dispose();
     });
 
-    test("draws the drag arrow unlit so section rendering keeps it whole", () => {
+    test("draws the drag arrow unlit so section rendering keeps it whole", async () => {
         const pub = rs.spyOn(PubSub.default, "pub").mockImplementation(() => {});
         const display = rs.fn((_datas: ShapeMeshData[], _options?: MeshOption) => 5);
         (doc.visual.context as any).displayMesh = display;
@@ -154,7 +154,7 @@ describe("ExtrudeDragHandler", () => {
         pub.mockRestore();
     });
 
-    test("confirming at zero depth is a no-op", () => {
+    test("confirming at zero depth is a no-op", async () => {
         const pub = rs.spyOn(PubSub.default, "pub").mockImplementation(() => {});
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
         const confirmControl = pub.mock.calls.find((x) => x[0] === "showConfirmControl")?.[1] as any;
@@ -165,7 +165,7 @@ describe("ExtrudeDragHandler", () => {
         handler.dispose();
     });
 
-    test("a condition that measures its own reach confirms at zero depth", () => {
+    test("a condition that measures its own reach confirms at zero depth", async () => {
         const view = createHandlerMockView({ document: doc });
         doc.application.activeView = view;
         const pub = rs.spyOn(PubSub.default, "pub").mockImplementation(() => {});
@@ -185,7 +185,7 @@ describe("ExtrudeDragHandler", () => {
         handler.dispose();
     });
 
-    test("confirming a non-zero depth without dragging commits against the active view", () => {
+    test("confirming a non-zero depth without dragging commits against the active view", async () => {
         const view = createHandlerMockView({ document: doc });
         doc.application.activeView = view;
         const pub = rs.spyOn(PubSub.default, "pub").mockImplementation(() => {});
@@ -203,7 +203,7 @@ describe("ExtrudeDragHandler", () => {
         handler.dispose();
     });
 
-    test("the arrow starts at the command's depth so it matches the depth input", () => {
+    test("the arrow starts at the command's depth so it matches the depth input", async () => {
         const data = dragData();
         data.depth = 7;
         const handler = new ExtrudeDragHandler(doc, controller, data);
@@ -250,7 +250,7 @@ describe("ExtrudeDragHandler", () => {
         expect(result?.plane?.origin.y).toBeCloseTo(1);
     });
 
-    test("the arrow base includes the start offset", () => {
+    test("the arrow base includes the start offset", async () => {
         const data = dragData();
         data.depth = 5;
         data.startOffset = 3;
@@ -260,12 +260,12 @@ describe("ExtrudeDragHandler", () => {
         handler.dispose();
     });
 
-    test("a press-release without moving does not commit", () => {
+    test("a press-release without moving does not commit", async () => {
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
         const view = dragView();
 
-        handler.pointerDown(view, createPointerEvent({ offsetX: 100, offsetY: 200 }));
-        handler.pointerUp(view, createPointerEvent({ offsetX: 100, offsetY: 200 }));
+        await handler.pointerDown(view, createPointerEvent({ offsetX: 100, offsetY: 200 }));
+        await handler.pointerUp(view, createPointerEvent({ offsetX: 100, offsetY: 200 }));
 
         expect(controller.result).toBeUndefined();
     });
@@ -280,73 +280,73 @@ describe("ExtrudeDragHandler", () => {
         });
     }
 
-    function clickArrow(handler: ExtrudeDragHandler, view: IView, offsetY = 260) {
-        handler.pointerDown(view, createPointerEvent({ offsetX: 401, offsetY }));
-        handler.pointerUp(view, createPointerEvent({ offsetX: 401, offsetY }));
+    async function clickArrow(handler: ExtrudeDragHandler, view: IView, offsetY = 260) {
+        await handler.pointerDown(view, createPointerEvent({ offsetX: 401, offsetY }));
+        await handler.pointerUp(view, createPointerEvent({ offsetX: 401, offsetY }));
     }
 
-    test("clicking the arrow starts click-move mode and the second click enters the confirm state", () => {
+    test("clicking the arrow starts click-move mode and the second click enters the confirm state", async () => {
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
         const view = twoClickView();
 
-        handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 260 }));
-        clickArrow(handler, view);
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 260 }));
+        await clickArrow(handler, view);
         expect(controller.result).toBeUndefined(); // the first click only arms the gesture
 
-        handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 240 }));
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 240 }));
         expect(handler.state.dist).toBeCloseTo(20); // (300-240) - (300-260), no jump on entry
 
-        clickArrow(handler, view, 240);
+        await clickArrow(handler, view, 240);
         expect(controller.result).toBeUndefined(); // awaiting confirmation
         expect(handler.state.dist).toBeCloseTo(20);
     });
 
-    test("Escape leaves click-move mode before cancelling", () => {
+    test("Escape leaves click-move mode before cancelling", async () => {
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
         const view = twoClickView();
         const escapeKey = { key: "Escape", preventDefault: () => {}, stopImmediatePropagation: () => {} };
 
-        handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 260 }));
-        clickArrow(handler, view);
-        handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 240 }));
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 260 }));
+        await clickArrow(handler, view);
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 240 }));
         expect(handler.state.dist).toBeCloseTo(20);
 
         handler.keyDown(view, escapeKey as KeyboardEvent);
         expect(controller.result).toBeUndefined();
         expect(handler.state.dist).toBe(0);
         // back to idle: moving hovers instead of changing the depth
-        handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 100 }));
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 100 }));
         expect(handler.state.dist).toBe(0);
 
         handler.keyDown(view, escapeKey as KeyboardEvent);
         expect(controller.result?.status).toBe("cancel");
     });
 
-    test("a second click at zero depth only leaves click-move mode", () => {
+    test("a second click at zero depth only leaves click-move mode", async () => {
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
         const view = twoClickView();
 
-        handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 260 }));
-        clickArrow(handler, view);
-        clickArrow(handler, view);
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 260 }));
+        await clickArrow(handler, view);
+        await clickArrow(handler, view);
 
         expect(controller.result).toBeUndefined();
         // back to idle: hovering the arrow toggles its highlight again
-        handler.pointerMove(view, createPointerEvent({ offsetX: 500, offsetY: 260 }));
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 500, offsetY: 260 }));
         expect((handler as any).arrowHovered).toBe(false);
-        handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 260 }));
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 401, offsetY: 260 }));
         expect((handler as any).arrowHovered).toBe(true);
     });
 
-    test("clicking another sketch's profile face switches the extrude target", () => {
+    test("clicking another sketch's profile face switches the extrude target", async () => {
         const setSelectedShapes = rs.fn((_shapes: any, _state: any, _toggle: any) => 0);
         doc.selection = { ...createMockSelection(), setSelectedShapes } as any;
         const face = faceData(other, [3], new XYZ({ x: 0, y: 2, z: 2 }));
-        const view = createHandlerMockView({ document: doc, detectShapes: () => [face] });
+        const view = createHandlerMockView({ document: doc, detectShapes: async () => [face] });
 
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
-        handler.pointerDown(view, createPointerEvent());
-        handler.pointerUp(view, createPointerEvent());
+        await handler.pointerDown(view, createPointerEvent());
+        await handler.pointerUp(view, createPointerEvent());
 
         expect(controller.result).toBeUndefined();
         expect(handler.state.node).toBe(other);
@@ -357,7 +357,7 @@ describe("ExtrudeDragHandler", () => {
         expect(setSelectedShapes).toHaveBeenCalledWith([face], SELECTED_FACE_STATE, false);
     });
 
-    test("clicking a planar face of a parametric body switches the extrude target", () => {
+    test("clicking a planar face of a parametric body switches the extrude target", async () => {
         const setSelectedShapes = rs.fn((_shapes: any, _state: any, _toggle: any) => 0);
         doc.selection = { ...createMockSelection(), setSelectedShapes } as any;
         const body = new ParametricBodyNode({ document: doc, features: [] });
@@ -377,11 +377,11 @@ describe("ExtrudeDragHandler", () => {
             indexes: [1],
             point: new XYZ({ x: 1, y: 5, z: 2 }),
         } as any;
-        const view = createHandlerMockView({ document: doc, detectShapes: () => [face] });
+        const view = createHandlerMockView({ document: doc, detectShapes: async () => [face] });
 
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
-        handler.pointerDown(view, createPointerEvent());
-        handler.pointerUp(view, createPointerEvent());
+        await handler.pointerDown(view, createPointerEvent());
+        await handler.pointerUp(view, createPointerEvent());
 
         expect(handler.state.node).toBe(body);
         expect(handler.state.faces).toEqual([face]);
@@ -391,21 +391,21 @@ describe("ExtrudeDragHandler", () => {
         expect(setSelectedShapes).toHaveBeenCalledWith([face], SELECTED_FACE_STATE, false);
     });
 
-    test("clicking a non-planar face of a parametric body does nothing", () => {
+    test("clicking a non-planar face of a parametric body does nothing", async () => {
         const body = new ParametricBodyNode({ document: doc, features: [] });
         const curved = faceData(body, [0]);
         curved.shape.surface = () => ({ isPlanar: () => false });
-        const view = createHandlerMockView({ document: doc, detectShapes: () => [curved] });
+        const view = createHandlerMockView({ document: doc, detectShapes: async () => [curved] });
 
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
-        handler.pointerDown(view, createPointerEvent());
-        handler.pointerUp(view, createPointerEvent());
+        await handler.pointerDown(view, createPointerEvent());
+        await handler.pointerUp(view, createPointerEvent());
 
         expect(handler.state.node).toBe(sketch);
         expect(handler.state.faces).toEqual([]);
     });
 
-    test("prefers the sketch profile over a coplanar solid face", () => {
+    test("prefers the sketch profile over a coplanar solid face", async () => {
         doc.selection = createMockSelection();
         const body = new ParametricBodyNode({ document: doc, features: [] });
         const bodyFace = {
@@ -425,18 +425,21 @@ describe("ExtrudeDragHandler", () => {
         const sketchFace = faceData(sketch, [2], new XYZ({ x: 1, y: 5, z: 2 }));
         // Coplanar picks report the same depth, so the raycast order between them is
         // arbitrary — the sketch has to win either way.
-        const view = createHandlerMockView({ document: doc, detectShapes: () => [bodyFace, sketchFace] });
+        const view = createHandlerMockView({
+            document: doc,
+            detectShapes: async () => [bodyFace, sketchFace],
+        });
 
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
-        handler.pointerDown(view, createPointerEvent());
-        handler.pointerUp(view, createPointerEvent());
+        await handler.pointerDown(view, createPointerEvent());
+        await handler.pointerUp(view, createPointerEvent());
 
         expect(handler.state.node).toBe(sketch);
         expect(handler.state.faces).toEqual([sketchFace]);
         expect(handler.state.normal.isEqualTo(XYZ.unitZ)).toBe(true);
     });
 
-    test("shift-click toggles faces of the current sketch and keeps at least one", () => {
+    test("shift-click toggles faces of the current sketch and keeps at least one", async () => {
         doc.selection = createMockSelection();
         const anchorA = new XYZ({ x: 1, y: 0, z: 0 });
         const anchorB = new XYZ({ x: 2, y: 0, z: 0 });
@@ -447,30 +450,30 @@ describe("ExtrudeDragHandler", () => {
         const faceBReclicked = faceData(sketch, [1], new XYZ({ x: 2.3, y: 0.2, z: 0 }), faceB.owner);
         const handler = new ExtrudeDragHandler(doc, controller, dragData([faceA]));
         handler.state.anchor = anchorA;
-        const viewB = createHandlerMockView({ document: doc, detectShapes: () => [faceB] });
-        const viewB2 = createHandlerMockView({ document: doc, detectShapes: () => [faceBReclicked] });
-        const viewA = createHandlerMockView({ document: doc, detectShapes: () => [faceA] });
+        const viewB = createHandlerMockView({ document: doc, detectShapes: async () => [faceB] });
+        const viewB2 = createHandlerMockView({ document: doc, detectShapes: async () => [faceBReclicked] });
+        const viewA = createHandlerMockView({ document: doc, detectShapes: async () => [faceA] });
         const down = createPointerEvent({ shiftKey: true });
         const up = createPointerEvent({ shiftKey: true });
 
-        handler.pointerDown(viewB, down);
-        handler.pointerUp(viewB, up);
+        await handler.pointerDown(viewB, down);
+        await handler.pointerUp(viewB, up);
         expect(handler.state.faces).toEqual([faceA, faceB]);
         // adding a profile moves the arrow to the clicked face
         expect(handler.state.anchor).toBe(anchorB);
 
-        handler.pointerDown(viewB2, down);
-        handler.pointerUp(viewB2, up);
+        await handler.pointerDown(viewB2, down);
+        await handler.pointerUp(viewB2, up);
         expect(handler.state.faces).toEqual([faceA]);
         // removing the profile the arrow is on restores the previous position
         expect(handler.state.anchor).toBe(anchorA);
 
-        handler.pointerDown(viewA, down);
-        handler.pointerUp(viewA, up);
+        await handler.pointerDown(viewA, down);
+        await handler.pointerUp(viewA, up);
         expect(handler.state.faces).toEqual([faceA]);
     });
 
-    test("shift-removing a profile the arrow is not on keeps the anchor", () => {
+    test("shift-removing a profile the arrow is not on keeps the anchor", async () => {
         doc.selection = createMockSelection();
         const anchorA = new XYZ({ x: 1, y: 0, z: 0 });
         const anchorB = new XYZ({ x: 2, y: 0, z: 0 });
@@ -478,17 +481,17 @@ describe("ExtrudeDragHandler", () => {
         const faceB = faceData(sketch, [1], anchorB);
         const handler = new ExtrudeDragHandler(doc, controller, dragData([faceA, faceB]));
         handler.state.anchor = anchorA;
-        const viewB = createHandlerMockView({ document: doc, detectShapes: () => [faceB] });
+        const viewB = createHandlerMockView({ document: doc, detectShapes: async () => [faceB] });
         const down = createPointerEvent({ shiftKey: true });
         const up = createPointerEvent({ shiftKey: true });
 
-        handler.pointerDown(viewB, down);
-        handler.pointerUp(viewB, up);
+        await handler.pointerDown(viewB, down);
+        await handler.pointerUp(viewB, up);
         expect(handler.state.faces).toEqual([faceA]);
         expect(handler.state.anchor).toBe(anchorA);
     });
 
-    test("hides the node a boolean preview replaces, and restores it on teardown", () => {
+    test("hides the node a boolean preview replaces, and restores it on teardown", async () => {
         const target = new ParametricBodyNode({ document: doc, features: [] });
         const setVisible = rs.spyOn(doc.visual.context, "setVisible");
         const data = dragData();
@@ -502,7 +505,7 @@ describe("ExtrudeDragHandler", () => {
         expect(setVisible).toHaveBeenLastCalledWith(target, true);
     });
 
-    test("a replaced node goes back to what its own flags say, not blindly to visible", () => {
+    test("a replaced node goes back to what its own flags say, not blindly to visible", async () => {
         const target = new ParametricBodyNode({ document: doc, features: [] });
         target.visible = false;
         const setVisible = rs.spyOn(doc.visual.context, "setVisible");
@@ -516,7 +519,7 @@ describe("ExtrudeDragHandler", () => {
         expect(setVisible).toHaveBeenLastCalledWith(target, false);
     });
 
-    test("drops the preview restores the node it had hidden", () => {
+    test("drops the preview restores the node it had hidden", async () => {
         const target = new ParametricBodyNode({ document: doc, features: [] });
         const setVisible = rs.spyOn(doc.visual.context, "setVisible");
         const data = dragData();
@@ -531,7 +534,7 @@ describe("ExtrudeDragHandler", () => {
         expect(setVisible).toHaveBeenLastCalledWith(target, true);
     });
 
-    test("ghosts the extruded sketch so its opaque profile faces do not swallow the highlight", () => {
+    test("ghosts the extruded sketch so its opaque profile faces do not swallow the highlight", async () => {
         const { highlighter, addCalls, removeCalls } = createMockHighlighter();
         const sketchVisual = { id: "sketch-visual" } as unknown as IVisualObject;
         doc.visual = createMockVisualWithDocument(doc, {
@@ -555,7 +558,7 @@ describe("ExtrudeDragHandler", () => {
         ]);
     });
 
-    test("moves the ghost when another sketch becomes the extrude source", () => {
+    test("moves the ghost when another sketch becomes the extrude source", async () => {
         const { highlighter, addCalls, removeCalls } = createMockHighlighter();
         const visualOf = (node: unknown) => ({ node }) as unknown as IVisualObject;
         doc.visual = createMockVisualWithDocument(doc, {
@@ -565,17 +568,17 @@ describe("ExtrudeDragHandler", () => {
         doc.selection = createMockSelection();
         const otherFace = faceData(other, [0], new XYZ({ x: 1, y: 0, z: 0 }));
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
-        const view = createHandlerMockView({ document: doc, detectShapes: () => [otherFace] });
+        const view = createHandlerMockView({ document: doc, detectShapes: async () => [otherFace] });
 
-        handler.pointerDown(view, createPointerEvent());
-        handler.pointerUp(view, createPointerEvent());
+        await handler.pointerDown(view, createPointerEvent());
+        await handler.pointerUp(view, createPointerEvent());
 
         expect(handler.state.node).toBe(other);
         expect(addCalls.map((x) => x.shape)).toEqual([visualOf(sketch), visualOf(other)]);
         expect(removeCalls.map((x) => x.shape)).toEqual([visualOf(sketch)]);
     });
 
-    test("does not ghost the body a face is press-pulled from", () => {
+    test("does not ghost the body a face is press-pulled from", async () => {
         const { highlighter, addCalls } = createMockHighlighter();
         doc.visual = createMockVisualWithDocument(doc, {
             highlighter,
@@ -591,26 +594,26 @@ describe("ExtrudeDragHandler", () => {
         expect(addCalls).toEqual([]);
     });
 
-    test("hovering a sketch profile face highlights it", () => {
+    test("hovering a sketch profile face highlights it", async () => {
         const { highlighter, addCalls, removeCalls } = createMockHighlighter();
         doc.visual = createMockVisualWithDocument(doc, { highlighter });
         const face = faceData(sketch, [2]);
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
 
-        const over = createHandlerMockView({ document: doc, detectShapes: () => [face] });
-        handler.pointerMove(over, createPointerEvent());
+        const over = createHandlerMockView({ document: doc, detectShapes: async () => [face] });
+        await handler.pointerMove(over, createPointerEvent());
         expect(addCalls).toEqual([
             { shape: face.owner, state: VisualStates.faceHighlight, type: ShapeTypes.face, indexes: [2] },
         ]);
 
-        const away = createHandlerMockView({ document: doc, detectShapes: () => [] });
-        handler.pointerMove(away, createPointerEvent());
+        const away = createHandlerMockView({ document: doc, detectShapes: async () => [] });
+        await handler.pointerMove(away, createPointerEvent());
         expect(removeCalls).toEqual([
             { shape: face.owner, state: VisualStates.faceHighlight, type: ShapeTypes.face, indexes: [2] },
         ]);
     });
 
-    test("numeric input enters the confirm state with the exact value and rejects non-numbers", () => {
+    test("numeric input enters the confirm state with the exact value and rejects non-numbers", async () => {
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
         const view = dragView();
         const pub = rs.spyOn(PubSub.default, "pub").mockImplementation(() => {});
@@ -632,23 +635,23 @@ describe("ExtrudeDragHandler", () => {
         }
     });
 
-    test("hovering the arrow toggles its highlight", () => {
+    test("hovering the arrow toggles its highlight", async () => {
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
         const view = createHandlerMockView({
             document: doc,
             worldToScreen: (p: XYZ) => new XY({ x: p.x + 400, y: 300 - p.z }),
         });
 
-        handler.pointerMove(view, createPointerEvent({ offsetX: 405, offsetY: 280 }));
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 405, offsetY: 280 }));
         expect((handler as any).arrowHovered).toBe(true);
         // the mock view maps 1 world unit to 1 px, so 80 px needs 80 world units
         expect((handler as any).arrowLength).toBeCloseTo(80);
 
-        handler.pointerMove(view, createPointerEvent({ offsetX: 500, offsetY: 280 }));
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 500, offsetY: 280 }));
         expect((handler as any).arrowHovered).toBe(false);
     });
 
-    test("camera changes rescale the arrow after zoom", () => {
+    test("camera changes rescale the arrow after zoom", async () => {
         const data = dragData();
         const handler = new ExtrudeDragHandler(doc, controller, data);
 
@@ -665,7 +668,7 @@ describe("ExtrudeDragHandler", () => {
             worldToScreen: (p: XYZ) => new XY({ x: p.x * pxPerUnit + 400, y: p.y * pxPerUnit + 300 }),
         });
 
-        handler.pointerMove(view, createPointerEvent());
+        await handler.pointerMove(view, createPointerEvent());
         expect((handler as any).arrowLength).toBeCloseTo(80);
 
         pxPerUnit = 0.5; // zoomed out: one world unit now covers half a pixel
@@ -673,13 +676,13 @@ describe("ExtrudeDragHandler", () => {
         expect((handler as any).arrowLength).toBeCloseTo(160);
     });
 
-    test("Escape cancels the step", () => {
+    test("Escape cancels the step", async () => {
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
         handler.keyDown(dragView(), { key: "Escape" } as KeyboardEvent);
         expect(controller.result?.status).toBe("cancel");
     });
 
-    test("finishEarly commits at zero depth against the active view", () => {
+    test("finishEarly commits at zero depth against the active view", async () => {
         const view = createHandlerMockView({ document: doc });
         doc.application.activeView = view;
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
@@ -694,13 +697,13 @@ describe("ExtrudeDragHandler", () => {
         handler.dispose();
     });
 
-    test("finishEarly keeps the view a completed drag recorded", () => {
+    test("finishEarly keeps the view a completed drag recorded", async () => {
         const view = dragView();
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
-        handler.pointerDown(view, createPointerEvent({ offsetX: 100, offsetY: 200 }));
-        handler.pointerMove(view, createPointerEvent({ offsetX: 113, offsetY: 200 }));
-        handler.pointerMove(view, createPointerEvent({ offsetX: 120, offsetY: 200 }));
-        handler.pointerUp(view, createPointerEvent({ offsetX: 120, offsetY: 200 }));
+        await handler.pointerDown(view, createPointerEvent({ offsetX: 100, offsetY: 200 }));
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 113, offsetY: 200 }));
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 120, offsetY: 200 }));
+        await handler.pointerUp(view, createPointerEvent({ offsetX: 120, offsetY: 200 }));
 
         handler.finishEarly();
 
@@ -710,7 +713,7 @@ describe("ExtrudeDragHandler", () => {
         handler.dispose();
     });
 
-    test("cleanup runs every side effect exactly once even when a clearInput subscriber re-enters dispose", () => {
+    test("cleanup runs every side effect exactly once even when a clearInput subscriber re-enters dispose", async () => {
         const removeCameraListener = rs.fn();
         const view = createHandlerMockView({
             document: doc,
@@ -751,7 +754,7 @@ describe("ExtrudeDragHandler", () => {
         }
     });
 
-    test("dispose drops the hover highlight, unhooks the camera, and clears the input", () => {
+    test("dispose drops the hover highlight, unhooks the camera, and clears the input", async () => {
         const removeCameraListener = rs.fn();
         const { highlighter, addCalls, removeCalls } = createMockHighlighter();
         doc.visual = createMockVisualWithDocument(doc, { highlighter });
@@ -762,7 +765,7 @@ describe("ExtrudeDragHandler", () => {
                 onPropertyChanged: () => {},
                 removePropertyChanged: removeCameraListener,
             } as any,
-            detectShapes: () => [face],
+            detectShapes: async () => [face],
         });
         doc.application.activeView = view;
         const handler = new ExtrudeDragHandler(doc, controller, dragData());
@@ -770,7 +773,7 @@ describe("ExtrudeDragHandler", () => {
         const onClearInput = () => events.push("clearInput");
         PubSub.default.sub("clearInput", onClearInput);
         try {
-            handler.pointerMove(view, createPointerEvent());
+            await handler.pointerMove(view, createPointerEvent());
             expect(addCalls).toEqual([
                 { shape: face.owner, state: VisualStates.faceHighlight, type: ShapeTypes.face, indexes: [2] },
             ]);

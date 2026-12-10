@@ -38,12 +38,16 @@ export class SketchPointSnapEventHandler extends PointSnapEventHandler {
         super(document, controller, sketchData);
     }
 
-    protected override findSnapPoint(shapeType: ShapeType, view: IView, event: PointerEvent): void {
+    protected override async findSnapPoint(
+        shapeType: ShapeType,
+        view: IView,
+        event: PointerEvent,
+    ): Promise<void> {
         const editor = SketchEditor.getActive();
         const hit = editor?.node.plane.intersectRay(view.rayAt(event.offsetX, event.offsetY));
         if (editor === undefined || hit === undefined) {
             this.sketchTangentKind = undefined;
-            this.fallbackToCoreSnap(shapeType, view, event);
+            await this.fallbackToCoreSnap(shapeType, view, event);
             return;
         }
 
@@ -59,7 +63,7 @@ export class SketchPointSnapEventHandler extends PointSnapEventHandler {
         // carries the prompt, and the entity comes out tangent all the same
         if (snap === undefined) {
             this.sketchTangentKind = tangentKind;
-            this.fallbackToCoreSnap(shapeType, view, event);
+            await this.fallbackToCoreSnap(shapeType, view, event);
             return;
         }
 
@@ -67,18 +71,21 @@ export class SketchPointSnapEventHandler extends PointSnapEventHandler {
         // honour the step's validator (e.g. a circle radius point must not land on its center)
         if (this.data.validator !== undefined && !this.data.validator(point)) {
             this.sketchTangentKind = undefined;
-            this.fallbackToCoreSnap(shapeType, view, event);
+            await this.fallbackToCoreSnap(shapeType, view, event);
             return;
         }
 
+        // The core snap this replaces may have drawn guides (tracking lines, a hint); a
+        // sketch snap of its own must not leave them behind.
+        this.clearSnapDynamicObjects();
         this.sketchSnap = snap;
         this.sketchTangentKind = tangentKind;
         this._snaped = { view, point, info: "", shapes: [], type: "feature" };
     }
 
-    private fallbackToCoreSnap(shapeType: ShapeType, view: IView, event: PointerEvent): void {
+    private async fallbackToCoreSnap(shapeType: ShapeType, view: IView, event: PointerEvent): Promise<void> {
         this.sketchSnap = undefined;
-        super.findSnapPoint(shapeType, view, event);
+        await super.findSnapPoint(shapeType, view, event);
     }
 
     protected override formatSnapPrompt(

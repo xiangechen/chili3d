@@ -245,12 +245,12 @@ export class ExtrudeDragHandler extends AxisDragHandler {
         this.data.onReady?.(this);
     }
 
-    protected override onHover(view: IView, event: PointerEvent): void {
-        this.updateHover(view, event);
+    protected override async onHover(view: IView, event: PointerEvent): Promise<void> {
+        await this.updateHover(view, event);
     }
 
-    protected override onClick(view: IView, event: PointerEvent): void {
-        this.handleClick(view, event);
+    protected override async onClick(view: IView, event: PointerEvent): Promise<void> {
+        await this.handleClick(view, event);
     }
 
     protected override afterPreview(): void {
@@ -286,7 +286,7 @@ export class ExtrudeDragHandler extends AxisDragHandler {
         this.controller.success();
     }
 
-    private updateHover(view: IView, event: PointerEvent) {
+    private async updateHover(view: IView, event: PointerEvent) {
         // Covers the case where no active view was available at construction time.
         if (this.arrowLength === undefined) this.refreshArrow(view);
         if (this.isOverArrow(view, event)) {
@@ -296,8 +296,9 @@ export class ExtrudeDragHandler extends AxisDragHandler {
         }
         this.setArrowHover(view, false);
 
-        const face = this.detectProfileFace(view, event);
-        if (face === this._hovered) return;
+        const revision = this.interactionRevision;
+        const face = await this.detectProfileFace(view, event);
+        if (revision !== this.interactionRevision || face === this._hovered) return;
 
         this.clearHover();
         this._hovered = face;
@@ -323,8 +324,8 @@ export class ExtrudeDragHandler extends AxisDragHandler {
         this._hovered = undefined;
     }
 
-    private handleClick(view: IView, event: PointerEvent) {
-        const face = this.detectProfileFace(view, event);
+    private async handleClick(view: IView, event: PointerEvent) {
+        const face = await this.detectProfileFace(view, event);
         if (face === undefined) return;
 
         const shiftToggle =
@@ -382,9 +383,9 @@ export class ExtrudeDragHandler extends AxisDragHandler {
     }
 
     /** Sketch profile faces, or planar faces of a parametric body (press-pull). */
-    private detectProfileFace(view: IView, event: PointerEvent): VisualShapeData | undefined {
+    private async detectProfileFace(view: IView, event: PointerEvent): Promise<VisualShapeData | undefined> {
         const faces = prioritizeSketchFaces(
-            view.detectShapes(
+            await view.detectShapes(
                 ShapeTypes.face,
                 event.offsetX,
                 event.offsetY,

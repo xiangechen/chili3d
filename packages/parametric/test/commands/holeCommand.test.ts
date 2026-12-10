@@ -74,7 +74,7 @@ const pointSketch = (doc: TestDocument, points: [number, number][], plane: Plane
 };
 
 describe("HoleFeatureCommand sketch-point binding", () => {
-    test("a pick near a sketch point binds to it instead of adding a raw center", () => {
+    test("a pick near a sketch point binds to it instead of adding a raw center", async () => {
         const { doc, command } = setup();
         const sketch = pointSketch(doc, [[8, 8]]);
         (command as any).picked = fakePicked(undefined);
@@ -91,7 +91,7 @@ describe("HoleFeatureCommand sketch-point binding", () => {
         expect((command as any).stepDatas).toEqual([]);
     });
 
-    test("a pick away from any sketch point stays raw", () => {
+    test("a pick away from any sketch point stays raw", async () => {
         const { doc, command } = setup();
         pointSketch(doc, [[8, 8]]);
         (command as any).picked = fakePicked(undefined);
@@ -100,7 +100,7 @@ describe("HoleFeatureCommand sketch-point binding", () => {
         expect((command as any).boundCenters).toEqual([]);
     });
 
-    test("re-picking an already bound entity adds nothing", () => {
+    test("re-picking an already bound entity adds nothing", async () => {
         const { doc, command } = setup();
         pointSketch(doc, [[8, 8]]);
         (command as any).picked = fakePicked(undefined);
@@ -110,7 +110,7 @@ describe("HoleFeatureCommand sketch-point binding", () => {
         expect((command as any).boundCenters).toHaveLength(1);
     });
 
-    test("the first bound sketch pins the binding; another sketch's point stays a raw pick", () => {
+    test("the first bound sketch pins the binding; another sketch's point stays a raw pick", async () => {
         const { doc, command } = setup();
         pointSketch(doc, [[8, 8]]);
         pointSketch(doc, [[-8, -8]]);
@@ -121,7 +121,7 @@ describe("HoleFeatureCommand sketch-point binding", () => {
         expect((command as any).boundCenters).toHaveLength(1);
     });
 
-    test("onRestarting clears the bindings with the raw picks", () => {
+    test("onRestarting clears the bindings with the raw picks", async () => {
         const { doc, command } = setup();
         pointSketch(doc, [[8, 8]]);
         (command as any).picked = fakePicked(undefined);
@@ -148,7 +148,7 @@ describe("HoleFeatureCommand feature assembly", () => {
         };
     };
 
-    test("raw picks and bindings land in their own fields of one feature", () => {
+    test("raw picks and bindings land in their own fields of one feature", async () => {
         const { command } = setup();
         const { body, written } = fakeBody();
         (command as any).picked = fakePicked(body);
@@ -166,7 +166,7 @@ describe("HoleFeatureCommand feature assembly", () => {
         expect(feature.diameter).toBe(5);
     });
 
-    test("bound centers alone still commit", () => {
+    test("bound centers alone still commit", async () => {
         const { command } = setup();
         const { body, written } = fakeBody();
         (command as any).picked = fakePicked(body);
@@ -178,7 +178,7 @@ describe("HoleFeatureCommand feature assembly", () => {
         expect(written[0][0].sketchPoints).toEqual({ sketchId: "s1", entityIds: [7] });
     });
 
-    test("without bindings the feature carries no sketchPoints key at all", () => {
+    test("without bindings the feature carries no sketchPoints key at all", async () => {
         const { command } = setup();
         const { body, written } = fakeBody();
         (command as any).picked = fakePicked(body);
@@ -189,7 +189,7 @@ describe("HoleFeatureCommand feature assembly", () => {
         expect("sketchPoints" in written[0][0]).toBe(false);
     });
 
-    test("nothing picked at all writes nothing", () => {
+    test("nothing picked at all writes nothing", async () => {
         const { command } = setup();
         const { body, written } = fakeBody();
         (command as any).picked = fakePicked(body);
@@ -201,7 +201,7 @@ describe("HoleFeatureCommand feature assembly", () => {
 });
 
 describe("HoleFeatureCommand center preview", () => {
-    test("bound centers draw as crosses, raw picks as dots", () => {
+    test("bound centers draw as crosses, raw picks as dots", async () => {
         const { command } = setup();
         (command as any).picked = fakePicked(undefined);
         (command as any).stepDatas = [pickAt(5, 5)];
@@ -214,7 +214,7 @@ describe("HoleFeatureCommand center preview", () => {
         expect(meshes[1].position).toHaveLength(12); // a four-arm cross
     });
 
-    test("the cursor marker crosses where a pick would bind, dots where it would not", () => {
+    test("the cursor marker crosses where a pick would bind, dots where it would not", async () => {
         const { doc, command } = setup();
         (doc.application as any).activeView = createMockView();
         pointSketch(doc, [[8, 8]]);
@@ -291,12 +291,12 @@ describe("HoleFeatureCommand step flow", () => {
     }
 
     /** The mock view maps world (x, y) to screen (x + 400, y + 300). */
-    function clickAt(view: ReturnType<typeof createMockView>, handler: unknown, x: number, y: number) {
+    async function clickAt(view: ReturnType<typeof createMockView>, handler: unknown, x: number, y: number) {
         const event = createPointerEvent({ offsetX: x + 400, offsetY: y + 300 });
         const h = handler as HoleCenterPickHandler;
-        h.pointerMove(view, event);
-        h.pointerDown(view, event);
-        h.pointerUp(view, event);
+        await h.pointerMove(view, event);
+        await h.pointerDown(view, event);
+        await h.pointerUp(view, event);
     }
 
     /** Captures the features the command writes into the (real) body, without evaluating. */
@@ -331,8 +331,8 @@ describe("HoleFeatureCommand step flow", () => {
         const body = bodyWithFaces(doc, [plateFace(10)], ["top"]);
         const written = captureWrites(body);
         doc.picker.pickAsync = (async (handler: unknown, _p: unknown, controller: AsyncController) => {
-            clickAt(view, handler, 3, 4);
-            clickAt(view, handler, 8, 4);
+            await clickAt(view, handler, 3, 4);
+            await clickAt(view, handler, 8, 4);
             controller.success();
         }) as never;
 
@@ -361,7 +361,7 @@ describe("HoleFeatureCommand step flow", () => {
                     controller.success();
                     return;
                 }
-                clickAt(view, _h, 3, 4);
+                await clickAt(view, _h, 3, 4);
                 controller.success();
             }) as never;
 
@@ -398,10 +398,10 @@ describe("HoleFeatureCommand step flow", () => {
                 if (handler instanceof HoleCenterPickHandler) {
                     pickCalls++;
                     if (pickCalls === 1) {
-                        clickAt(view, handler, 3, 4);
+                        await clickAt(view, handler, 3, 4);
                         controller.success();
                     } else {
-                        clickAt(view, handler, 50, 50); // the face click
+                        await clickAt(view, handler, 50, 50); // the face click
                     }
                     return;
                 }
@@ -439,7 +439,7 @@ describe("HoleFeatureCommand step flow", () => {
         let rawLoopRan = 0;
         doc.picker.pickAsync = (async (handler: unknown, _p: unknown, controller: AsyncController) => {
             if (handler instanceof HoleCenterPickHandler) {
-                clickAt(view, handler, 50, 50); // the face click
+                await clickAt(view, handler, 50, 50); // the face click
                 return;
             }
             rawLoopRan++;
@@ -464,7 +464,7 @@ describe("HoleFeatureCommand step flow", () => {
         expect(await (command as any).executeSteps()).toBe(false);
     });
 
-    test("onRestarting clears the center picks with the rest", () => {
+    test("onRestarting clears the center picks with the rest", async () => {
         const { doc, command } = flowSetup();
         const sketch = pointSketch(doc, [[3, 4]]);
         (command as any).centerPicks = [{ sketch, entityId: 1, world: new XYZ(3, 4, 0) }];

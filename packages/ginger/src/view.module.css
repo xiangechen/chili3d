@@ -1,0 +1,15 @@
+.htmlText {
+    background-color: var(--control-background-color);
+    color: var(--foreground-color);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    position: relative;
+    cursor: default;
+    opacity: 0.85;
+    font-size: 12px;
+
+    span {
+        padding: 5px;
+        pointer-events: none;
+    }
+}

@@ -81,12 +81,12 @@ function setupNodeSelectionHandler(options: SetupOptions = {}) {
 
 describe("NodeSelectionHandler", () => {
     describe("constructor", () => {
-        test("should initialize with defaults", () => {
+        test("should initialize with defaults", async () => {
             const { handler } = setupNodeSelectionHandler();
             expect(handler.isEnabled).toBe(true);
         });
 
-        test("should register cancellation callback on controller", () => {
+        test("should register cancellation callback on controller", async () => {
             let cancelled = false;
             const controller = new AsyncController();
             controller.onCancelled(() => {
@@ -98,7 +98,7 @@ describe("NodeSelectionHandler", () => {
             expect(cancelled).toBe(true);
         });
 
-        test("should clear selection and highlights on cancel", () => {
+        test("should clear selection and highlights on cancel", async () => {
             const controller = new AsyncController();
             const { selection } = setupNodeSelectionHandler({ controller });
 
@@ -113,13 +113,13 @@ describe("NodeSelectionHandler", () => {
     });
 
     describe("toggleSelect", () => {
-        test("should return true when shiftKey is pressed", () => {
+        test("should return true when shiftKey is pressed", async () => {
             const { handler } = setupNodeSelectionHandler();
             const event = createPointerEvent({ shiftKey: true });
             expect((handler as any).toggleSelect(event)).toBe(true);
         });
 
-        test("should return false when shiftKey is not pressed", () => {
+        test("should return false when shiftKey is not pressed", async () => {
             const { handler } = setupNodeSelectionHandler();
             const event = createPointerEvent({ shiftKey: false });
             expect((handler as any).toggleSelect(event)).toBe(false);
@@ -127,19 +127,19 @@ describe("NodeSelectionHandler", () => {
     });
 
     describe("getDetecteds", () => {
-        test("should use point detection by default", () => {
+        test("should use point detection by default", async () => {
             const { handler, view } = setupNodeSelectionHandler();
             const visualObj = createMockVisualObject();
-            view.detectVisual = () => [visualObj];
+            view.detectVisual = async () => [visualObj];
 
             const event = createPointerEvent({ offsetX: 100, offsetY: 200 });
-            const result = handler.getDetecteds(view, event);
+            const result = await handler.getDetecteds(view, event);
 
             expect(result).toHaveLength(1);
             expect(result[0]).toBe(visualObj);
         });
 
-        test("should use rectangle detection when rect is set and mouse moved >3px", () => {
+        test("should use rectangle detection when rect is set and mouse moved >3px", async () => {
             const { handler, view } = setupNodeSelectionHandler({ multiMode: true });
 
             // Simulate pointerDown to create rect
@@ -149,10 +149,10 @@ describe("NodeSelectionHandler", () => {
                 clientX: 150,
                 clientY: 150,
             });
-            handler.pointerDown(view, downEvent);
+            await handler.pointerDown(view, downEvent);
 
             const visualObj = createMockVisualObject();
-            view.detectVisualRect = () => [visualObj];
+            view.detectVisualRect = async () => [visualObj];
 
             // Move far enough to trigger rect detection (>3px)
             const moveEvent = createPointerEvent({
@@ -163,7 +163,7 @@ describe("NodeSelectionHandler", () => {
                 pointerId: 1,
             });
 
-            const result = handler.getDetecteds(view, moveEvent);
+            const result = await handler.getDetecteds(view, moveEvent);
             // rect detection should be used since rect exists and mouse moved >3px
             // But the rect detection is called from setHighlight through pointerMove
             // getDetecteds checks this.rect (set during pointerDown) and mouse distance
@@ -173,21 +173,21 @@ describe("NodeSelectionHandler", () => {
             expect(result[0]).toBe(visualObj);
         });
 
-        test("should pass filter to detectVisual", () => {
+        test("should pass filter to detectVisual", async () => {
             const filter: INodeFilter = { allow: () => true };
             const { handler, view } = setupNodeSelectionHandler({ filter });
 
             let passedFilter: INodeFilter | undefined;
-            view.detectVisual = (_x: number, _y: number, f?: INodeFilter) => {
+            view.detectVisual = async (_x: number, _y: number, f?: INodeFilter) => {
                 passedFilter = f;
                 return [];
             };
 
-            handler.getDetecteds(view, createPointerEvent());
+            await handler.getDetecteds(view, createPointerEvent());
             expect(passedFilter).toBe(filter);
         });
 
-        test("should pass filter to detectVisualRect", () => {
+        test("should pass filter to detectVisualRect", async () => {
             const filter: INodeFilter = { allow: () => true };
             const { handler, view } = setupNodeSelectionHandler({ multiMode: true, filter });
 
@@ -198,10 +198,16 @@ describe("NodeSelectionHandler", () => {
                 clientX: 150,
                 clientY: 150,
             });
-            handler.pointerDown(view, downEvent);
+            await handler.pointerDown(view, downEvent);
 
             let passedFilter: INodeFilter | undefined;
-            view.detectVisualRect = (_x1: number, _y1: number, _x2: number, _y2: number, f?: INodeFilter) => {
+            view.detectVisualRect = async (
+                _x1: number,
+                _y1: number,
+                _x2: number,
+                _y2: number,
+                f?: INodeFilter,
+            ) => {
                 passedFilter = f;
                 return [];
             };
@@ -215,13 +221,13 @@ describe("NodeSelectionHandler", () => {
                 pointerId: 1,
             });
 
-            handler.getDetecteds(view, moveEvent);
+            await handler.getDetecteds(view, moveEvent);
             expect(passedFilter).toBe(filter);
         });
     });
 
     describe("select", () => {
-        test("should clear selection when no highlights", () => {
+        test("should clear selection when no highlights", async () => {
             const { handler, view, selection } = setupNodeSelectionHandler();
 
             let cleared = false;
@@ -235,7 +241,7 @@ describe("NodeSelectionHandler", () => {
             expect(cleared).toBe(true);
         });
 
-        test("should set selected nodes when highlights exist", () => {
+        test("should set selected nodes when highlights exist", async () => {
             const { handler, view, selection, context, nodesByVisual } = setupNodeSelectionHandler();
 
             const visualObj = createMockVisualObject();
@@ -261,7 +267,7 @@ describe("NodeSelectionHandler", () => {
             expect(toggleArg).toBe(true);
         });
 
-        test("should filter out nodes not found in context", () => {
+        test("should filter out nodes not found in context", async () => {
             const { handler, view, selection, context } = setupNodeSelectionHandler();
 
             const visualObj1 = createMockVisualObject();
@@ -288,7 +294,7 @@ describe("NodeSelectionHandler", () => {
     });
 
     describe("cleanHighlights", () => {
-        test("should remove highlight state from all highlighted objects", () => {
+        test("should remove highlight state from all highlighted objects", async () => {
             const { handler, addCalls, removeCalls } = setupNodeSelectionHandler();
 
             const visualObj1 = createMockVisualObject();
@@ -309,7 +315,7 @@ describe("NodeSelectionHandler", () => {
             expect((handler as any)._highlights).toBeUndefined();
         });
 
-        test("should be a no-op when no highlights", () => {
+        test("should be a no-op when no highlights", async () => {
             const { handler, removeCalls } = setupNodeSelectionHandler();
             (handler as any)._highlights = undefined;
 
@@ -319,7 +325,7 @@ describe("NodeSelectionHandler", () => {
     });
 
     describe("highlightNext", () => {
-        test("should cycle to next detected object on Tab", () => {
+        test("should cycle to next detected object on Tab", async () => {
             const { handler, view, addCalls } = setupNodeSelectionHandler();
 
             const visualObj1 = createMockVisualObject();
@@ -349,7 +355,7 @@ describe("NodeSelectionHandler", () => {
             expect(addCalls[0].shape).toBe(visualObj1);
         });
 
-        test("should not cycle when only one detected object", () => {
+        test("should not cycle when only one detected object", async () => {
             const { handler, view, addCalls } = setupNodeSelectionHandler();
 
             const visualObj1 = createMockVisualObject();
@@ -365,104 +371,104 @@ describe("NodeSelectionHandler", () => {
     });
 
     describe("pointerMove", () => {
-        test("should reset lock detected on pointer move", () => {
+        test("should reset lock detected on pointer move", async () => {
             const { handler, view } = setupNodeSelectionHandler();
             (handler as any)._lockDetected = createMockVisualObject();
 
             const event = createPointerEvent({ buttons: 0 });
-            handler.pointerMove(view, event);
+            await handler.pointerMove(view, event);
 
             expect((handler as any)._lockDetected).toBeUndefined();
         });
 
-        test("should highlight detected objects on move", () => {
+        test("should highlight detected objects on move", async () => {
             const { handler, view, addCalls } = setupNodeSelectionHandler();
             const visualObj = createMockVisualObject();
-            view.detectVisual = () => [visualObj];
+            view.detectVisual = async () => [visualObj];
 
             const event = createPointerEvent({ buttons: 0 });
-            handler.pointerMove(view, event);
+            await handler.pointerMove(view, event);
 
             expect(addCalls).toHaveLength(1);
             expect(addCalls[0].shape).toBe(visualObj);
         });
 
-        test("should skip highlighting when middle button is pressed", () => {
+        test("should skip highlighting when middle button is pressed", async () => {
             const { handler, view, addCalls } = setupNodeSelectionHandler();
             const visualObj = createMockVisualObject();
-            view.detectVisual = () => [visualObj];
+            view.detectVisual = async () => [visualObj];
 
             const event = createPointerEvent({ buttons: 4 }); // MOUSE_MIDDLE = 4
-            handler.pointerMove(view, event);
+            await handler.pointerMove(view, event);
 
             expect(addCalls).toHaveLength(0);
         });
     });
 
     describe("pointerDown", () => {
-        test("should set mouse state on left button primary", () => {
+        test("should set mouse state on left button primary", async () => {
             const { handler, view } = setupNodeSelectionHandler();
 
             const event = createPointerEvent({ offsetX: 50, offsetY: 75 });
-            handler.pointerDown(view, event);
+            await handler.pointerDown(view, event);
 
             expect((handler as any).mouse.isDown).toBe(true);
             expect((handler as any).mouse.x).toBe(50);
             expect((handler as any).mouse.y).toBe(75);
         });
 
-        test("should not create rect when not in multiMode", () => {
+        test("should not create rect when not in multiMode", async () => {
             const { handler, view } = setupNodeSelectionHandler({ multiMode: false });
 
             const event = createPointerEvent();
-            handler.pointerDown(view, event);
+            await handler.pointerDown(view, event);
 
             expect((handler as any).rect).toBeUndefined();
         });
 
-        test("should create rect in multiMode", () => {
+        test("should create rect in multiMode", async () => {
             const { handler, view } = setupNodeSelectionHandler({ multiMode: true });
 
             const event = createPointerEvent({ clientX: 150, clientY: 250 });
-            handler.pointerDown(view, event);
+            await handler.pointerDown(view, event);
 
             expect((handler as any).rect).not.toBeNull();
             expect((handler as any).rect.clientX).toBe(150);
             expect((handler as any).rect.clientY).toBe(250);
         });
 
-        test("should add pointer to event map", () => {
+        test("should add pointer to event map", async () => {
             const { handler, view } = setupNodeSelectionHandler();
 
             const event = createPointerEvent({ pointerId: 42 });
-            handler.pointerDown(view, event);
+            await handler.pointerDown(view, event);
 
             expect((handler as any).pointerEventMap.has(42)).toBe(true);
         });
 
-        test("should not set mouse state for non-left button", () => {
+        test("should not set mouse state for non-left button", async () => {
             const { handler, view } = setupNodeSelectionHandler();
 
             const event = createPointerEvent({ button: 2 }); // right click
-            handler.pointerDown(view, event);
+            await handler.pointerDown(view, event);
 
             expect((handler as any).mouse.isDown).toBe(false);
         });
     });
 
     describe("pointerUp", () => {
-        test("should complete selection and clean highlights", () => {
+        test("should complete selection and clean highlights", async () => {
             const { handler, view, selection, addCalls, removeCalls } = setupNodeSelectionHandler();
 
             const visualObj = createMockVisualObject();
-            view.detectVisual = () => [visualObj];
+            view.detectVisual = async () => [visualObj];
 
             // Simulate pointerDown + pointerMove to set highlight
             const downEvent = createPointerEvent({ pointerId: 1 });
-            handler.pointerDown(view, downEvent);
+            await handler.pointerDown(view, downEvent);
 
             const moveEvent = createPointerEvent({ pointerId: 1, buttons: 1 });
-            handler.pointerMove(view, moveEvent);
+            await handler.pointerMove(view, moveEvent);
             // Now _highlights should be set
             expect((handler as any)._highlights).not.toBeNull();
 
@@ -474,26 +480,26 @@ describe("NodeSelectionHandler", () => {
 
             addCalls.length = 0;
             const upEvent = createPointerEvent({ pointerId: 1 });
-            handler.pointerUp(view, upEvent);
+            await handler.pointerUp(view, upEvent);
 
             // Highlights should be cleaned up
             expect(removeCalls.length).toBeGreaterThan(0);
             expect((handler as any).mouse.isDown).toBe(false);
         });
 
-        test("should remove rect on pointer up", () => {
+        test("should remove rect on pointer up", async () => {
             const { handler, view } = setupNodeSelectionHandler({ multiMode: true });
 
             const downEvent = createPointerEvent({ clientX: 150, clientY: 250 });
-            handler.pointerDown(view, downEvent);
+            await handler.pointerDown(view, downEvent);
             expect((handler as any).rect).not.toBeNull();
 
             const upEvent = createPointerEvent();
-            handler.pointerUp(view, upEvent);
+            await handler.pointerUp(view, upEvent);
             expect((handler as any).rect).toBeUndefined();
         });
 
-        test("should call controller.success when selection made in single mode", () => {
+        test("should call controller.success when selection made in single mode", async () => {
             const controller = new AsyncController();
             let successCalled = false;
             controller.onCompleted(() => {
@@ -505,12 +511,12 @@ describe("NodeSelectionHandler", () => {
             const node = createMockNode("test");
             nodesByVisual.set(visualObj, node);
 
-            view.detectVisual = () => [visualObj];
+            view.detectVisual = async () => [visualObj];
 
             // Setup: pointerDown to establish state
-            handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
             // pointerMove to highlight
-            handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
+            await handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
 
             // Since multiMode is false and select returned >0, success should be called
             // But wait - the select method calls setSelectedNodes which returns 0 by default in our mock
@@ -520,13 +526,13 @@ describe("NodeSelectionHandler", () => {
             };
 
             // pointerUp should trigger selection and success
-            handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
             expect(successCalled).toBe(true);
         });
     });
 
     describe("pointerOut", () => {
-        test("should clean up on primary pointer out", () => {
+        test("should clean up on primary pointer out", async () => {
             const { handler, view, addCalls, removeCalls } = setupNodeSelectionHandler();
 
             // Set up some highlights
@@ -541,7 +547,7 @@ describe("NodeSelectionHandler", () => {
             expect(removeCalls.length).toBeGreaterThan(0);
         });
 
-        test("should remove pointer from event map", () => {
+        test("should remove pointer from event map", async () => {
             const { handler, view } = setupNodeSelectionHandler();
 
             const event = createPointerEvent({ pointerId: 5 });
@@ -552,7 +558,7 @@ describe("NodeSelectionHandler", () => {
     });
 
     describe("keyDown", () => {
-        test("should cancel on Escape when controller exists", () => {
+        test("should cancel on Escape when controller exists", async () => {
             const controller = new AsyncController();
             let cancelCalled = false;
             controller.onCancelled(() => {
@@ -567,7 +573,7 @@ describe("NodeSelectionHandler", () => {
             expect(cancelCalled).toBe(true);
         });
 
-        test("should clear selection on Escape when no controller", () => {
+        test("should clear selection on Escape when no controller", async () => {
             const { handler, view, selection } = setupNodeSelectionHandler();
 
             let cleared = false;
@@ -581,7 +587,7 @@ describe("NodeSelectionHandler", () => {
             expect(cleared).toBe(true);
         });
 
-        test("should highlight next on Tab", () => {
+        test("should highlight next on Tab", async () => {
             const { handler, view, addCalls } = setupNodeSelectionHandler();
 
             const obj1 = createMockVisualObject();
@@ -596,7 +602,7 @@ describe("NodeSelectionHandler", () => {
             expect(addCalls[0].shape).toBe(obj2);
         });
 
-        test("should call success on Enter when not default event handler", () => {
+        test("should call success on Enter when not default event handler", async () => {
             const controller = new AsyncController();
             let completed = false;
             controller.onCompleted(() => {
@@ -617,7 +623,7 @@ describe("NodeSelectionHandler", () => {
     });
 
     describe("dispose", () => {
-        test("should dispose only once", () => {
+        test("should dispose only once", async () => {
             const { handler } = setupNodeSelectionHandler();
             const disposeInternalSpy = rs.spyOn(handler as any, "disposeInternal");
 
@@ -627,11 +633,11 @@ describe("NodeSelectionHandler", () => {
             expect(disposeInternalSpy).toHaveBeenCalledTimes(1);
         });
 
-        test("should clear pointer event map on dispose", () => {
+        test("should clear pointer event map on dispose", async () => {
             const { handler, view } = setupNodeSelectionHandler();
 
             const event = createPointerEvent({ pointerId: 42 });
-            handler.pointerDown(view, event);
+            await handler.pointerDown(view, event);
             expect((handler as any).pointerEventMap.size).toBe(1);
 
             handler.dispose();
@@ -640,14 +646,14 @@ describe("NodeSelectionHandler", () => {
     });
 
     describe("integration: full selection flow", () => {
-        test("should select a node from click to release", () => {
+        test("should select a node from click to release", async () => {
             const { handler, view, selection, nodesByVisual } = setupNodeSelectionHandler();
 
             const visualObj = createMockVisualObject();
             const node = createMockNode("clickedNode");
             nodesByVisual.set(visualObj, node);
 
-            view.detectVisual = () => [visualObj];
+            view.detectVisual = async () => [visualObj];
 
             let selectedNodes: INode[] = [];
             selection.setSelectedNodes = (nodes, _toggle) => {
@@ -656,20 +662,20 @@ describe("NodeSelectionHandler", () => {
             };
 
             // Click
-            handler.pointerDown(view, createPointerEvent({ pointerId: 1, offsetX: 100, offsetY: 100 }));
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1, offsetX: 100, offsetY: 100 }));
             // Move (highlighting)
-            handler.pointerMove(
+            await handler.pointerMove(
                 view,
                 createPointerEvent({ pointerId: 1, offsetX: 100, offsetY: 100, buttons: 1 }),
             );
             // Release
-            handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
 
             expect(selectedNodes).toHaveLength(1);
             expect(selectedNodes[0]).toBe(node);
         });
 
-        test("should support multi-select with shift key", () => {
+        test("should support multi-select with shift key", async () => {
             const { handler, view, selection, nodesByVisual } = setupNodeSelectionHandler();
 
             const obj1 = createMockVisualObject();
@@ -677,7 +683,7 @@ describe("NodeSelectionHandler", () => {
             nodesByVisual.set(obj1, createMockNode("node1"));
             nodesByVisual.set(obj2, createMockNode("node2"));
 
-            view.detectVisual = () => [obj1, obj2];
+            view.detectVisual = async () => [obj1, obj2];
 
             let togglePassed = false;
             selection.setSelectedNodes = (_nodes, toggle) => {
@@ -686,11 +692,11 @@ describe("NodeSelectionHandler", () => {
             };
 
             // Set highlights via pointerMove
-            handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
-            handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
 
             // Release with shift key
-            handler.pointerUp(view, createPointerEvent({ pointerId: 1, shiftKey: true }));
+            await handler.pointerUp(view, createPointerEvent({ pointerId: 1, shiftKey: true }));
 
             expect(togglePassed).toBe(true);
         });

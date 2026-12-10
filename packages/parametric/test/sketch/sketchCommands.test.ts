@@ -125,19 +125,46 @@ describe("PlanePickHandler", () => {
         return { controller, handler, view, isCompleted: () => completed };
     }
 
-    function click(handler: PlanePickHandler, view: IView) {
+    async function click(handler: PlanePickHandler, view: IView) {
         handler.pointerMove(view, event(10, 10));
         handler.pointerDown(view, event(10, 10));
-        handler.pointerUp(view, event(10, 10));
+        await handler.pointerUp(view, event(10, 10));
     }
 
     const hitXY = () =>
         new Ray({ point: new XYZ({ x: 50, y: 50, z: 10 }), direction: new XYZ({ x: 0, y: 0, z: -1 }) });
 
-    test("clicking a datum quad resolves with the datum plane", () => {
+    test("a stale face hover does not take the datum highlight back", async () => {
+        let resolveFace!: (shapes: VisualShapeData[]) => void;
+        const detectShapes = () =>
+            new Promise<VisualShapeData[]>((resolve) => {
+                resolveFace = resolve;
+            });
+        const { handler, view } = setup(
+            (mx) =>
+                new Ray({
+                    point: new XYZ({ x: mx === 100 ? 100 : 300, y: 100, z: 500 }),
+                    direction: XYZ.unitNZ,
+                }),
+            detectShapes,
+        );
+
+        // The face pick for the empty spot is in the air when the pointer reaches the datum.
+        const earlier = handler.pointerMove(view, event(300, 100));
+        await handler.pointerMove(view, event(100, 100));
+        expect((handler as any).hoveredDatum).toBe(0);
+
+        resolveFace([]);
+        await earlier;
+
+        expect((handler as any).hoveredDatum).toBe(0);
+        handler.dispose();
+    });
+
+    test("clicking a datum quad resolves with the datum plane", async () => {
         const { handler, view, isCompleted } = setup(hitXY);
 
-        click(handler, view);
+        await click(handler, view);
 
         expect(handler.result).toEqual({
             kind: "datum",
@@ -148,7 +175,7 @@ describe("PlanePickHandler", () => {
         expect(isCompleted()).toBe(true);
     });
 
-    test("clicking a user-created plane's quad resolves with its node", () => {
+    test("clicking a user-created plane's quad resolves with its node", async () => {
         setupShapeFactoryMock({
             rect: () => ({ isOk: true, value: { isEqual: () => false, dispose: () => {} } }),
         });
@@ -170,7 +197,7 @@ describe("PlanePickHandler", () => {
                 }),
         });
 
-        click(handler, view);
+        await click(handler, view);
 
         expect(handler.result?.kind).toBe("planeNode");
         const picked = handler.result as Extract<PlanePickResult, { kind: "planeNode" }>;
@@ -180,7 +207,7 @@ describe("PlanePickHandler", () => {
         expect(controller.result?.status).toBe("success");
     });
 
-    test("the ZX quad sits in the positive quadrant and resolves to the Z-up plane", () => {
+    test("the ZX quad sits in the positive quadrant and resolves to the Z-up plane", async () => {
         // ray hits +X+Z (the quad's display quadrant) on the Y = 0 plane
         const hitZX = () =>
             new Ray({
@@ -189,7 +216,7 @@ describe("PlanePickHandler", () => {
             });
         const { handler, view, isCompleted } = setup(hitZX);
 
-        click(handler, view);
+        await click(handler, view);
 
         expect(handler.result).toEqual({
             kind: "datum",
@@ -214,10 +241,10 @@ describe("PlanePickHandler", () => {
                     direction: new XYZ({ x: 1, y: 0, z: 0 }),
                 }),
         },
-    ])("clicking $name selects nothing", ({ rayAt }) => {
+    ])("clicking $name selects nothing", async ({ rayAt }) => {
         const { handler, view, isCompleted } = setup(rayAt);
 
-        click(handler, view);
+        await click(handler, view);
 
         expect(handler.result).toBeUndefined();
         expect(isCompleted()).toBe(false);
@@ -265,11 +292,11 @@ describe("PlanePickHandler", () => {
         };
     }
 
-    test("a hovered datum quad wins over the planar face behind it", () => {
+    test("a hovered datum quad wins over the planar face behind it", async () => {
         // the quads draw on top, so the pointer over one is aiming at it
-        const { handler, view, isCompleted } = setup(hitXY, () => [faceBehindQuads()]);
+        const { handler, view, isCompleted } = setup(hitXY, async () => [faceBehindQuads()]);
 
-        click(handler, view);
+        await click(handler, view);
 
         expect(handler.result).toEqual({
             kind: "datum",
@@ -280,13 +307,13 @@ describe("PlanePickHandler", () => {
         expect(isCompleted()).toBe(true);
     });
 
-    test("a planar face is still picked when the pointer is off the quads", () => {
+    test("a planar face is still picked when the pointer is off the quads", async () => {
         const data = faceBehindQuads();
         const missDatum = () =>
             new Ray({ point: new XYZ({ x: 5, y: 5, z: 10 }), direction: new XYZ({ x: 0, y: 0, z: -1 }) });
-        const { handler, view, isCompleted } = setup(missDatum, () => [data]);
+        const { handler, view, isCompleted } = setup(missDatum, async () => [data]);
 
-        click(handler, view);
+        await click(handler, view);
 
         // the face pick carries where the pointer met the face: the preview centres on it
         expect(handler.result).toEqual({ kind: "face", data, point: new XYZ({ x: 5, y: 5, z: 0 }) });
@@ -301,13 +328,13 @@ describe("PlanePickHandler", () => {
         expect(handler.shapefilter?.allow(data.shape, data.transform)).toBe(false);
     });
 
-    test("split's curved-face opt-in picks the face at its detected point", () => {
+    test("split's curved-face opt-in picks the face at its detected point", async () => {
         const data = curvedFaceBehindQuads();
         const missDatum = () =>
             new Ray({ point: new XYZ({ x: 5, y: 5, z: 10 }), direction: new XYZ({ x: 0, y: 0, z: -1 }) });
-        const { handler, view, isCompleted } = setup(missDatum, () => [data], true);
+        const { handler, view, isCompleted } = setup(missDatum, async () => [data], true);
 
-        click(handler, view);
+        await click(handler, view);
 
         expect(handler.result).toEqual({ kind: "face", data, point: new XYZ(5, 5, 2) });
         expect(isCompleted()).toBe(true);

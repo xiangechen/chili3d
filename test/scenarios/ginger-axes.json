@@ -1,0 +1,35 @@
+{
+    "//": "World-origin axes: Three's `ThreeVisual.initScene` draws X/Y/Z axes from the origin with `AxesHelper(250)` (red/green/blue). Ginger had no equivalent, so the transient layer now appends the same three 250 mm segments every frame (ordinary segments that take part in depth testing and are occluded by solids). The transient layer always has content, so even an empty document keeps a renderer (the scene carries a hidden anchor), and the axes appear on the first frame of a new document. Assertions: a new empty document already has a renderer with all three X/Y/Z colors; after adding a box and pointing the camera at the origin, the screen pixels along +X/+Y/+Z are predominantly red/green/blue respectively. Run with CHILI3D_WEBGPU=1 CHILI3D_URL=http://127.0.0.1:8080/?renderer=ginger.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } view.update(); await view.whenReady(); const nodes = globalThis.activeDocument.modelManager.rootNode.childrenCount ?? 0; const restore = view.beginImageCapture(400, 400); try { view.update(); await view.whenReady(); const url = view.canvasElement.toDataURL(); const image = await createImageBitmap(await (await fetch(url)).blob()); const canvas = new OffscreenCanvas(400, 400); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const sample = (point) => { const screen = view.cameraController.worldToScreen(new core.XYZ(point[0], point[1], point[2]), 400, 400); const data = context.getImageData(Math.round(screen.x) - 2, Math.round(screen.y) - 2, 5, 5).data; let red = 0; let green = 0; let blue = 0; for (let index = 0; index < data.length; index += 4) { const r = data[index]; const g = data[index + 1]; const b = data[index + 2]; if (r - Math.max(g, b) > 30) red++; if (g - Math.max(r, b) > 30) green++; if (b - Math.max(r, g) > 30) blue++; } return { red, green, blue, at: [screen.x, screen.y] }; }; const result = { renderer: view.renderer !== undefined, nodes, x: sample([120, 0, 0]), y: sample([0, 120, 0]), z: sample([0, 0, 120]) }; globalThis.__emptyAxes = result; return result; } finally { restore(); } })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, '坐标轴回归'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '盒体', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 40, 40, 10) }); document.modelManager.addNode(node); transaction.commit(); view.cameraController.lookAt(new core.XYZ(150, 150, 150), new core.XYZ(0, 0, 0), new core.XYZ(0, 0, 1)); view.update(); await view.whenReady(); const restore = view.beginImageCapture(400, 400); try { view.update(); await view.whenReady(); const url = view.canvasElement.toDataURL(); const image = await createImageBitmap(await (await fetch(url)).blob()); const canvas = new OffscreenCanvas(400, 400); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const sample = (point) => { const screen = view.cameraController.worldToScreen(new core.XYZ(point[0], point[1], point[2]), 400, 400); const data = context.getImageData(Math.round(screen.x) - 2, Math.round(screen.y) - 2, 5, 5).data; let red = 0; let green = 0; let blue = 0; for (let index = 0; index < data.length; index += 4) { const r = data[index]; const g = data[index + 1]; const b = data[index + 2]; if (r - Math.max(g, b) > 40) red++; if (g - Math.max(r, b) > 40) green++; if (b - Math.max(r, g) > 40) blue++; } return { red, green, blue, at: [screen.x, screen.y] }; }; const result = { x: sample([120, 0, 0]), y: sample([0, 120, 0]), z: sample([0, 0, 40]) }; globalThis.__axesSample = result; return result; } finally { restore(); } })()",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const view = globalThis.activeView; const result = globalThis.__axesSample; if (!result) throw new Error('no coordinate axes were sampled'); const empty = globalThis.__emptyAxes; if (!empty || empty.renderer !== true) throw new Error('a new empty document has no renderer (nowhere to draw the coordinate axes): ' + JSON.stringify(empty)); if (!(empty.x.red > 4) || !(empty.y.green > 4) || !(empty.z.blue > 4)) throw new Error('a new empty document did not draw the origin coordinate system: ' + JSON.stringify(empty)); if (!(result.x.red > 4)) throw new Error('+X axis did not draw red: ' + JSON.stringify(result)); if (!(result.y.green > 4)) throw new Error('+Y axis did not draw green: ' + JSON.stringify(result)); if (!(result.z.blue > 4)) throw new Error('+Z axis did not draw blue: ' + JSON.stringify(result)); return result; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-axes",
+            "settle": false
+        }
+    ]
+}

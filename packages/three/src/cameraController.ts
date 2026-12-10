@@ -190,14 +190,14 @@ export class CameraController extends Observable implements ICameraController {
         camera.bottom = -frustumHalfHeight;
     }
 
-    startRotate(x: number, y: number): void {
+    async startRotate(x: number, y: number): Promise<void> {
         this.cancelTransition();
         this._rotateCenter = this.selectedNodesCenter();
         if (this._rotateCenter) {
             return;
         }
 
-        const shape = this.view.detectVisual(x, y).at(0);
+        const shape = (await this.view.detectVisual(x, y)).at(0);
         if (shape instanceof ThreeVisualObject) {
             const box = new Box3();
             this.expandValidBox(box, shape);

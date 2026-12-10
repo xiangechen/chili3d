@@ -4,7 +4,7 @@
 import { VisualConfig } from "../../config";
 import { Plane, type XYZ } from "../../math";
 import { MeshDataUtils } from "../../shape";
-import type { IView } from "../../visual";
+import { type IView, ViewUtils } from "../../visual";
 import type { ISnap, MouseAndDetected, SnapResult } from "../snap";
 
 export class AxisSnap implements ISnap {
@@ -16,11 +16,19 @@ export class AxisSnap implements ISnap {
     ) {}
 
     snap(data: MouseAndDetected): SnapResult | undefined {
-        const right = data.view.up().cross(data.view.direction()).normalize();
-        const normal = right?.cross(this.direction).normalize();
+        const up = data.view.up();
+        const right = up.cross(data.view.direction()).normalize();
+        // The plane must contain the axis. Screen right × axis gives one whenever the two
+        // differ, but the front view's X axis lies exactly along the screen right vector and
+        // the cross product collapses — up (perpendicular to that right) carries the plane
+        // instead. The axis itself is a valid in-plane x direction either way.
+        const normal =
+            right?.cross(this.direction).normalize() ??
+            up.cross(this.direction).normalize() ??
+            data.view.direction().cross(this.direction).normalize();
         if (!normal) return undefined;
 
-        const plane = new Plane({ origin: this.point, normal, xvec: right! });
+        const plane = new Plane({ origin: this.point, normal, xvec: this.direction });
         const ray = data.view.rayAt(data.mx, data.my);
         const intersect = plane.intersectRay(ray);
         if (!intersect) return undefined;
@@ -40,10 +48,12 @@ export class AxisSnap implements ISnap {
     }
 
     private showTempLine(view: IView, dot: number) {
-        const dist = Math.abs(dot) < 0.000001 ? 1e15 : 1e15 * dot;
+        const pixelSize = ViewUtils.viewPixelSize(view, this.point) ?? 1;
+        const reach = Math.max(pixelSize * Math.hypot(view.width, view.height) * 2, Math.abs(dot) * 2);
+        const direction = dot < 0 ? this.direction.reverse() : this.direction;
         const lineDats = MeshDataUtils.createEdgeMesh(
             this.point,
-            this.point.add(this.direction.multiply(dist)),
+            this.point.add(direction.multiply(reach)),
             VisualConfig.temporaryEdgeColor,
             "dash",
         );

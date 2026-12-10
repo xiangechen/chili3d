@@ -193,7 +193,7 @@ describe("ObjectSnap", () => {
 
             const edgeShape = createEdgeShapeData();
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.endPoint);
             // Mouse at (400, 300), feature point near (0,0,0) → screen (400,300) → distance 0
@@ -213,7 +213,7 @@ describe("ObjectSnap", () => {
             const ref = () => new XYZ({ x: 3, y: 4, z: 0 });
             const edgeShape = createEdgeShapeData();
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.endPoint, ref);
             const data = createMouseAndDetected(view, { shapes: [edgeShape] });
@@ -230,7 +230,7 @@ describe("ObjectSnap", () => {
 
             const edgeShape = createEdgeShapeData();
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.endPoint);
             const data = createMouseAndDetected(view, { shapes: [edgeShape] });
@@ -251,7 +251,7 @@ describe("ObjectSnap", () => {
 
             const edgeShape = createEdgeShapeData();
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.endPoint);
             const data = createMouseAndDetected(view, { shapes: [edgeShape] });
@@ -268,7 +268,7 @@ describe("ObjectSnap", () => {
             // mouse at (405,300) → distance 0
             const edgeShape = createEdgeShapeData();
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.midPoint);
             const data = createMouseAndDetected(view, { mx: 405, my: 300, shapes: [edgeShape] });
@@ -285,7 +285,7 @@ describe("ObjectSnap", () => {
 
             const vertexShape = createVertexShapeData(XYZ.zero);
             const view = createMockView({
-                detectShapes: () => [vertexShape],
+                detectShapes: async () => [vertexShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.vertex);
             const data = createMouseAndDetected(view, { shapes: [vertexShape] });
@@ -302,7 +302,7 @@ describe("ObjectSnap", () => {
             const vertexShape = createVertexShapeData(XYZ.zero);
             const edgeShape = createEdgeShapeData();
             const view = createMockView({
-                detectShapes: () => [vertexShape, edgeShape],
+                detectShapes: async () => [vertexShape, edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.vertex);
             // shapes[0] = vertex, but .some(edge) returns true → routes to snapOnShape
@@ -318,7 +318,7 @@ describe("ObjectSnap", () => {
 
             const vertexShape = createVertexShapeData(XYZ.zero);
             const view = createMockView({
-                detectShapes: () => [vertexShape],
+                detectShapes: async () => [vertexShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.endPoint);
             const data = createMouseAndDetected(view, { shapes: [vertexShape] });
@@ -334,7 +334,7 @@ describe("ObjectSnap", () => {
             // mouse at (400,300) targets start point but endPoint not enabled
             const edgeShape = createEdgeShapeData();
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.midPoint);
             const data = createMouseAndDetected(view, { shapes: [edgeShape] });
@@ -379,7 +379,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             // Pass combined type directly so internal _snapType includes endPoint.
             // Reference at center → CurveUtils.tangentPoints returns []
@@ -419,7 +419,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.tangent);
             const data = createMouseAndDetected(view, { shapes: [edgeShape] });
@@ -459,7 +459,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const ref = () => new XYZ({ x: 3, y: 5, z: 0 });
             const snap = new ObjectSnap(ObjectSnapTypes.perpendicular, ref);
@@ -476,7 +476,7 @@ describe("ObjectSnap", () => {
 
             const edgeShape = createEdgeShapeData();
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.perpendicular);
             const data = createMouseAndDetected(view, { shapes: [edgeShape] });
@@ -492,7 +492,7 @@ describe("ObjectSnap", () => {
 
             const edgeShape = createEdgeShapeData();
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const ref = () => new XYZ({ x: 3, y: 5, z: 0 });
             const snap = new ObjectSnap(ObjectSnapTypes.endPoint, ref);
@@ -535,7 +535,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.endPoint);
             // Set snapType after snap creation so the onSnapTypeChanged listener fires.
@@ -576,7 +576,7 @@ describe("ObjectSnap", () => {
             const vertexShape = createVertexShapeData(new XYZ({ x: 100, y: 0, z: 0 }));
 
             const view = createMockView({
-                detectShapes: () => [vertexShape, edgeShape],
+                detectShapes: async () => [vertexShape, edgeShape],
             });
             Config.instance.snapType = (ObjectSnapTypes.vertex | ObjectSnapTypes.onCurve) as ObjectSnapType;
             const snap = new ObjectSnap((ObjectSnapTypes.vertex | ObjectSnapTypes.onCurve) as ObjectSnapType);
@@ -617,7 +617,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.endPoint);
             // feature points at (100,0,0) and (200,0,0) — both far from mouse (400,300)
@@ -633,7 +633,7 @@ describe("ObjectSnap", () => {
 
             const vertexShape = createVertexShapeData(new XYZ({ x: 100, y: 0, z: 0 }));
             const view = createMockView({
-                detectShapes: () => [vertexShape],
+                detectShapes: async () => [vertexShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.vertex);
             const data = createMouseAndDetected(view, { shapes: [vertexShape] });
@@ -673,7 +673,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.endPoint);
             const data = createMouseAndDetected(view, { shapes: [edgeShape] });
@@ -729,7 +729,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edge1, edge2],
+                detectShapes: async () => [edge1, edge2],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.intersection);
             // mouse near intersection point screen (405,305)
@@ -746,7 +746,7 @@ describe("ObjectSnap", () => {
 
             const edgeShape = createEdgeShapeData();
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.endPoint);
             const data = createMouseAndDetected(view, { shapes: [edgeShape] });
@@ -795,7 +795,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edge1, edge2],
+                detectShapes: async () => [edge1, edge2],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.intersection);
             const data = createMouseAndDetected(view, { mx: 403, my: 300, shapes: [edge1, edge2] });
@@ -834,7 +834,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.intersection);
             const data = createMouseAndDetected(view, { shapes: [edgeShape] });
@@ -849,7 +849,7 @@ describe("ObjectSnap", () => {
 
             const vertexShape = createVertexShapeData(XYZ.zero);
             const view = createMockView({
-                detectShapes: () => [vertexShape],
+                detectShapes: async () => [vertexShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.intersection);
             const data = createMouseAndDetected(view, { shapes: [vertexShape] });
@@ -894,7 +894,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.center);
             const data = createMouseAndDetected(view, { shapes: [edgeShape] });
@@ -933,7 +933,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.center);
             const data = createMouseAndDetected(view, { shapes: [edgeShape] });
@@ -950,7 +950,7 @@ describe("ObjectSnap", () => {
 
             const vertexShape = createVertexShapeData(XYZ.zero);
             const view = createMockView({
-                detectShapes: () => [vertexShape],
+                detectShapes: async () => [vertexShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.center);
             const data = createMouseAndDetected(view, { shapes: [vertexShape] });
@@ -990,7 +990,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.center);
 
@@ -1030,7 +1030,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.center);
 
@@ -1072,7 +1072,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.endPoint);
             const data = createMouseAndDetected(view, { shapes: [edgeShape] });
@@ -1351,7 +1351,7 @@ describe("ObjectSnap", () => {
             // midPoint at (5,0,0) → screen (405, 300)
             const edgeShape = createEdgeShapeData();
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.endPoint);
             // mouse at (400, 300) → closer to endPoint (distance 0) than midPoint (distance 5)
@@ -1388,7 +1388,7 @@ describe("ObjectSnap", () => {
             });
 
             const view = createMockView({
-                detectShapes: () => [edgeShape],
+                detectShapes: async () => [edgeShape],
             });
             const snap = new ObjectSnap(ObjectSnapTypes.endPoint);
             // Set snapType after snap creation so the onSnapTypeChanged listener fires.

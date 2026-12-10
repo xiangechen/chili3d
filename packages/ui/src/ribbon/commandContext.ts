@@ -481,7 +481,7 @@ export class CommandContext extends HTMLElement implements IDisposable {
             case "string":
                 return this.newInput(g, noType);
             default:
-                throw new Error("暂不支持的类型");
+                throw new Error("Unsupported type");
         }
     }
 

@@ -106,15 +106,18 @@ export class HoleCenterPickHandler extends ShapeSelectionHandler {
         if (view !== undefined && this.selectedPoints.length > 0) this.rebuildSelectedMeshes(view);
     }
 
-    protected override setHighlight(view: IView, event: PointerEvent): void {
+    protected override async setHighlight(view: IView, event: PointerEvent): Promise<void> {
+        const revision = this.detectionRevision;
         const hit = sketchPointGlyphAt(this.document, view, event.offsetX, event.offsetY);
         if (hit !== undefined) {
             // Drawing and picking stay in step: a glyph under the pointer wins over the face
             // behind it, so the face highlight has to come down (the datum picker's contract).
             this.cleanHighlights();
         } else {
-            super.setHighlight(view, event);
+            await super.setHighlight(view, event);
         }
+        // A face pick awaited a frame: a newer hover may have replaced this one meanwhile.
+        if (revision !== this.detectionRevision) return;
         this.setHoveredPoint(view, hit);
     }
 

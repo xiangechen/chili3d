@@ -54,22 +54,29 @@ export class ShowPropertyEventHandler extends NodeSelectionHandler {
         PubSub.default.pub("showProperties", this.document, selected);
     };
 
-    override pointerDown(view: IView, event: PointerEvent): void {
-        if (event.button === 0 && event.isPrimary) {
-            this._pendingDrag = this.hitDimension(view, event);
-            if (this._pendingDrag) {
-                // Mirrors SelectionHandler.pointerDown minus the rectangle: dragging an
-                // annotation must not start a rubber band.
-                event.preventDefault();
-                this.mouse = { isDown: true, x: event.offsetX, y: event.offsetY };
-                this.pointerEventMap.set(event.pointerId, event);
-                return;
-            }
-        }
+    override async pointerDown(view: IView, event: PointerEvent): Promise<void> {
+        this.suppressRect = true;
         super.pointerDown(view, event);
+        if (event.button !== 0 || !event.isPrimary) {
+            this.suppressRect = false;
+            return;
+        }
+
+        const gesture = this.gestureRevision;
+        let pendingDrag: PendingDimensionDrag | undefined;
+        try {
+            pendingDrag = await this.hitDimension(view, event);
+        } finally {
+            this.suppressRect = false;
+        }
+        if (gesture !== this.gestureRevision) return;
+        this._pendingDrag = pendingDrag;
+        if (pendingDrag) {
+            this.removeRect();
+        }
     }
 
-    override pointerMove(view: IView, event: PointerEvent): void {
+    override async pointerMove(view: IView, event: PointerEvent): Promise<void> {
         if (this._pendingDrag && !this._drag && this.movedBeyond(DRAG_START_PX, event)) {
             const transaction = new Transaction(this.document, "drag annotation");
             transaction.start();
@@ -77,23 +84,27 @@ export class ShowPropertyEventHandler extends NodeSelectionHandler {
             this._drag = { ...this._pendingDrag, transaction, objectSnap };
         }
         if (this._drag) {
-            const point = this.dragPoint(view, this._drag, event);
+            const point = await this.dragPoint(view, this._drag, event);
             if (point !== undefined) {
                 this._drag.node[this._drag.grip] = this._drag.inverse?.ofPoint(point) ?? point;
             }
             view.update();
             return;
         }
-        super.pointerMove(view, event);
+        await super.pointerMove(view, event);
     }
 
     /** Where the dragged grip goes: a snapped feature point if one is near, else the drag plane. */
-    private dragPoint(view: IView, drag: ActiveDimensionDrag, event: PointerEvent): XYZ | undefined {
+    private async dragPoint(
+        view: IView,
+        drag: ActiveDimensionDrag,
+        event: PointerEvent,
+    ): Promise<XYZ | undefined> {
         if (drag.objectSnap) {
             // Faces are detected so the snap's occlusion filter can drop what the face under
             // the cursor hides, and moved last: snapOnShape reads feature points from the
             // first shapes, and a face has none.
-            const detected = view.detectShapes(
+            const detected = await view.detectShapes(
                 (ShapeTypes.edge | ShapeTypes.vertex | ShapeTypes.face) as ShapeType,
                 event.offsetX,
                 event.offsetY,
@@ -104,7 +115,7 @@ export class ShowPropertyEventHandler extends NodeSelectionHandler {
                 ...detected.filter((x) => x.shape.shapeType !== ShapeTypes.face),
                 ...detected.filter((x) => x.shape.shapeType === ShapeTypes.face),
             ];
-            const snaped = drag.objectSnap.snap({ view, mx: event.offsetX, my: event.offsetY, shapes });
+            const snaped = await drag.objectSnap.snap({ view, mx: event.offsetX, my: event.offsetY, shapes });
             drag.objectSnap.handleSnaped?.(this.document, snaped);
             if (snaped?.point !== undefined) return snaped.point;
         }
@@ -115,7 +126,7 @@ export class ShowPropertyEventHandler extends NodeSelectionHandler {
         return new ObjectSnap(Config.instance.snapType);
     }
 
-    override pointerUp(view: IView, event: PointerEvent): void {
+    override async pointerUp(view: IView, event: PointerEvent): Promise<void> {
         if (this._drag) {
             this.endDrag("commit");
             this.mouse.isDown = false;
@@ -124,13 +135,18 @@ export class ShowPropertyEventHandler extends NodeSelectionHandler {
             return;
         }
         this._pendingDrag = undefined;
-        super.pointerUp(view, event);
+        await super.pointerUp(view, event);
     }
 
     override pointerOut(view: IView, event: PointerEvent): void {
         // The pointer left the canvas mid-drag: keep what was dragged so far.
         this.endDrag("commit");
         super.pointerOut(view, event);
+    }
+
+    override pointerCancel(view: IView, event: PointerEvent): void {
+        this.endDrag("rollback");
+        super.pointerCancel(view, event);
     }
 
     override keyDown(view: IView, event: KeyboardEvent): void {
@@ -196,8 +212,8 @@ export class ShowPropertyEventHandler extends NodeSelectionHandler {
         return Math.abs(event.offsetX - this.mouse.x) > px || Math.abs(event.offsetY - this.mouse.y) > px;
     }
 
-    private hitDimension(view: IView, event: PointerEvent): PendingDimensionDrag | undefined {
-        for (const visual of view.detectVisual(event.offsetX, event.offsetY)) {
+    private async hitDimension(view: IView, event: PointerEvent): Promise<PendingDimensionDrag | undefined> {
+        for (const visual of await view.detectVisual(event.offsetX, event.offsetY)) {
             const node = view.document.visual.context.getNode(visual);
             if (node instanceof DimensionAnnotation) {
                 const grip = this.nearestGrip(view, node, event);

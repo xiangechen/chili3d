@@ -1,0 +1,34 @@
+{
+    "//": "Whole-solid faceTransparent (the selection state of the first step in commands such as shell and boolean) should turn the original model into a semi-transparent ghost: Three uses faceTransparentMaterial at 10%, while Ginger's highlighter only translated it into a ghost when ShapeTypeUtils.isWhole was true (shape/compound/compoundSolid), and shell/boolean select a solid, so the original solid stayed opaque and hid the preview. The scenario applies whole-solid faceTransparent directly on a box through the selection path, asserting that the visual enters the ghost state and that the box's front pixels move noticeably toward the background (10% blend), then restores after clearing the selection. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'ghost 盒体'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 60, 40, 30); const node = new core.EditableShapeNode({ document, name: 'ghost 盒体', shape }); document.modelManager.addNode(node); transaction.commit(); const view = globalThis.activeView; view.cameraController.lookAt(new core.XYZ(260, -260, 200), new core.XYZ(30, 20, 15), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); globalThis.__ghostView = view; globalThis.__ghostNode = node; globalThis.__ghostSample = view.worldToScreen(new core.XYZ(30, 0, 15)); const probe = async () => { const restore = view.beginImageCapture(view.width, view.height); try { view.update(); await view.whenReady(); const image = await createImageBitmap(await (await fetch(view.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(view.width, view.height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const data = context.getImageData(0, 0, view.width, view.height).data; const read = (x, y) => { const i = (Math.round(y) * view.width + Math.round(x)) * 4; return [data[i], data[i + 1], data[i + 2], data[i + 3]]; }; return { body: read(globalThis.__ghostSample.x, globalThis.__ghostSample.y), background: read(4, 4) }; } finally { restore(); } }; const before = await probe(); const visual = view.document.visual.context.getVisual(node); const shapeData = { owner: visual, shape: { shapeType: core.ShapeTypes.solid }, indexes: [] }; document.selection.setSelectedShapes([shapeData], core.VisualStates.faceTransparent, false); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 100)); const after = await probe(); const result = { before, after, ghost: visual.ghostFaces, errors: globalThis.__errors }; if (!result.ghost) throw new Error('whole-entity faceTransparent did not enter the ghost state: ' + JSON.stringify(result)); if (!(before.body[3] > 200)) throw new Error('the sample point was not on an opaque box: ' + JSON.stringify(result)); if (!(after.body[3] < 80)) throw new Error('the original model did not become semi-transparent (sample alpha is still high): ' + JSON.stringify(result)); if (result.errors.length > 0) throw new Error('ghost reported errors: ' + JSON.stringify(result.errors)); return result; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-ghost",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const view = globalThis.__ghostView; const visual = view.document.visual.context.getVisual(globalThis.__ghostNode); view.document.selection.clearSelection(); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 100)); const result = { ghost: visual.ghostFaces, errors: globalThis.__errors }; if (result.ghost) throw new Error('still ghosted after clearing the selection: ' + JSON.stringify(result)); return result; })()"
+        }
+    ]
+}

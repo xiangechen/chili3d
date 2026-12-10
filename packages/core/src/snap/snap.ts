@@ -89,7 +89,7 @@ export interface MouseAndDetected {
 }
 
 export interface ISnap {
-    snap(data: MouseAndDetected): SnapResult | undefined;
+    snap(data: MouseAndDetected): SnapResult | undefined | Promise<SnapResult | undefined>;
     readonly handleSnaped?: (document: IDocument, snaped?: SnapResult) => void;
     removeDynamicObject(): void;
     clear(): void;

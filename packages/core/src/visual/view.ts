@@ -74,7 +74,7 @@ export interface IView extends IPropertyChanged, IDisposable {
     readonly sectionPlanes: readonly Plane[];
     update(): void;
     up(): XYZ;
-    toImage(options?: ToImageOptions): string;
+    toImage(options?: ToImageOptions): Promise<string>;
     /**
      * Resize the renderer for a batch of captures and return a function that restores it. A batch
      * (e.g. several standard views) should switch size once, not once per frame. Optional: a view
@@ -91,14 +91,14 @@ export interface IView extends IPropertyChanged, IDisposable {
     setDom(element: HTMLElement): void;
     htmlText(text: string, point: XYZLike, options?: HtmlTextOptions): IHtmlText;
     close(): void;
-    detectVisual(x: number, y: number, nodeFilter?: INodeFilter): IVisualObject[];
+    detectVisual(x: number, y: number, nodeFilter?: INodeFilter): Promise<IVisualObject[]>;
     detectVisualRect(
         x1: number,
         y1: number,
         x2: number,
         y2: number,
         nodeFilter?: INodeFilter,
-    ): IVisualObject[];
+    ): Promise<IVisualObject[]>;
     /**
      * `includeHiddenVisuals` ignores rendering visibility on the visual object itself;
      * `node.visible` and `node.parentVisible` still apply.
@@ -110,7 +110,7 @@ export interface IView extends IPropertyChanged, IDisposable {
         shapeFilter?: IShapeFilter,
         nodeFilter?: INodeFilter,
         includeHiddenVisuals?: boolean,
-    ): VisualShapeData[];
+    ): Promise<VisualShapeData[]>;
     detectShapesRect(
         shapeType: ShapeType,
         x1: number,
@@ -119,7 +119,7 @@ export interface IView extends IPropertyChanged, IDisposable {
         y2: number,
         shapeFilter?: IShapeFilter,
         nodeFilter?: INodeFilter,
-    ): VisualShapeData[];
+    ): Promise<VisualShapeData[]>;
 }
 
 export function screenDistance(view: IView, mx: number, my: number, point: XYZ) {

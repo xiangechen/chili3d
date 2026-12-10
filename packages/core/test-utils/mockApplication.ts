@@ -39,6 +39,7 @@ export function createMockApplication(overrides: MockApplicationOverrides = {}):
             put: async () => true,
             delete: async () => true,
             page: async () => [],
+            pageEntries: async () => [],
             ...overrides.storage,
         } as IStorage,
         visualFactory: {

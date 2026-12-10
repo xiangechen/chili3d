@@ -3,6 +3,7 @@
 
 import type { IApplication, IWindow } from "@chili3d/core";
 import { mockLocalStorage } from "@chili3d/core/test-utils";
+import { GingerVisualFactory } from "@chili3d/ginger";
 import { ThreeVisulFactory } from "@chili3d/three";
 import { MainWindow } from "@chili3d/ui";
 import { OccShapeProvider } from "@chili3d/wasm";
@@ -19,6 +20,7 @@ import { DefaultRibbon } from "../src/ribbon";
 // assembly tests can run without wasm binaries, WebGL, or the real UI.
 const wasmMock = rs.hoisted(() => ({ initWasmCalls: 0 }));
 const uiMock = rs.hoisted(() => ({ mainWindowArgs: [] as unknown[][] }));
+const gingerMock = rs.hoisted(() => ({ factoryArgs: [] as unknown[][], fail: false }));
 
 rs.mock("@chili3d/wasm", () => ({
     initWasm: async () => {
@@ -37,6 +39,15 @@ rs.mock("@chili3d/ui", () => ({
     MainWindow: class MainWindow {
         constructor(...args: unknown[]) {
             uiMock.mainWindowArgs.push(args);
+        }
+    },
+}));
+
+rs.mock("@chili3d/ginger", () => ({
+    GingerVisualFactory: class GingerVisualFactory {
+        constructor(...args: unknown[]) {
+            if (gingerMock.fail) throw new Error("Failed to fetch dynamically imported module");
+            gingerMock.factoryArgs.push(args);
         }
     },
 }));
@@ -135,19 +146,16 @@ describe("AppBuilder", () => {
     });
 
     describe("fluent API", () => {
-        test.each([
-            "useIndexedDB",
-            "useWasmOcc",
-            "useParametric",
-            "useThree",
-            "useUI",
-        ] as const)("%s should return this and push init function", (method) => {
-            const builder = new AppBuilder();
-            const before = (builder as any)._inits.length;
-            const result = (builder as any)[method]();
-            expect(result).toBe(builder);
-            expect((builder as any)._inits.length).toBe(before + 1);
-        });
+        test.each(["useIndexedDB", "useWasmOcc", "useParametric", "useThree", "useUI"] as const)(
+            "%s should return this and push init function",
+            (method) => {
+                const builder = new AppBuilder();
+                const before = (builder as any)._inits.length;
+                const result = (builder as any)[method]();
+                expect(result).toBe(builder);
+                expect((builder as any)._inits.length).toBe(before + 1);
+            },
+        );
 
         test("full fluent chain should accumulate 4 additional init functions", () => {
             const builder = new AppBuilder();
@@ -172,6 +180,28 @@ describe("AppBuilder", () => {
 
             expect(wasmMock.initWasmCalls).toBe(callsBefore + 1);
             expect((builder as any)._shapeProvider).toBeInstanceOf(OccShapeProvider);
+        });
+
+        test("useGinger init passes the renderer options to the factory", async () => {
+            const builder = new AppBuilder();
+            const options = { assemblyStreaming: "native" as const, assemblyBudgetBytes: 4096 };
+            builder.useGinger(options);
+
+            await lastInit(builder)();
+
+            const args = gingerMock.factoryArgs.at(-1);
+            expect(args).toBeDefined();
+            expect(typeof args?.[0]).toBe("function");
+            expect(args?.[1]).toBe(options);
+        });
+
+        test("useGinger init passes undefined options when none are configured", async () => {
+            const builder = new AppBuilder();
+            builder.useGinger();
+
+            await lastInit(builder)();
+
+            expect(gingerMock.factoryArgs.at(-1)?.[1]).toBeUndefined();
         });
 
         test("useThree init should set the visual factory with a property handler", async () => {
@@ -201,6 +231,131 @@ describe("AppBuilder", () => {
             expect((builder as any)._window).toBeInstanceOf(MainWindow);
 
             appDiv.remove();
+        });
+    });
+
+    describe("useConfiguredRenderer", () => {
+        const lastInit = (builder: AppBuilder): (() => Promise<void>) => {
+            const inits = (builder as any)._inits as (() => Promise<void>)[];
+            return inits[inits.length - 1];
+        };
+        let originalHref: string;
+        let originalGetContext: typeof HTMLCanvasElement.prototype.getContext;
+
+        beforeEach(() => {
+            originalHref = window.location.href;
+            originalGetContext = HTMLCanvasElement.prototype.getContext;
+            gingerMock.fail = false;
+        });
+
+        afterEach(() => {
+            window.history.replaceState({}, "", originalHref);
+            HTMLCanvasElement.prototype.getContext = originalGetContext;
+            delete (navigator as { gpu?: unknown }).gpu;
+        });
+
+        const stubWebGPU = (supported: boolean) => {
+            Object.defineProperty(navigator, "gpu", {
+                configurable: true,
+                value: { requestAdapter: async () => (supported ? {} : null) },
+            });
+        };
+
+        const stubWebGL2 = (supported: boolean) => {
+            HTMLCanvasElement.prototype.getContext = (() =>
+                supported ? {} : null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+        };
+
+        const selectWith = async (): Promise<AppBuilder> => {
+            const builder = new AppBuilder();
+            builder.useConfiguredRenderer();
+            await lastInit(builder)();
+            return builder;
+        };
+
+        test("probes WebGPU and picks ginger when neither the url nor storage names a renderer", async () => {
+            window.history.replaceState({}, "", "/");
+            stubWebGPU(true);
+            const before = gingerMock.factoryArgs.length;
+
+            const builder = await selectWith();
+
+            expect(gingerMock.factoryArgs.length).toBe(before + 1);
+            expect((builder as any)._visualFactory).toBeInstanceOf(GingerVisualFactory);
+        });
+
+        test("picks three when WebGPU is unavailable but WebGL2 is", async () => {
+            window.history.replaceState({}, "", "/");
+            stubWebGPU(false);
+            stubWebGL2(true);
+            const before = gingerMock.factoryArgs.length;
+
+            const builder = await selectWith();
+
+            expect((builder as any)._visualFactory).toBeInstanceOf(ThreeVisulFactory);
+            expect(gingerMock.factoryArgs.length).toBe(before);
+        });
+
+        test("reports a browser that supports neither WebGPU nor WebGL", async () => {
+            window.history.replaceState({}, "", "/");
+            stubWebGPU(false);
+            stubWebGL2(false);
+            const builder = new AppBuilder();
+            builder.useConfiguredRenderer();
+
+            await expect(lastInit(builder)()).rejects.toThrow(/WebGPU or WebGL/);
+        });
+
+        test("uses an explicitly configured renderer even when the browser lacks its API", async () => {
+            window.history.replaceState({}, "", "/?renderer=ginger");
+            stubWebGPU(false);
+            stubWebGL2(false);
+            const before = gingerMock.factoryArgs.length;
+
+            const builder = await selectWith();
+
+            expect(gingerMock.factoryArgs.length).toBe(before + 1);
+            expect((builder as any)._visualFactory).toBeInstanceOf(GingerVisualFactory);
+        });
+
+        test("falls back to three when the ginger factory cannot start and WebGL2 exists", async () => {
+            window.history.replaceState({}, "", "/?renderer=ginger");
+            stubWebGL2(true);
+            gingerMock.fail = true;
+            const before = gingerMock.factoryArgs.length;
+
+            const builder = await selectWith();
+
+            expect((builder as any)._visualFactory).toBeInstanceOf(ThreeVisulFactory);
+            expect(gingerMock.factoryArgs.length).toBe(before);
+        });
+
+        test("rethrows the ginger failure when there is no WebGL2 to fall back to", async () => {
+            window.history.replaceState({}, "", "/?renderer=ginger");
+            stubWebGL2(false);
+            gingerMock.fail = true;
+            const builder = new AppBuilder();
+            builder.useConfiguredRenderer();
+
+            await expect(lastInit(builder)()).rejects.toThrow("Failed to fetch dynamically imported module");
+        });
+
+        test("rejects an unknown renderer name", async () => {
+            window.history.replaceState({}, "", "/?renderer=swiftshader");
+            const builder = new AppBuilder();
+            builder.useConfiguredRenderer();
+
+            await expect(lastInit(builder)()).rejects.toThrow(/Unknown renderer/);
+        });
+
+        test("selects three when the url asks for it", async () => {
+            window.history.replaceState({}, "", "/?renderer=three");
+            const before = gingerMock.factoryArgs.length;
+
+            const builder = await selectWith();
+
+            expect((builder as any)._visualFactory).toBeInstanceOf(ThreeVisulFactory);
+            expect(gingerMock.factoryArgs.length).toBe(before);
         });
     });
 

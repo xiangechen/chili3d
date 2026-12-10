@@ -1,0 +1,72 @@
+{
+    "//": "Texture UV transform (offset/repeat/rotation): the engine transforms UVs before sampling according to the semantics of Three's `Matrix3.setUvTransform` (transform, then wrap, then atlas mapping), and chili3d's `Texture.offset/repeat/rotation/center` are sent with the texture payload. The scenario maps a left-red/right-blue image onto the box's top face: by default one dividing line; repeat=(2,1) doubles the number of dividing lines in the same direction; offset=(0.5,0) swaps the left and right halves (most sampled points flip color); rotation=90 degrees turns the vertical divider into a horizontal one (the divider count in the same screen direction drops and a divider appears in the perpendicular direction). Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const transaction = new core.Transaction(document, 'Ginger 贴图 UV 回归'); transaction.start(); const factory = document.application.shapeProvider.factory; const box = new core.EditableShapeNode({ document, name: 'box', shape: factory.box(core.Plane.XY, 200, 200, 200) }); document.modelManager.addNode(box); transaction.commit(); const painted = new core.Material({ document, id: 'split', name: 'split', color: 0xffffff }); const canvas = globalThis.document.createElement('canvas'); canvas.width = 64; canvas.height = 64; const context = canvas.getContext('2d'); context.fillStyle = '#ff0000'; context.fillRect(0, 0, 32, 64); context.fillStyle = '#0000ff'; context.fillRect(32, 0, 32, 64); painted.map.image = canvas.toDataURL('image/png'); document.modelManager.materials.push(painted); box.materialId = painted.id; globalThis.__uv = { view, box, painted }; view.cameraController.lookAt(new core.XYZ(100, -400, 700), new core.XYZ(100, 100, 0), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 300)); globalThis.__uvProbe = async () => { const current = globalThis.activeView; const restore = current.beginImageCapture(current.width, current.height); try { current.update(); await current.whenReady(); const image = await createImageBitmap(await (await fetch(current.canvasElement.toDataURL())).blob()); const probeCanvas = new OffscreenCanvas(current.width, current.height); const probeContext = probeCanvas.getContext('2d'); probeContext.drawImage(image, 0, 0); const data = probeContext.getImageData(0, 0, current.width, current.height).data; const classify = (x, y) => { const point = current.worldToScreen(new core.XYZ(x, y, 200)); const px = Math.round(point.x); const py = Math.round(point.y); if (px < 0 || py < 0 || px >= current.width || py >= current.height) return '?'; const index = (py * current.width + px) * 4; const red = data[index]; const blue = data[index + 2]; if (red > blue + 60) return 'R'; if (blue > red + 60) return 'B'; return '?'; }; const xs = []; for (let x = 20; x <= 180; x += 10) xs.push(x); const ys = []; for (let y = 20; y <= 180; y += 10) ys.push(y); const grid = ys.map((y) => xs.map((x) => classify(x, y))); const transitions = (sequence) => { let count = 0; let previous = '?'; for (const cell of sequence) { if (cell === '?') continue; if (previous !== '?' && cell !== previous) count++; previous = cell; } return count; }; const rows = grid.map(transitions).reduce((sum, value) => sum + value, 0); const columns = xs.map((_, column) => transitions(grid.map((row) => row[column]))).reduce((sum, value) => sum + value, 0); return { rows, columns, grid: grid.map((row) => row.join('')).join('|'), size: [current.width, current.height] }; } finally { restore(); } }; let probe; let attempts = 0; while (attempts++ < 40) { probe = await globalThis.__uvProbe(); if (/R/.test(probe.grid) && /B/.test(probe.grid)) break; await new Promise((resolve) => setTimeout(resolve, 250)); } if (!/R/.test(probe.grid) || !/B/.test(probe.grid)) throw new Error('the texture should show both red and blue halves: ' + JSON.stringify(probe)); globalThis.__uv.baseline = probe; return probe; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "00-baseline",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const state = globalThis.__uv; const view = state.view; state.painted.map.repeat = new core.XY({ x: 2, y: 1 }); view.document.visual.context.redrawNode([state.box]); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 400)); const probe = await globalThis.__uvProbe(); state.baseline = state.baseline ?? probe; const horizontal = state.baseline.rows >= state.baseline.columns; const before = horizontal ? state.baseline.rows : state.baseline.columns; const after = horizontal ? probe.rows : probe.columns; if (after <= before) throw new Error('repeat=(2,1) should increase the boundary count in the same direction: ' + JSON.stringify({ before, after, probe })); return { before, after, probe }; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-repeat",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const state = globalThis.__uv; const view = state.view; state.painted.map.repeat = new core.XY({ x: 1, y: 1 }); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 300)); const reset = await globalThis.__uvProbe(); state.painted.map.offset = new core.XY({ x: 0.5, y: 0 }); view.document.visual.context.redrawNode([state.box]); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 400)); const probe = await globalThis.__uvProbe(); const before = reset.grid.split('').filter((cell) => cell === 'R' || cell === 'B'); const after = probe.grid.split('').filter((cell) => cell === 'R' || cell === 'B'); if (before.length === 0 || before.length !== after.length) throw new Error('offset should not change the sample count: ' + JSON.stringify({ reset, probe })); let flips = 0; for (let index = 0; index < before.length; index++) if (before[index] !== after[index]) flips++; if (flips < before.length * 0.8) throw new Error('offset=(0.5,0) should flip the color of most sample points: ' + JSON.stringify({ flips, total: before.length, reset, probe })); return { flips, total: before.length, probe }; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "02-offset",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const state = globalThis.__uv; const view = state.view; state.painted.map.offset = new core.XY({ x: 0, y: 0 }); state.painted.map.rotation = 90; view.document.visual.context.redrawNode([state.box]); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 400)); const probe = await globalThis.__uvProbe(); const baseline = state.baseline; const horizontal = baseline.rows >= baseline.columns; const before = horizontal ? baseline.rows : baseline.columns; const along = horizontal ? probe.rows : probe.columns; const across = horizontal ? probe.columns : probe.rows; if (along >= before) throw new Error('rotation=90° should move the boundary to the vertical direction, lowering the same-direction count: ' + JSON.stringify({ before, along, across, probe })); if (across <= 0) throw new Error('a boundary should appear in the vertical direction after rotation=90°: ' + JSON.stringify({ probe })); return { before, along, across }; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "03-rotation",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const state = globalThis.__uv; const errors = globalThis.__errors.filter((message) => /Ginger|贴图|texture|UV/i.test(message)); if (errors.length > 0) throw new Error('UV transform reported errors: ' + JSON.stringify(errors)); return errors; })()"
+        }
+    ]
+}

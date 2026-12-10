@@ -14,11 +14,11 @@ import {
     type IDisposable,
     type IDocument,
     type IEdge,
+    type INodeVisual,
     type IShape,
     type IShapeFilter,
     type ITrimmedCurve,
     type IView,
-    type IVisualGeometry,
     instanceSourcesInUse,
     isReferenceGeometryNode,
     PubSub,
@@ -176,7 +176,7 @@ export class PickTrimEdgeEventHandler extends ShapeSelectionHandler {
         return view.document.visual.context
             .boundingBoxIntersectFilter(boundingBox, new EdgeFilter())
             .map((x) => {
-                const node = (x as IVisualGeometry)?.geometryNode;
+                const node = (x as INodeVisual)?.node;
                 const shape = (node as ShapeNode)?.shape?.value;
                 if (!shape || shape === currentShape) return undefined;
                 const edge = shape.transformedMul(node.worldTransform()) as IEdge;

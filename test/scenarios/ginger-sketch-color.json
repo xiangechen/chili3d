@@ -1,0 +1,137 @@
+{
+    "//": "Constraint-state colors of sketch lines: Three distinguishes free (VisualConfig.sketchFreeColor, default 0x1c4eff blue) from fully constrained entities with per-vertex colors. The Ginger engine has no per-vertex colors, so the adapter always writes exactly one line mesh for the sketch node (the engine's CAD ID mapping allows only one line mesh per entity): when every segment has the same color it carries that color, otherwise it uses the scene-wide uniform edge color, and the per-segment colors are overlaid by the transient layer (`visualContext.edgeOverlays`; the engine's line geometry likewise has no per-vertex colors). Assertions: after drawing a free line in a sketch, an obvious blue appears in the sampling window along the line (B - max(R,G) > 60); after exiting the sketch the same line returns to the default edge color (the blue disappears). Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, '草图颜色回归'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '台面', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 40, 40, 10) }); document.modelManager.addNode(node); transaction.commit(); view.cameraController.lookAt(new core.XYZ(20, 20, 200), new core.XYZ(20, 20, 0), new core.XYZ(0, 1, 0)); view.update(); await view.whenReady(); const rect = view.dom.getBoundingClientRect(); const at = (x, y, z) => { const p = view.worldToScreen(new core.XYZ(x, y, z)); return { x: rect.left + p.x, y: rect.top + p.y }; }; globalThis.__pts = { face: at(20, 20, 10), a: at(5, 5, 10), b: at(35, 5, 10) }; return { rect: [rect.left, rect.top, rect.width, rect.height], pts: globalThis.__pts }; })()",
+            "settle": false
+        },
+        {
+            "kind": "runCommand",
+            "name": "sketch.create",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 800,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__pts.face",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 1200,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const document = globalThis.activeDocument; const handler = document.visual.eventHandler?.constructor?.name; const sketch = document.visual.context.visuals().find((visual) => visual.node.constructor.name === 'SketchNode'); if (handler !== 'SketchEventHandler') throw new Error('the sketch session was not entered: ' + handler); if (!sketch) throw new Error('the sketch node was not created'); globalThis.__sketch = sketch; return { handler, sketch: sketch.node.name }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const view = globalThis.activeView; globalThis.__probeColor = async () => { const core = globalThis.Chili3dCore; const edges = globalThis.__sketch.entities[0].mesh.edges; const p = edges.position; const mid = { x: (p[0] + p[3]) / 2, y: (p[1] + p[4]) / 2, z: (p[2] + p[5]) / 2 }; const restore = view.beginImageCapture(400, 400); try { view.update(); await view.whenReady(); const url = view.canvasElement.toDataURL(); const image = await createImageBitmap(await (await fetch(url)).blob()); const canvas = new OffscreenCanvas(400, 400); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const screen = view.cameraController.worldToScreen(new core.XYZ(mid.x, mid.y, mid.z), 400, 400); const px = Math.round(screen.x); const py = Math.round(screen.y); const data = context.getImageData(Math.max(0, px - 15), Math.max(0, py - 15), 31, 31).data; let blueness = 0; let opaque = 0; let best = [0, 0, 0, 0]; for (let index = 0; index < data.length; index += 4) { if (data[index + 3] > 0) opaque++; const value = data[index + 2] - Math.max(data[index], data[index + 1]); if (value > blueness) { blueness = value; best = [data[index], data[index + 1], data[index + 2], data[index + 3]]; } } return { blueness, opaque, best, mid, at: [px, py] }; } finally { restore(); } }; return true; })()"
+        },
+        {
+            "kind": "runCommand",
+            "name": "sketch.line",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__pts.a",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__pts.b",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__pts.b",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 800,
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const freeColor = 0x1c4eff; const sample = await globalThis.__probeColor(); const failure = { sample, freeColor }; if (sample.blueness <= 60) throw new Error('the free sketch line did not draw in sketch blue: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-sketch-free-color",
+            "settle": false
+        },
+        {
+            "kind": "runCommand",
+            "name": "sketch.exit",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 1200,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const sample = await globalThis.__probeColor(); const errors = globalThis.__errors.filter((message) => /Ginger|pick|不支持|does not support/.test(message)); const failure = { sample, errors }; if (errors.length > 0) throw new Error('leaving the sketch reported errors: ' + JSON.stringify(failure)); if (sample.blueness > 40) throw new Error('the line still has sketch blue after leaving the sketch: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "02-after-exit",
+            "settle": false
+        }
+    ]
+}

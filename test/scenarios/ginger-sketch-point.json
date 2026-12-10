@@ -1,0 +1,80 @@
+{
+    "//": "Placing an independent sketch point with the \"point\" command in a sketch: a point forms no profile, and SketchNode draws it as a cross merged into the edge mesh, but the cross segments have no kernel ShapeMeshRange. The adapter used to throw \"face/edge range does not cover display index\" for segments without a range, so after placing an independent point every scene rebuild (local patch or full group) failed and the viewport stuck on the previous frame. Such purely display segments are now drawn with a stable decoration ID derived from node + segment index and are not written into the face/edge pick mapping. Assertions: after placement there are no Ginger rendering errors, the sketch entity count is 1, and the point cross is visible in the image. Run with CHILI3D_WEBGPU=1 CHILI3D_URL=http://127.0.0.1:8080/?renderer=ginger.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, '草图点回归'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '台面', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 40, 40, 10) }); document.modelManager.addNode(node); transaction.commit(); view.cameraController.lookAt(new core.XYZ(20, 20, 200), new core.XYZ(20, 20, 0), new core.XYZ(0, 1, 0)); view.update(); await view.whenReady(); const rect = view.dom.getBoundingClientRect(); const at = (x, y, z) => { const p = view.worldToScreen(new core.XYZ(x, y, z)); return { x: rect.left + p.x, y: rect.top + p.y }; }; globalThis.__pts = { face: at(20, 20, 10), point: at(10, 10, 10) }; return { rect: [rect.left, rect.top, rect.width, rect.height], pts: globalThis.__pts }; })()",
+            "settle": false
+        },
+        {
+            "kind": "runCommand",
+            "name": "sketch.create",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 800,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__pts.face",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 1200,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const document = globalThis.activeDocument; const handler = document.visual.eventHandler?.constructor?.name; const sketch = document.visual.context.visuals().find((visual) => visual.node.constructor.name === 'SketchNode'); if (handler !== 'SketchEventHandler') throw new Error('the sketch session was not entered: ' + handler); if (!sketch) throw new Error('the sketch node was not created'); globalThis.__sketch = sketch; return { handler, sketch: sketch.node.name }; })()"
+        },
+        {
+            "kind": "runCommand",
+            "name": "sketch.point",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__pts.point",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 1500,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const sketch = globalThis.__sketch; const entities = sketch.entities ?? []; const errors = globalThis.__errors.filter((message) => /Ginger|pick|不支持|does not support/.test(message)); const failure = { entities: entities.length, errors }; if (errors.length > 0) throw new Error('rendering failed after placing a standalone sketch point: ' + JSON.stringify(failure)); if (entities.length !== 1) throw new Error('the sketch should contain exactly one point entity: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-point",
+            "settle": false
+        }
+    ]
+}

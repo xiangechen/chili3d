@@ -7,7 +7,7 @@ import { Precision } from "../../foundation";
 import { I18n } from "../../i18n";
 import { type Line, MathUtils, XY, type XYZ } from "../../math";
 import { type ISubEdgeShape, MeshDataUtils, ShapeTypes } from "../../shape";
-import { type IView, screenDistance } from "../../visual";
+import { type IView, screenDistance, ViewUtils } from "../../visual";
 import type { ISnap, MouseAndDetected, SnapResult, SnapType } from "../";
 import type { Axis } from "./axis";
 import { AxisTracking } from "./axisTracking";
@@ -74,7 +74,7 @@ export class TrackingSnap implements ISnap {
         if (trackingDatas.length === 0) return undefined;
 
         const lines: number[] = trackingDatas
-            .map((x) => this.showTempLine(view, x.axis.point, point))
+            .map((x) => this.showTrackingLine(view, x.axis, point))
             .filter((id) => id !== undefined);
         this.addTempLine(view, lines);
 
@@ -95,13 +95,35 @@ export class TrackingSnap implements ISnap {
         return { view, point, info, shapes: [], refPoint, distance, type: "trace" };
     }
 
+    private showTrackingLine(view: IView, axis: Axis, point: XYZ): number | undefined {
+        const direction = point.sub(axis.point).normalize();
+        if (!direction) return undefined;
+        const pixelSize = ViewUtils.viewPixelSize(view, axis.point) ?? 1;
+        const reach = Math.max(
+            pixelSize * Math.hypot(view.width, view.height) * 2,
+            point.distanceTo(axis.point) * 2,
+        );
+        const line = MeshDataUtils.createEdgeMesh(
+            axis.point,
+            axis.point.add(direction.multiply(reach)),
+            VisualConfig.temporaryEdgeColor,
+            "dash",
+        );
+        return view.document.visual.context.displayMesh([line]);
+    }
+
     private showTempLine(view: IView, start: XYZ, end: XYZ): number | undefined {
         const vector = end.sub(start);
-        const normal = vector.normalize();
-        if (!normal) return undefined;
-        const distance = Math.min(vector.length() * 1e10, 1e20);
-        const newEnd = start.add(normal.multiply(distance));
-        const lineDats = MeshDataUtils.createEdgeMesh(start, newEnd, VisualConfig.temporaryEdgeColor, "dash");
+        const direction = vector.normalize();
+        if (!direction) return undefined;
+        const pixelSize = ViewUtils.viewPixelSize(view, start) ?? 1;
+        const reach = Math.max(vector.length() * 2, pixelSize * Math.hypot(view.width, view.height) * 2);
+        const lineDats = MeshDataUtils.createEdgeMesh(
+            start,
+            start.add(direction.multiply(reach)),
+            VisualConfig.temporaryEdgeColor,
+            "dash",
+        );
         return view.document.visual.context.displayMesh([lineDats]);
     }
 

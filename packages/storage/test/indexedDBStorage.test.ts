@@ -152,6 +152,29 @@ describe("IndexedDBStorage", () => {
         });
     });
 
+    describe("pageEntries", () => {
+        beforeEach(async () => {
+            await storage.createDBIfNeeded(DB, [TABLE]);
+            for (let i = 0; i < 25; i += 1) {
+                await storage.put(DB, TABLE, `key-${i}`, { index: i });
+            }
+        });
+
+        test("should return keys together with values", async () => {
+            const result = await storage.pageEntries(DB, TABLE, 0);
+            expect(result).toHaveLength(20);
+            expect(result[0]).toEqual({ id: "key-0", value: { index: 0 } });
+            expect(result[19]).toEqual({ id: "key-19", value: { index: 19 } });
+        });
+
+        test("should return the requested page slice", async () => {
+            const result = await storage.pageEntries(DB, TABLE, 1);
+            expect(result).toHaveLength(5);
+            expect(result[0]).toEqual({ id: "key-20", value: { index: 20 } });
+            expect(result[4]).toEqual({ id: "key-24", value: { index: 24 } });
+        });
+    });
+
     describe("error handling", () => {
         beforeEach(async () => {
             await storage.createDBIfNeeded(DB, [TABLE]);

@@ -39,7 +39,7 @@ export interface ICameraController extends IPropertyChanged, IDisposable {
      */
     settle?(): void;
     pan(dx: number, dy: number): void;
-    startRotate(x: number, y: number): void;
+    startRotate(x: number, y: number): void | Promise<void>;
     rotate(dx: number, dy: number): void;
     zoom(x: number, y: number, delta: number): void;
     updateCameraPosionTarget(): void;

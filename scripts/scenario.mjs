@@ -23,10 +23,17 @@
 //      npm run test:scenarios [name ...]        (all of them when no name is given)
 //
 // Env: CHILI3D_URL (default http://localhost:8080), CHROME (browser binary),
-//      SCENARIO_OUT (default <repo>/test/scenario-results)
+//      SCENARIO_OUT (default <repo>/test/scenario-results),
+//      CHILI3D_EVALUATE_TIMEOUT_MS (wall-clock guard per `eval`; 0 or unset = off),
+//      CHILI3D_INIT_SCRIPT (inline JS run in every new tab before the app's own scripts;
+//      it installs settings the page would otherwise take from the URL, e.g.
+//      `globalThis.__chiliTestBootstrap = { ginger: { assemblyStreaming: "native" } }`),
+//      CHILI3D_WEBGPU=1 (Metal instead of SwiftShader), CHILI3D_CHROME_ARGS (extra
+//      Chrome flags, split like a shell command line), CHILI3D_CHROME_LOG=1 (forward
+//      Chrome's stderr), CHILI3D_SCENARIO_TRACE=1 (log each step before it runs)
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,6 +43,9 @@ const repoRoot = resolve(__dirname, "..");
 const SCENARIO_DIR = resolve(repoRoot, "test", "scenarios");
 const OUT_ROOT = resolve(process.env.SCENARIO_OUT ?? join(repoRoot, "test", "scenario-results"));
 const URL_BASE = process.env.CHILI3D_URL ?? "http://localhost:8080";
+const EVALUATE_TIMEOUT_MS = Number(process.env.CHILI3D_EVALUATE_TIMEOUT_MS ?? 0);
+/// Installed before the page's own scripts run, so a setting cannot arrive after startup.
+const INIT_SCRIPT = process.env.CHILI3D_INIT_SCRIPT;
 
 const CHROME_CANDIDATES = [
     process.env.CHROME,
@@ -117,11 +127,21 @@ class Page {
 
     /** Evaluates an expression in the page, serialized back as JSON. */
     async evaluate(expression) {
-        const result = await this.cdp.send("Runtime.evaluate", {
+        const evaluation = this.cdp.send("Runtime.evaluate", {
             expression,
             awaitPromise: true,
             returnByValue: true,
         });
+        let timer;
+        const timeout = new Promise((_, reject) => {
+            if (EVALUATE_TIMEOUT_MS > 0) {
+                timer = setTimeout(
+                    () => reject(new Error(`Runtime.evaluate exceeded ${EVALUATE_TIMEOUT_MS}ms`)),
+                    EVALUATE_TIMEOUT_MS,
+                );
+            }
+        });
+        const result = await Promise.race([evaluation, timeout]).finally(() => clearTimeout(timer));
         if (result.exceptionDetails !== undefined) {
             throw new Error(
                 `In the page: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`,
@@ -164,14 +184,29 @@ class Page {
      * move whose `event.buttons` says a drag, so a bare hover marked as held turns the
      * view every time a script crosses the gizmo.
      */
-    async pointer(type, x, y, button = "left", held = false) {
+    async pointer(type, x, y, button = "left", held = false, modifiers = 0) {
         await this.cdp.send("Input.dispatchMouseEvent", {
             type,
             x,
             y,
             button,
-            buttons: held ? 1 : 0,
+            buttons: held ? BUTTON_MASKS[button] : 0,
+            modifiers,
             clickCount: type === "mouseMoved" ? 0 : 1,
+        });
+    }
+
+    /** One wheel notch at a viewport point. Delta sign follows the browser: negative is up. */
+    async wheel(x, y, deltaY) {
+        await this.pointer("mouseMoved", x, y);
+        await this.cdp.send("Input.dispatchMouseEvent", {
+            type: "mouseWheel",
+            x,
+            y,
+            deltaX: 0,
+            deltaY,
+            button: "none",
+            buttons: 0,
         });
     }
 
@@ -182,9 +217,9 @@ class Page {
         await this.pointer("mouseReleased", x, y, button);
     }
 
-    async drag(from, to, button = "left") {
-        await this.pointer("mouseMoved", from.x, from.y);
-        await this.pointer("mousePressed", from.x, from.y, button, true);
+    async drag(from, to, button = "left", modifiers = 0) {
+        await this.pointer("mouseMoved", from.x, from.y, button, false, modifiers);
+        await this.pointer("mousePressed", from.x, from.y, button, true, modifiers);
         for (let step = 1; step <= 8; step++) {
             const t = step / 8;
             await this.pointer(
@@ -193,9 +228,10 @@ class Page {
                 from.y + (to.y - from.y) * t,
                 button,
                 true,
+                modifiers,
             );
         }
-        await this.pointer("mouseReleased", to.x, to.y, button);
+        await this.pointer("mouseReleased", to.x, to.y, button, false, modifiers);
     }
 
     async key(text) {
@@ -263,6 +299,8 @@ const FIND_IN_PAGE = `(function findInPage(selector) {
 })`;
 
 const MODIFIERS = { Shift: 8, Control: 2, Alt: 1, Meta: 4 };
+/// The `Input.dispatchMouseEvent.buttons` button bits (OR-ed together while pressed).
+const BUTTON_MASKS = { left: 1, right: 2, middle: 4 };
 const KEY_CODES = {
     Escape: "Escape",
     Enter: "Enter",
@@ -324,10 +362,19 @@ async function runStep(page, step, context) {
             const point = await page.evaluate(step.point);
             return page.clickAt(point.x, point.y);
         }
+        case "moveEval": {
+            const point = await page.evaluate(step.point);
+            return page.pointer("mouseMoved", point.x, point.y);
+        }
         case "dragEval": {
             const from = await page.evaluate(step.from);
             const to = await page.evaluate(step.to);
-            return page.drag(from, to);
+            const modifiers = (step.modifiers ?? []).reduce((mask, name) => mask | (MODIFIERS[name] ?? 0), 0);
+            return page.drag(from, to, step.button ?? "left", modifiers);
+        }
+        case "wheelEval": {
+            const point = await page.evaluate(step.point);
+            return page.wheel(point.x, point.y, step.deltaY);
         }
         case "key":
             return page.key(step.text);
@@ -380,6 +427,9 @@ async function runScenario(browser, name) {
         const context = { outDir };
         for (const [index, step] of scenario.steps.entries()) {
             try {
+                if (process.env.CHILI3D_SCENARIO_TRACE === "1") {
+                    console.log(`     step ${index + 1}/${scenario.steps.length} (${step.kind})`);
+                }
                 await runStep(page, step, context);
                 // Every step ends the same way: the app settles, then a frame draws it. A
                 // scenario therefore says nothing about timing except where timing is the
@@ -428,6 +478,34 @@ async function waitForApp(page, timeoutMs) {
 // ---------------------------------------------------------------------------------------------
 
 /**
+ * Splits `CHILI3D_CHROME_ARGS` like a shell command line: whitespace separates flags and a
+ * single or double quote keeps spaces inside one flag. Plain space-separated values keep
+ * working, so an existing setting needs no change.
+ */
+function splitArgs(value) {
+    const args = [];
+    let current = "";
+    let quote;
+    for (const character of value) {
+        if (quote !== undefined) {
+            if (character === quote) quote = undefined;
+            else current += character;
+        } else if (character === '"' || character === "'") {
+            quote = character;
+        } else if (/\s/.test(character)) {
+            if (current.length > 0) {
+                args.push(current);
+                current = "";
+            }
+        } else {
+            current += character;
+        }
+    }
+    if (current.length > 0) args.push(current);
+    return args;
+}
+
+/**
  * The browser, as an object that opens pages on it. Chrome is asked for a tab per
  * scenario and the tab's own devtools socket is used — no `Target`/session bookkeeping,
  * because a page socket already addresses exactly one page.
@@ -446,28 +524,45 @@ async function withChrome(callback) {
             // the app takes on a desktop, unlike the old headless which had none.
             "--headless=new",
             `--remote-debugging-port=${port}`,
-            // Headless Chrome has no GPU, so without a software GL the viewport comes up
-            // blank — and every canvas step would then be measuring nothing.
-            "--use-gl=swiftshader",
-            "--enable-unsafe-swiftshader",
+            // Software GL by default; WebGPU scenarios set CHILI3D_WEBGPU=1 to switch to Metal.
+            ...(process.env.CHILI3D_WEBGPU === "1"
+                ? ["--enable-unsafe-webgpu", "--use-angle=metal"]
+                : ["--use-gl=swiftshader", "--enable-unsafe-swiftshader"]),
             "--no-first-run",
             "--no-default-browser-check",
+            // Ad hoc: lets a performance probe enlarge the window/DPR on demand.
+            ...(process.env.CHILI3D_CHROME_ARGS ? splitArgs(process.env.CHILI3D_CHROME_ARGS) : []),
             `--user-data-dir=${profile}`,
             "about:blank",
         ],
         { stdio: ["ignore", "ignore", "pipe"] },
     );
+    // Drain Chrome's stderr even when quiet: a full pipe can stall the GPU or renderer process.
+    child.stderr.on("data", (chunk) => {
+        if (process.env.CHILI3D_CHROME_LOG === "1") process.stderr.write(chunk);
+    });
     try {
         await waitForDevTools(port, child);
         return await callback({
             async newPage(url) {
+                // An init script has to be in place before the app's first document: open
+                // the tab on about:blank, attach, install it for every new document, and
+                // only then navigate. Without one the tab opens on the target directly,
+                // exactly as before.
+                const initialUrl = INIT_SCRIPT === undefined ? url : "about:blank";
                 // Chrome wants PUT here (and answers GET with a 405 on current versions).
-                const response = await fetch(`http://127.0.0.1:${port}/json/new?${encodeURIComponent(url)}`, {
-                    method: "PUT",
-                });
+                const response = await fetch(
+                    `http://127.0.0.1:${port}/json/new?${encodeURIComponent(initialUrl)}`,
+                    { method: "PUT" },
+                );
                 if (!response.ok) throw new Error(`could not open a tab: ${response.status}`);
                 const target = await response.json();
                 const cdp = await Cdp.attach(target.webSocketDebuggerUrl);
+                if (INIT_SCRIPT !== undefined) {
+                    await cdp.send("Page.enable");
+                    await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: INIT_SCRIPT });
+                    await cdp.send("Page.navigate", { url });
+                }
                 const page = new Page(cdp);
                 page.close = async () => {
                     cdp.close();
@@ -478,6 +573,16 @@ async function withChrome(callback) {
         });
     } finally {
         child.kill("SIGKILL");
+        // The profile must not outlive the run: a reused pid would otherwise hand the next
+        // run this profile's IndexedDB, and stale `directoryCacheHits` and half-built
+        // assemblies were observed failing exactly that way. Chrome has been SIGKILLed, so
+        // nothing holds the files; a failure to remove is logged, never thrown — the
+        // scenarios themselves are what the run is judging.
+        try {
+            rmSync(profile, { recursive: true, force: true });
+        } catch (error) {
+            console.error(`could not remove the Chrome profile ${profile}: ${error.message}`);
+        }
     }
 }
 

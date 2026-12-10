@@ -1,9 +1,9 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
+import { installApplicationErrorCapture } from "@chili3d/builder/src/errorCapture";
 import { PubSub } from "@chili3d/core";
 import { rs } from "@rstest/core";
-import { installApplicationErrorCapture } from "../src/errorCapture";
 
 describe("application error capture", () => {
     let stop: (() => void) | undefined;

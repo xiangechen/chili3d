@@ -1,0 +1,51 @@
+{
+    "//": "Wireframe mode: the Ginger adapter used to reject `wireframe` outright. It now matches Three's object layers - solid shows only surfaces, wireframe only edges, solidAndWireframe both; surfaces yield through per-instance hidden bits, edges render as usual, and CPU picking also only picks the visible kind according to the mode. Assertions: under wireframe a sample point on the box's front face becomes background while the edge window still has lines, and face picking is empty while edge picking hits; under solid the surfaces return and edge picking is empty; under solidAndWireframe both are present. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, '线框模式回归盒体'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '线框盒体', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 300, 300, 300) }); document.modelManager.addNode(node); transaction.commit(); globalThis.__wireNode = node; view.cameraController.lookAt(new core.XYZ(700, -700, 520), new core.XYZ(150, 150, 150), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); const screen = view.worldToScreen(new core.XYZ(150, 0, 150)); const top = view.worldToScreen(new core.XYZ(150, 0, 300)); globalThis.__wireSample = { x: screen.x, y: screen.y }; globalThis.__wireEdge = { x: top.x, y: top.y }; globalThis.__wireProbe = async () => { const view2 = globalThis.activeView; const core2 = globalThis.Chili3dCore; const restore = view2.beginImageCapture(view2.width, view2.height); try { view2.update(); await view2.whenReady(); const image = await createImageBitmap(await (await fetch(view2.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(view2.width, view2.height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const data = context.getImageData(0, 0, view2.width, view2.height).data; const brightness = (x, y) => { if (x < 0 || y < 0 || x >= view2.width || y >= view2.height) return -1; const i = (y * view2.width + x) * 4; return Math.max(data[i], data[i + 1], data[i + 2]); }; const center = brightness(Math.round(globalThis.__wireSample.x), Math.round(globalThis.__wireSample.y)); let edgeWindow = 0; for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) if (brightness(Math.round(globalThis.__wireEdge.x) + dx, Math.round(globalThis.__wireEdge.y) + dy) > 40) edgeWindow++; const facePick = (await view2.detectShapes(core2.ShapeTypes.face, globalThis.__wireSample.x, globalThis.__wireSample.y)).length; const edgePick = (await view2.detectShapes(core2.ShapeTypes.edge, globalThis.__wireEdge.x, globalThis.__wireEdge.y)).length; return { mode: view2.mode, center, edgeWindow, facePick, edgePick }; } finally { restore(); } }; const probe = await globalThis.__wireProbe(); if (probe.mode !== 'solidAndWireframe') throw new Error('the initial mode is not solidAndWireframe: ' + JSON.stringify(probe)); if (probe.center < 100) throw new Error('the box front face was not drawn in the initial mode: ' + JSON.stringify(probe)); if (probe.facePick === 0 || probe.edgePick === 0) throw new Error('combined mode should pick both faces and edges: ' + JSON.stringify(probe)); return probe; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const view = globalThis.activeView; view.mode = 'wireframe'; view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 300)); const probe = await globalThis.__wireProbe(); if (probe.mode !== 'wireframe') throw new Error('the mode did not switch to wireframe: ' + JSON.stringify(probe)); if (probe.center > 40) throw new Error('the box front face is still visible in wireframe mode: ' + JSON.stringify(probe)); if (probe.edgeWindow === 0) throw new Error('edges were not drawn in wireframe mode: ' + JSON.stringify(probe)); if (probe.facePick !== 0) throw new Error('wireframe mode should not pick faces: ' + JSON.stringify(probe)); if (probe.edgePick === 0) throw new Error('wireframe mode should pick edges: ' + JSON.stringify(probe)); return probe; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-wireframe",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const view = globalThis.activeView; view.mode = 'solid'; view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 300)); const probe = await globalThis.__wireProbe(); if (probe.center < 100) throw new Error('the box front face was not restored in solid mode: ' + JSON.stringify(probe)); if (probe.facePick === 0) throw new Error('solid mode should pick faces: ' + JSON.stringify(probe)); if (probe.edgePick !== 0) throw new Error('solid mode should not pick edges: ' + JSON.stringify(probe)); return probe; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const view = globalThis.activeView; view.mode = 'solidAndWireframe'; view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 300)); const probe = await globalThis.__wireProbe(); const errors = globalThis.__errors.filter((message) => /Ginger|pick|不支持|does not support/.test(message)); const failure = { ...probe, errors }; if (probe.center < 100 || probe.facePick === 0 || probe.edgePick === 0) throw new Error('surfaces and edges were not restored together in combined mode: ' + JSON.stringify(failure)); if (errors.length > 0) throw new Error('switching the view mode reported errors: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "02-solid-and-wireframe",
+            "settle": false
+        }
+    ]
+}

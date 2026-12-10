@@ -9,9 +9,9 @@ export class ViewGizmo extends HTMLElement implements IViewGizmo {
     setDom(dom: HTMLElement) {}
 }
 
-// The real `src/viewGizmo` module also registers the "view-gizmo" tag. Depending on the
-// test-file evaluation order in a worker, either module may run first, so guard the
-// registration and fall back to a distinct tag to keep this stub class constructable.
+// Test double for `./viewGizmo` (aliased in rstest.config.ts): `threeView` builds a gizmo in
+// its constructor, and the real implementation draws through a 2D canvas context happy-dom does
+// not provide. Keep it a registered custom element so `new` works regardless of load order.
 const tag = customElements.get("view-gizmo") ? "view-gizmo-stub" : "view-gizmo";
 if (!customElements.get(tag)) {
     customElements.define(tag, ViewGizmo);

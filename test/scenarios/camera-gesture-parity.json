@@ -1,0 +1,60 @@
+{
+    "//": "Camera gestures match Three: the wheel zooms about the mouse point, middle-button drag pans, and Shift+middle-button orbits; both backends must produce the same view result. Every assertion is written as a backend-independent property: (1) after wheel zoom, the intersection of the cursor ray with the target plane still projects to the same pixel; (2) after middle-button pan, the old target point stays fixed in the world and moves on screen exactly 1:1 with the mouse (Three's 0.002 x view distance per pixel); (3) after Shift+middle-button orbit about the object center, the view direction changes but the camera-to-target distance does not. Run once on each backend - Three (?renderer=three) and Ginger (?renderer=ginger + CHILI3D_WEBGPU=1) - and compare the output.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'camera gesture box'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 40, 30, 20); const node = new core.EditableShapeNode({ document, name: 'camera box', shape }); document.modelManager.addNode(node); transaction.commit(); const view = globalThis.activeView; view.cameraController.lookAt({ x: 70, y: 60, z: 50 }, { x: 20, y: 15, z: 10 }, { x: 0, y: 0, z: 1 }); view.update(); if (view.whenReady) { await view.whenReady(); } else { await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); } const navigation = globalThis.Chili3dCore.Config.instance.navigation3D; if (navigation !== 'Chili3d') throw new Error('This assertion is written for the Chili3d navigation profile, but the current one is ' + navigation); return { navigation, size: [view.width, view.height] }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(() => { const view = globalThis.activeView; const camera = view.cameraController; const rect = view.dom.getBoundingClientRect(); const at = (fx, fy) => ({ x: rect.left + Math.round(view.width * fx), y: rect.top + Math.round(view.height * fy) }); const point = at(0.2, 0.5); const local = { x: point.x - rect.left, y: point.y - rect.top }; const ray = view.rayAt(local.x, local.y); const target = camera.cameraTarget; const forwardOf = (camera) => { const p = camera.cameraPosition; const t = camera.cameraTarget; const dx = t.x - p.x, dy = t.y - p.y, dz = t.z - p.z; const len = Math.hypot(dx, dy, dz) || 1; return { x: dx / len, y: dy / len, z: dz / len }; }; const forward = forwardOf(camera); const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z; const t = dot(target.sub(ray.point), forward) / dot(ray.direction, forward); const anchor = { x: ray.point.x + ray.direction.x * t, y: ray.point.y + ray.direction.y * t, z: ray.point.z + ray.direction.z * t }; const distance = Math.hypot(camera.cameraPosition.x - target.x, camera.cameraPosition.y - target.y, camera.cameraPosition.z - target.z); const room = { x: Math.min(20, Math.max(0, view.width - local.x - 2)), y: Math.min(10, Math.max(0, view.height - local.y - 2)) }; if (room.x < 10 || room.y < 5) throw new Error('Canvas is too small to complete the drag assertion: ' + JSON.stringify({ size: [view.width, view.height], local })); globalThis.__gesture = { point, local, anchor, distance, room }; return { local, anchor, distance, room }; })()"
+        },
+        {
+            "kind": "wheelEval",
+            "point": "globalThis.__gesture.point",
+            "deltaY": -240
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(() => { const view = globalThis.activeView; const camera = view.cameraController; const { local, anchor, distance } = globalThis.__gesture; const screen = view.worldToScreen(new globalThis.Chili3dCore.XYZ(anchor)); const cameraPosition = camera.cameraPosition; const target = camera.cameraTarget; const next = Math.hypot(cameraPosition.x - target.x, cameraPosition.y - target.y, cameraPosition.z - target.z); const drift = Math.hypot(screen.x - local.x, screen.y - local.y); if (drift > 2) throw new Error('The wheel did not zoom around the cursor: the anchor drifted ' + drift.toFixed(2) + ' px（' + JSON.stringify({ local, screen }) + '）'); if (!(next < distance)) throw new Error('Scrolling up did not move the camera closer: ' + JSON.stringify({ distance, next })); return { drift, distance, next }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(() => { const { point, room } = globalThis.__gesture; const view = globalThis.activeView; const camera = view.cameraController; const position = camera.cameraPosition; const target = camera.cameraTarget; const forwardOf = (camera) => { const p = camera.cameraPosition; const t = camera.cameraTarget; const dx = t.x - p.x, dy = t.y - p.y, dz = t.z - p.z; const len = Math.hypot(dx, dy, dz) || 1; return { x: dx / len, y: dy / len, z: dz / len }; }; const forward = forwardOf(camera); globalThis.__gesture.pan = { position: { x: position.x, y: position.y, z: position.z }, direction: { x: forward.x, y: forward.y, z: forward.z }, distance: Math.hypot(position.x - target.x, position.y - target.y, position.z - target.z), drag: Math.hypot(room.x, room.y), start: { x: point.x, y: point.y }, end: { x: point.x + room.x, y: point.y + room.y } }; return globalThis.__gesture.pan; })()"
+        },
+        {
+            "kind": "dragEval",
+            "from": "globalThis.__gesture.pan.start",
+            "to": "globalThis.__gesture.pan.end",
+            "button": "middle"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(() => { const view = globalThis.activeView; const camera = view.cameraController; const { pan } = globalThis.__gesture; const position = camera.cameraPosition; const forwardOf = (camera) => { const p = camera.cameraPosition; const t = camera.cameraTarget; const dx = t.x - p.x, dy = t.y - p.y, dz = t.z - p.z; const len = Math.hypot(dx, dy, dz) || 1; return { x: dx / len, y: dy / len, z: dz / len }; }; const forward = forwardOf(camera); const delta = { x: position.x - pan.position.x, y: position.y - pan.position.y, z: position.z - pan.position.z }; const moved = Math.hypot(delta.x, delta.y, delta.z); const expected = 0.002 * pan.distance * pan.drag; const along = Math.abs(delta.x * forward.x + delta.y * forward.y + delta.z * forward.z); if (Math.abs(moved - expected) > expected * 0.02) throw new Error('Middle-drag did not move the camera by 0.002×distance per pixel: moved ' + moved.toFixed(4) + ', expected ' + expected.toFixed(4)); if (along > moved * 0.01) throw new Error('The pan carried a component along the view direction: ' + JSON.stringify({ moved, along })); return { moved, expected }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(() => { const { point, room } = globalThis.__gesture; const view = globalThis.activeView; const camera = view.cameraController; const position = camera.cameraPosition; const target = camera.cameraTarget; const forwardOf = (camera) => { const p = camera.cameraPosition; const t = camera.cameraTarget; const dx = t.x - p.x, dy = t.y - p.y, dz = t.z - p.z; const len = Math.hypot(dx, dy, dz) || 1; return { x: dx / len, y: dy / len, z: dz / len }; }; const forward = forwardOf(camera); globalThis.__gesture.rotate = { position: { x: position.x, y: position.y, z: position.z }, target: { x: target.x, y: target.y, z: target.z }, direction: { x: forward.x, y: forward.y, z: forward.z }, distance: Math.hypot(position.x - target.x, position.y - target.y, position.z - target.z), start: { x: point.x, y: point.y }, end: { x: point.x + room.x, y: point.y } }; return { distance: globalThis.__gesture.rotate.distance }; })()"
+        },
+        {
+            "kind": "dragEval",
+            "from": "globalThis.__gesture.rotate.start",
+            "to": "globalThis.__gesture.rotate.end",
+            "button": "middle",
+            "modifiers": ["Shift"]
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(() => { const view = globalThis.activeView; const camera = view.cameraController; const { rotate } = globalThis.__gesture; const forwardOf = (camera) => { const p = camera.cameraPosition; const t = camera.cameraTarget; const dx = t.x - p.x, dy = t.y - p.y, dz = t.z - p.z; const len = Math.hypot(dx, dy, dz) || 1; return { x: dx / len, y: dy / len, z: dz / len }; }; const direction = forwardOf(camera); const position = camera.cameraPosition; const target = camera.cameraTarget; const turned = Math.hypot(direction.x - rotate.direction.x, direction.y - rotate.direction.y, direction.z - rotate.direction.z); const distance = Math.hypot(position.x - target.x, position.y - target.y, position.z - target.z); if (turned < 0.01) throw new Error('Shift+middle did not orbit the view: direction changed by ' + turned.toFixed(4)); if (Math.abs(distance - rotate.distance) > rotate.distance * 0.01) throw new Error('Orbit changed the view distance: ' + JSON.stringify({ before: rotate.distance, after: distance })); return { turned, distance, before: rotate.distance }; })()"
+        }
+    ]
+}

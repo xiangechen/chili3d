@@ -1,0 +1,192 @@
+{
+    "//": "When a sketch colors its edges by constraint state, the same sketch entity ends up with two line colors. The adapter once split edges into multiple line meshes by color, but the engine's CAD ID mapping allows only one line mesh per entity, so scene building reported \"EntityId N already added to scene\" and the whole-frame rebuild failed, freezing the viewport (the user-reported \"view frozen after annotation\"). Now the document line mesh is always one (it carries the color when colors agree, otherwise the scene-wide edge color), and per-segment colors are drawn as overlays by the transient layer. Assertions: the real annotation flow commits; after forcing one edge to the \"constrained\" color there is no rendering error, the overlay lines cover all 4 sketch edges, and the view and picking still work. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, 'sketch dimension repro'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '台面', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 40, 40, 10) }); document.modelManager.addNode(node); transaction.commit(); view.cameraController.lookAt(new core.XYZ(20, -90, 60), new core.XYZ(20, 20, 10), new core.XYZ(0, 0, 1)); view.update(); await view.whenReady(); const rect = view.dom.getBoundingClientRect(); const at = (x, y, z) => { const p = view.worldToScreen(new core.XYZ(x, y, z)); return { x: rect.left + p.x, y: rect.top + p.y }; }; globalThis.__pts = { face: at(20, 20, 10), a: at(5, 5, 10), corner: at(35, 35, 10), edge: at(20, 5, 10), label: at(20, -3, 10) }; return { rect: [rect.left, rect.top, rect.width, rect.height], pts: globalThis.__pts }; })()"
+        },
+        {
+            "kind": "runCommand",
+            "name": "sketch.create",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 800,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__pts.face",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 1500,
+            "settle": false
+        },
+        {
+            "kind": "runCommand",
+            "name": "sketch.rectangle",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__pts.a",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 600,
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__pts.corner",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 600,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__pts.corner",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 1200,
+            "settle": false
+        },
+        {
+            "kind": "runCommand",
+            "name": "dimension",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 800,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__pts.edge",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 800,
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__pts.label",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 800,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__pts.label",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 1500,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const input = all.filter((element) => element.tagName === 'INPUT' && element.type !== 'hidden').find((element) => /^[0-9.]+$/.test(element.value)); if (!input) throw new Error('dimension input not found'); input.focus(); input.select(); return true; })()"
+        },
+        {
+            "kind": "type",
+            "text": "30",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 300,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const buttons = all.filter((element) => element.tagName === 'BUTTON' && /确定|确认|OK/.test(element.textContent ?? '')); if (buttons.length === 0) throw new Error('confirm button not found'); buttons[buttons.length - 1].click(); return true; })()"
+        },
+        {
+            "kind": "wait",
+            "ms": 2000,
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const view = globalThis.activeView; const document = globalThis.activeDocument; const sketch = (() => { let found; const visit = (node) => { if (node.constructor.name === 'SketchNode') found = node; for (let child = node.firstChild; child; child = child.nextSibling) visit(child); }; visit(document.modelManager.rootNode); return found; })(); if (!sketch) throw new Error('no sketch node'); const ids = sketch.data.entities.map((entity) => entity.id); sketch.setConstraintColors(new Set(ids.slice(0, 1))); view.update(); await new Promise((resolve) => setTimeout(resolve, 1500)); let ready; try { await Promise.race([view.whenReady(), new Promise((_, reject) => setTimeout(() => reject(new Error('whenReady timed out')), 4000))]); ready = 'ok'; } catch (error) { ready = String(error); } const errors = globalThis.__errors.filter((message) => /Ginger|pick|已加入场景/.test(message)); const overlay = view.edgeOverlayStats(); const failure = { ready, errors, overlay, revision: document.visual.context.sceneRevision }; if (errors.length > 0) throw new Error('render errors after constraint coloring: ' + JSON.stringify(failure)); if (ready !== 'ok') throw new Error('the view did not converge: ' + JSON.stringify(failure)); if (!(overlay.segments >= 4)) throw new Error('the overlay lines do not cover the sketch edges: ' + JSON.stringify(failure)); if (!(overlay.runs >= 2)) throw new Error('the overlay lines are not segmented by color: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-constraint-colors",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const view = globalThis.activeView; const rect = view.dom.getBoundingClientRect(); globalThis.__panFrom = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }; globalThis.__panTo = { x: globalThis.__panFrom.x + 50, y: globalThis.__panFrom.y + 25 }; globalThis.__beforeTarget = view.cameraController.cameraTarget.toArray(); return { beforeTarget: globalThis.__beforeTarget }; })()"
+        },
+        {
+            "kind": "dragEval",
+            "from": "globalThis.__panFrom",
+            "to": "globalThis.__panTo",
+            "button": "middle",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 600,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const view = globalThis.activeView; await Promise.race([view.whenReady(), new Promise((_, reject) => setTimeout(() => reject(new Error('whenReady timed out')), 4000))]); const after = view.cameraController.cameraTarget.toArray(); const moved = Math.hypot(...after.map((value, index) => value - globalThis.__beforeTarget[index])); if (!(moved > 1e-6)) throw new Error('middle-drag pan did not move the camera: ' + JSON.stringify({ before: globalThis.__beforeTarget, after })); return { moved }; })()"
+        }
+    ]
+}

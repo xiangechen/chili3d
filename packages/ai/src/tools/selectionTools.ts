@@ -108,7 +108,7 @@ const clickViewHandler: Tool["handler"] = async (args) => {
     const shapeType = args["shapeType"] === undefined ? ShapeTypes.face : shapeTypeOf(args["shapeType"]);
     const px = nx * view.width;
     const py = ny * view.height;
-    const hits = view.detectShapes(shapeType, px, py);
+    const hits = await view.detectShapes(shapeType, px, py);
 
     const selected = args["action"] === "select" ? selectHitShape(doc, hits[0], shapeType) : undefined;
     const payload = {

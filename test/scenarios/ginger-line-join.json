@@ -1,0 +1,33 @@
+{
+    "//": "A connected polyline must not alpha-blend its joint twice. Capture a two-segment transient line and both single-segment baselines, then compare the joint within that same pipeline without assuming document and transient coverage models match. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; core.VisualConfig.defaultEdgeColor = 0xffffff; const transaction = new core.Transaction(document, '线段连接回归'); transaction.start(); const factory = document.application.shapeProvider.factory; const points = [[-60, 80, 0], [40, 80, 0], [120, 160, 0]]; const nodes = []; for (let index = 0; index < 2; index++) { const shape = factory.line(new core.XYZ(...points[index]), new core.XYZ(...points[index + 1])); const node = new core.EditableShapeNode({ document, name: `连接线 ${index}`, shape }); nodes.push(node); } document.modelManager.addNode(...nodes); transaction.commit(); for (const node of nodes) { const edges = node.mesh.edges; if (!edges) throw new Error('line mesh is missing'); edges.lineWidth = 1; document.visual.context.redrawNode([node]); } view.cameraController.lookAt(new core.XYZ(40, 80, 300), new core.XYZ(40, 80, 0), new core.XYZ(0, 1, 0), { duration: 0 }); view.update(); await view.whenReady(); globalThis.__lineJoin = { view, nodes, points }; return true; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const { view, nodes, points } = globalThis.__lineJoin; const width = 740; const height = 478; const capture = async (line) => { const restore = view.beginImageCapture(width, height); try { const draw = async () => { for (let index = 0; index < 2; index++) { view.resize(width, height); view.update(); await view.whenReady(); await new Promise((resolve) => requestAnimationFrame(resolve)); } view.resize(width, height); await view.whenReady(); }; await draw(); if (line) { const json = JSON.stringify({ lineRuns: [{ start: 0, count: line.count, color: [1, 1, 1, 1], flags: 1, width: 1 }] }); view.renderer.setTransientScene(json, new Float32Array(), new Uint32Array(), line.segments, new Float32Array()); await draw(); } const url = view.canvasElement.toDataURL(); const image = await createImageBitmap(await (await fetch(url)).blob()); const canvas = new OffscreenCanvas(width, height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); return { url, data: context.getImageData(0, 0, width, height).data }; } finally { restore(); } }; for (const node of nodes) view.document.visual.context.setVisible(node, false); view.update(); await view.whenReady(); const connected = new Float32Array([...points[0], ...points[1], 0, ...points[1], ...points[2], 100]); const single = new Float32Array([...points[0], ...points[1], 0]); const second = new Float32Array([...points[1], ...points[2], 0]); const transient = await capture({ segments: connected, count: 2 }); const transientSingle = await capture({ segments: single, count: 1 }); const transientSecond = await capture({ segments: second, count: 1 }); globalThis.__lineJoin.image = transient.url; const joint = view.cameraController.worldToScreen(new core.XYZ(...points[1]), width, height); const centerX = Math.round(joint.x); const centerY = Math.round(joint.y); const pixel = (image, x, y) => { const offset = (y * width + x) * 4; return Array.from(image.data.slice(offset, offset + 4)); }; const result = { joint, transientJoint: pixel(transient, centerX, centerY), transientSingleJoint: pixel(transientSingle, centerX, centerY), transientSecondJoint: pixel(transientSecond, centerX, centerY), transientBody: pixel(transient, centerX - 30, centerY), transientSingleBody: pixel(transientSingle, centerX - 30, centerY), msaa: JSON.parse(view.renderer.statsJson()).msaaSamples }; globalThis.__lineJoin.result = result; return result; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const image = document.createElement('img'); image.src = globalThis.__lineJoin.image; image.style.display = 'block'; image.style.width = '740px'; image.style.height = '478px'; document.body.replaceChildren(image); document.body.style.margin = '0'; return true; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-line-join",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const result = globalThis.__lineJoin.result; const jointExcess = result.transientJoint[3] - Math.max(result.transientSingleJoint[3], result.transientSecondJoint[3]); const bodyDifference = Math.abs(result.transientBody[3] - result.transientSingleBody[3]); const detail = JSON.stringify({ jointExcess, bodyDifference, ...result }); if (bodyDifference > 16) throw new Error('the single-segment baseline does not match the connected line body: ' + detail); if (jointExcess > 88) throw new Error('a connected transient line blends its joint more brightly than its own single-segment baselines: ' + detail); return true; })()"
+        }
+    ]
+}

@@ -67,7 +67,7 @@ function setup() {
 }
 
 describe("sketchPointGlyphAt", () => {
-    test("hits the point within snap distance, nearest first", () => {
+    test("hits the point within snap distance, nearest first", async () => {
         const { doc } = setup();
         const view = createMockView();
         const sketch = pointSketch(doc, [
@@ -81,13 +81,13 @@ describe("sketchPointGlyphAt", () => {
         expect(hit?.world.distanceTo(new XYZ(11, 8, 0))).toBeLessThan(1e-9);
     });
 
-    test("misses beyond snap distance", () => {
+    test("misses beyond snap distance", async () => {
         const { doc } = setup();
         pointSketch(doc, [[8, 8]]);
         expect(sketchPointGlyphAt(doc, createMockView(), 421, 308)).toBeUndefined();
     });
 
-    test("skips construction points", () => {
+    test("skips construction points", async () => {
         const { doc } = setup();
         const sketch = new SketchNode({
             document: doc,
@@ -101,14 +101,14 @@ describe("sketchPointGlyphAt", () => {
         expect(sketchPointGlyphAt(doc, createMockView(), 408, 308)).toBeUndefined();
     });
 
-    test("skips hidden sketches", () => {
+    test("skips hidden sketches", async () => {
         const { doc } = setup();
         const sketch = pointSketch(doc, [[8, 8]]);
         sketch.visible = false;
         expect(sketchPointGlyphAt(doc, createMockView(), 408, 308)).toBeUndefined();
     });
 
-    test("reads the point in the sketch's world transform", () => {
+    test("reads the point in the sketch's world transform", async () => {
         const { doc } = setup();
         const sketch = pointSketch(doc, [[8, 8]]);
         sketch.transform = Matrix4.fromTranslation(100, 0, 0);
@@ -170,7 +170,7 @@ describe("deduceHoleFace", () => {
     // A sketch on the z = 10 plane, points read in its (u, v) = world (x, y).
     const raisedPlane = Plane.XY.offsetAlongNormal(10);
 
-    test("the coplanar face containing the selected points wins", () => {
+    test("the coplanar face containing the selected points wins", async () => {
         const { doc } = setup();
         const sketch = pointSketch(doc, [[3, 4]], raisedPlane);
         const body = bodyWithFaces(doc, [plateFace(10)], { faceIds: ["face-top"] });
@@ -184,7 +184,7 @@ describe("deduceHoleFace", () => {
         picked?.worldFace.dispose();
     });
 
-    test("a parallel face off the sketch plane is not coplanar", () => {
+    test("a parallel face off the sketch plane is not coplanar", async () => {
         const { doc } = setup();
         const sketch = pointSketch(doc, [[3, 4]], raisedPlane);
         bodyWithFaces(doc, [plateFace(20)]);
@@ -192,7 +192,7 @@ describe("deduceHoleFace", () => {
         expect(deduceHoleFace(doc, sketch, [1])).toBeUndefined();
     });
 
-    test("a non-parallel face is not coplanar", () => {
+    test("a non-parallel face is not coplanar", async () => {
         const { doc } = setup();
         const sketch = pointSketch(doc, [[3, 4]], raisedPlane);
         bodyWithFaces(doc, [planarFace(new XYZ(0, 0, 10), XYZ.unitX, () => true)]);
@@ -200,7 +200,7 @@ describe("deduceHoleFace", () => {
         expect(deduceHoleFace(doc, sketch, [1])).toBeUndefined();
     });
 
-    test("the anti-parallel face on the sketch's far side still counts as coplanar", () => {
+    test("the anti-parallel face on the sketch's far side still counts as coplanar", async () => {
         const { doc } = setup();
         const sketch = pointSketch(doc, [[3, 4]], raisedPlane);
         const body = bodyWithFaces(doc, [plateFace(10, XYZ.unitZ.reverse())]);
@@ -208,7 +208,7 @@ describe("deduceHoleFace", () => {
         expect(deduceHoleFace(doc, sketch, [1])?.body).toBe(body);
     });
 
-    test("a coplanar face containing none of the points is not a candidate", () => {
+    test("a coplanar face containing none of the points is not a candidate", async () => {
         const { doc } = setup();
         const sketch = pointSketch(doc, [[100, 100]], raisedPlane);
         bodyWithFaces(doc, [plateFace(10)]);
@@ -216,7 +216,7 @@ describe("deduceHoleFace", () => {
         expect(deduceHoleFace(doc, sketch, [1])).toBeUndefined();
     });
 
-    test("the face containing more of the selected points wins", () => {
+    test("the face containing more of the selected points wins", async () => {
         const { doc } = setup();
         const sketch = pointSketch(
             doc,
@@ -236,7 +236,7 @@ describe("deduceHoleFace", () => {
         expect(small).not.toBe(big);
     });
 
-    test("a tie keeps the first body encountered", () => {
+    test("a tie keeps the first body encountered", async () => {
         const { doc } = setup();
         const sketch = pointSketch(doc, [[3, 4]], raisedPlane);
         const first = bodyWithFaces(doc, [plateFace(10)]);
@@ -245,7 +245,7 @@ describe("deduceHoleFace", () => {
         expect(deduceHoleFace(doc, sketch, [1])?.body).toBe(first);
     });
 
-    test("hidden bodies and bodies without a shape are skipped", () => {
+    test("hidden bodies and bodies without a shape are skipped", async () => {
         const { doc } = setup();
         const sketch = pointSketch(doc, [[3, 4]], raisedPlane);
         const hidden = bodyWithFaces(doc, [plateFace(10)]);
@@ -259,7 +259,7 @@ describe("deduceHoleFace", () => {
         expect(deduceHoleFace(doc, sketch, [1])).toBeUndefined();
     });
 
-    test("the body's own transform is honoured", () => {
+    test("the body's own transform is honoured", async () => {
         const { doc } = setup();
         const sketch = pointSketch(doc, [[3, 4]], raisedPlane);
         // The body sits 100 to the side: its plate covers world x ∈ [80, 120].
@@ -271,7 +271,7 @@ describe("deduceHoleFace", () => {
         expect(deduceHoleFace(doc, far, [1])?.body).toBe(body);
     });
 
-    test("entity ids that are not points find no face", () => {
+    test("entity ids that are not points find no face", async () => {
         const { doc } = setup();
         const sketch = pointSketch(doc, [[3, 4]], raisedPlane);
         bodyWithFaces(doc, [plateFace(10)]);
@@ -287,20 +287,20 @@ describe("HoleCenterPickHandler", () => {
         return { controller, handler };
     }
 
-    function click(view: IView, handler: HoleCenterPickHandler, x: number, y: number) {
+    async function click(view: IView, handler: HoleCenterPickHandler, x: number, y: number) {
         const event = createPointerEvent(screenOf(x, y));
-        handler.pointerMove(view, event);
-        handler.pointerDown(view, event);
-        handler.pointerUp(view, event);
+        await handler.pointerMove(view, event);
+        await handler.pointerDown(view, event);
+        await handler.pointerUp(view, event);
     }
 
-    test("clicking a glyph toggles the point into the selection and draws its cross", () => {
+    test("clicking a glyph toggles the point into the selection and draws its cross", async () => {
         const { doc } = setup();
         pointSketch(doc, [[8, 8]]);
         const { controller, handler } = handlerWith(doc);
         const view = createMockView();
 
-        click(view, handler, 8, 8);
+        await click(view, handler, 8, 8);
 
         expect(handler.selectedPoints).toHaveLength(1);
         expect(handler.selectedPoints[0].entityId).toBe(1);
@@ -309,20 +309,20 @@ describe("HoleCenterPickHandler", () => {
         handler.dispose();
     });
 
-    test("clicking a selected glyph again removes it", () => {
+    test("clicking a selected glyph again removes it", async () => {
         const { doc } = setup();
         pointSketch(doc, [[8, 8]]);
         const { handler } = handlerWith(doc);
         const view = createMockView();
 
-        click(view, handler, 8, 8);
-        click(view, handler, 8, 8);
+        await click(view, handler, 8, 8);
+        await click(view, handler, 8, 8);
 
         expect(handler.selectedPoints).toHaveLength(0);
         handler.dispose();
     });
 
-    test("a second sketch's point is refused while the selection is pinned to one sketch", () => {
+    test("a second sketch's point is refused while the selection is pinned to one sketch", async () => {
         const { doc } = setup();
         pointSketch(doc, [[8, 8]]);
         pointSketch(doc, [[-8, -8]]);
@@ -333,8 +333,8 @@ describe("HoleCenterPickHandler", () => {
             const { handler } = handlerWith(doc);
             const view = createMockView();
 
-            click(view, handler, 8, 8);
-            click(view, handler, -8, -8);
+            await click(view, handler, 8, 8);
+            await click(view, handler, -8, -8);
 
             expect(handler.selectedPoints).toHaveLength(1);
             expect(toasts).toHaveLength(1);
@@ -343,13 +343,13 @@ describe("HoleCenterPickHandler", () => {
         }
     });
 
-    test("clicking a planar body face captures it and ends the step", () => {
+    test("clicking a planar body face captures it and ends the step", async () => {
         const { doc, addCalls } = setup();
         pointSketch(doc, [[8, 8]]);
         const face = plateFace(0);
         const body = bodyWithFaces(doc, [face]);
         const view = createMockView({
-            detectShapes: () => [
+            detectShapes: async () => [
                 {
                     shape: face,
                     owner: { node: body },
@@ -360,7 +360,7 @@ describe("HoleCenterPickHandler", () => {
         });
         const { controller, handler } = handlerWith(doc);
 
-        click(view, handler, 50, 50);
+        await click(view, handler, 50, 50);
 
         expect(handler.faceResult?.body).toBe(body);
         expect(handler.faceResult?.ref.offset).toBeCloseTo(0, 9);
@@ -370,13 +370,40 @@ describe("HoleCenterPickHandler", () => {
         handler.dispose();
     });
 
-    test("a glyph wins over the face under it", () => {
+    test("a stale face hover does not clear the glyph hover that replaced it", async () => {
+        const { doc } = setup();
+        pointSketch(doc, [[8, 8]]);
+        const removeMesh = rs.fn();
+        (doc.visual.context as any).removeMesh = removeMesh;
+        let resolveFace!: (shapes: VisualShapeData[]) => void;
+        const view = createMockView({
+            detectShapes: () =>
+                new Promise<VisualShapeData[]>((resolve) => {
+                    resolveFace = resolve;
+                }),
+        });
+        const { handler } = handlerWith(doc);
+
+        // A face pick for the empty spot is in the air when the pointer reaches the glyph.
+        const earlier = handler.pointerMove(view, createPointerEvent(screenOf(50, 50)));
+        await handler.pointerMove(view, createPointerEvent(screenOf(8, 8)));
+        expect((handler as any)._hovered?.entityId).toBe(1);
+
+        resolveFace([]);
+        await earlier;
+
+        expect((handler as any)._hovered?.entityId).toBe(1);
+        expect(removeMesh).not.toHaveBeenCalled();
+        handler.dispose();
+    });
+
+    test("a glyph wins over the face under it", async () => {
         const { doc, addCalls } = setup();
         pointSketch(doc, [[8, 8]]);
         const face = plateFace(0);
         const body = bodyWithFaces(doc, [face]);
         const view = createMockView({
-            detectShapes: () => [
+            detectShapes: async () => [
                 {
                     shape: face,
                     owner: { node: body },
@@ -387,7 +414,7 @@ describe("HoleCenterPickHandler", () => {
         });
         const { handler } = handlerWith(doc);
 
-        click(view, handler, 8, 8);
+        await click(view, handler, 8, 8);
 
         expect(handler.selectedPoints).toHaveLength(1);
         expect(handler.faceResult).toBeUndefined();
@@ -396,20 +423,20 @@ describe("HoleCenterPickHandler", () => {
         handler.dispose();
     });
 
-    test("an initial selection draws and stays toggleable", () => {
+    test("an initial selection draws and stays toggleable", async () => {
         const { doc } = setup();
         const sketch = pointSketch(doc, [[8, 8]]);
         const initial = [{ sketch, entityId: 1, world: new XYZ(8, 8, 0) }];
         const { handler } = handlerWith(doc, initial);
         const view = createMockView();
 
-        click(view, handler, 8, 8);
+        await click(view, handler, 8, 8);
 
         expect(handler.selectedPoints).toHaveLength(0);
         handler.dispose();
     });
 
-    test("dispose removes the hover and selected crosses", () => {
+    test("dispose removes the hover and selected crosses", async () => {
         const { doc } = setup();
         pointSketch(doc, [[8, 8]]);
         const removed: number[] = [];
@@ -419,8 +446,8 @@ describe("HoleCenterPickHandler", () => {
         const { handler } = handlerWith(doc);
         const view = createMockView();
 
-        click(view, handler, 8, 8); // selects: one hover cross + one selected cross shown
-        handler.pointerMove(view, createPointerEvent(screenOf(8, 8)));
+        await click(view, handler, 8, 8); // selects: one hover cross + one selected cross shown
+        await handler.pointerMove(view, createPointerEvent(screenOf(8, 8)));
 
         handler.dispose();
 

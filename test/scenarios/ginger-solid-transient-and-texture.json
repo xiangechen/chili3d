@@ -1,0 +1,55 @@
+{
+    "//": "Solid visuals, transient previews and textures on the Ginger backend. Asserts an incremental move, hide/lock and show/unlock, command-preview and arrow transients that are cleaned up afterwards, a dimension-label interaction, delete/undo/redo round-trips, picking intact after a texture is applied and removed, and a second view. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'Ginger solid box'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 40, 30, 20); const node = new core.EditableShapeNode({ document, name: 'Ginger solid box', shape }); document.modelManager.addNode(node); transaction.commit(); globalThis.__solidNode = node; const view = globalThis.activeView; view.cameraController.fitContent({ duration: 0 }); view.update(); await view.whenReady(); globalThis.__solidCalls = { transforms: 0, flags: 0 }; const renderer = view.renderer; const update = renderer.updateInstances.bind(renderer); renderer.updateInstances = async (json) => { for (const change of JSON.parse(json)) globalThis.__solidCalls[change.kind === 'transform' ? 'transforms' : 'flags']++; return update(json); }; if (view.document.visual.constructor.name !== 'GingerVisual') throw new Error('not using GingerVisual'); return true; })().catch((error) => { throw new Error('solid initialization: ' + String(error)); })"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'Ginger move solid'); transaction.start(); globalThis.__solidNode.transform = core.Matrix4.fromTranslation(50, 0, 0); transaction.commit(); const view = globalThis.activeView; view.cameraController.fitContent({ duration: 0 }); view.update(); const point = view.worldToScreen(new core.XYZ(70, 15, 20)); const hits = await view.detectShapes(core.ShapeTypes.face, point.x, point.y); if (hits.length === 0 || globalThis.__solidCalls.transforms !== 2 || globalThis.__solidCalls.flags !== 0) throw new Error('incremental move failed: ' + JSON.stringify({ hits: hits.length, calls: globalThis.__solidCalls })); await view.validateScene(); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const node = globalThis.__solidNode; const visual = view.document.visual.context.getVisual(node); visual.locked = true; view.document.visual.context.setVisible(node, false); view.update(); const point = view.worldToScreen(new core.XYZ(70, 15, 20)); const hits = await view.detectVisual(point.x, point.y); if (hits.length !== 0 || globalThis.__solidCalls.flags !== 2 || globalThis.__solidCalls.transforms !== 2) throw new Error('incremental hide/lock failed: ' + JSON.stringify({ hits: hits.length, calls: globalThis.__solidCalls })); await view.validateScene(); return true; })().catch((error) => { throw new Error('solid hide/lock: ' + String(error)); })"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const node = globalThis.__solidNode; const visual = view.document.visual.context.getVisual(node); visual.locked = false; view.document.visual.context.setVisible(node, true); view.update(); const point = view.worldToScreen(new core.XYZ(70, 15, 20)); const hits = await view.detectVisual(point.x, point.y); if (hits.length === 0 || globalThis.__solidCalls.flags !== 4) throw new Error('show/unlock failed: ' + JSON.stringify({ hits: hits.length, calls: globalThis.__solidCalls })); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const view = globalThis.activeView; const core = globalThis.Chili3dCore; const preview = new core.PreviewVisual(); globalThis.__solidPreview = preview; preview.show(view.document, [{ ...globalThis.__solidNode.mesh.faces, color: 0xff0000 }], { opacity: 0.5, onTop: true }); view.update(); await view.whenReady(); if (view.document.visual.context.transient.count !== 1) throw new Error('preview transient missing'); await view.validateScene(); return true; })().catch((error) => { throw new Error('solid preview: ' + String(error)); })"
+        },
+        {
+            "kind": "screenshot",
+            "name": "ginger-solid-transient-and-texture-preview"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const view = globalThis.activeView; globalThis.__solidPreview.hide(view.document); const core = globalThis.Chili3dCore; const arrow = new core.ArrowHandle(view.document, () => {}); globalThis.__solidArrow = arrow; const line = core.MeshDataUtils.createEdgeMesh(new core.XYZ(70, 15, 20), new core.XYZ(90, 15, 20), core.ARROW_COLOR, 'solid'); arrow.replace([{ data: line, kind: 'line' }]); view.update(); await view.whenReady(); if (view.document.visual.context.transient.count !== 1) throw new Error('arrow transient missing'); await view.validateScene(); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const view = globalThis.activeView; globalThis.__solidArrow.dispose(); view.update(); await view.whenReady(); if (view.document.visual.context.transient.count !== 0) throw new Error('temporary visuals leaked'); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const view = globalThis.activeView; const core = globalThis.Chili3dCore; let clicks = 0; const label = view.htmlText('20 mm', new core.XYZ(70, 15, 20), { hideDelete: true, interactive: true, onClick: () => clicks++ }); label.element.click(); label.update('30 mm', new core.XYZ(70, 15, 20)); if (clicks !== 1 || label.element.textContent !== '30 mm') throw new Error('dimension label interaction failed'); label.dispose(); if (label.element.isConnected) throw new Error('dimension label leaked'); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'Ginger delete solid'); transaction.start(); globalThis.__solidNode.parent.remove(globalThis.__solidNode); transaction.commit(); const view = globalThis.activeView; view.update(); const point = view.worldToScreen(new core.XYZ(70, 15, 20)); if ((await view.detectVisual(point.x, point.y)).length !== 0) throw new Error('deleted entity remains pickable'); document.history.undo(); view.update(); if ((await view.detectVisual(point.x, point.y)).length !== 1) throw new Error('undo did not restore entity'); document.history.redo(); view.update(); if ((await view.detectVisual(point.x, point.y)).length !== 0) throw new Error('redo did not delete entity'); document.history.undo(); view.update(); if ((await view.detectVisual(point.x, point.y)).length !== 1) throw new Error('final undo did not restore entity'); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const view = globalThis.activeView; const material = view.document.modelManager.materials.find((item) => item.id === globalThis.__solidNode.materialId); material.map.image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='; view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 500)); const core = globalThis.Chili3dCore; const point = view.worldToScreen(new core.XYZ(70, 15, 20)); if ((await view.detectVisual(point.x, point.y)).length !== 1) throw new Error('the scene should still be pickable after texturing'); await view.validateScene(); material.map.image = ''; view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 300)); if ((await view.detectVisual(point.x, point.y)).length !== 1) throw new Error('scene did not recover after texture removal'); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const view = globalThis.activeView; const second = view.document.visual.createView('shared-second-view', view.workplane); if (second === view) throw new Error('second view was not created'); second.close(); return true; })()"
+        }
+    ]
+}

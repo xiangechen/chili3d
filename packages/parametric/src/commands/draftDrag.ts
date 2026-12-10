@@ -251,12 +251,12 @@ export class DraftDragHandler extends AxisDragHandler {
         this.data.onReady?.(this);
     }
 
-    protected override onHover(view: IView, event: PointerEvent): void {
-        this.updateHover(view, event);
+    protected override async onHover(view: IView, event: PointerEvent): Promise<void> {
+        await this.updateHover(view, event);
     }
 
-    protected override onClick(view: IView, event: PointerEvent): void {
-        this.toggleFace(view, event);
+    protected override async onClick(view: IView, event: PointerEvent): Promise<void> {
+        await this.toggleFace(view, event);
     }
 
     protected override afterPreview(): void {
@@ -282,7 +282,7 @@ export class DraftDragHandler extends AxisDragHandler {
     // ------------------------------------------------------------------ Face picking
 
     /** Hovering a face outlines it — the only cue that a click will pick it up. */
-    private updateHover(view: IView, event: PointerEvent): void {
+    private async updateHover(view: IView, event: PointerEvent): Promise<void> {
         // Covers the case where no active view was available at construction time.
         if (this.arrowLength === undefined) this.refreshArrow(view);
         this.setArrowHover(view, this.isOverArrow(view, event));
@@ -290,8 +290,9 @@ export class DraftDragHandler extends AxisDragHandler {
             this.clearHover();
             return;
         }
-        const face = this.detectFace(view, event);
-        if (face === this._hovered) return;
+        const revision = this.interactionRevision;
+        const face = await this.detectFace(view, event);
+        if (revision !== this.interactionRevision || face === this._hovered) return;
 
         this.clearHover();
         this._hovered = face;
@@ -311,8 +312,8 @@ export class DraftDragHandler extends AxisDragHandler {
      * selection gives every multi-face pick — unless it is on another body, which switches the
      * target outright.
      */
-    private toggleFace(view: IView, event: PointerEvent): void {
-        const face = this.detectFace(view, event);
+    private async toggleFace(view: IView, event: PointerEvent): Promise<void> {
+        const face = await this.detectFace(view, event);
         if (face === undefined) return;
         const sameBody = face.owner.node === this.state.node;
         this.document.selection.setSelectedShapes([face], SELECTED_FACE_STATE, sameBody);
@@ -343,16 +344,16 @@ export class DraftDragHandler extends AxisDragHandler {
     }
 
     /** Faces of a parametric body — a draft tapers a body's chain, not a sketch's profiles. */
-    private detectFace(view: IView, event: PointerEvent): VisualShapeData | undefined {
-        return view
-            .detectShapes(
+    private async detectFace(view: IView, event: PointerEvent): Promise<VisualShapeData | undefined> {
+        return (
+            await view.detectShapes(
                 ShapeTypes.face,
                 event.offsetX,
                 event.offsetY,
                 undefined,
                 NOT_REFERENCE_GEOMETRY_FILTER,
             )
-            .find((x) => x.owner.node instanceof ParametricBodyNode);
+        ).find((x) => x.owner.node instanceof ParametricBodyNode);
     }
 
     // ------------------------------------------------------------------ Ghosting

@@ -1,0 +1,29 @@
+{
+    "//": "View-switch fly animation: the shared Viewport's Fit button, camera presets and orientation gizmo all call lookAt/fitContent with CAMERA_FLY_DURATION. Ginger's camera controller used to ignore duration and jump instantly. It now uses the same easing and up rotation as Three. Assertions: after a lookAt call with duration the camera does not jump immediately; at 180 ms it is in an intermediate pose and up is a unit vector; when the animation ends it lands exactly on the target position and target up. Run with CHILI3D_WEBGPU=1 CHILI3D_URL=http://127.0.0.1:8080/?renderer=ginger.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const transaction = new core.Transaction(document, '相机飞行回归'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '盒体', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 40, 40, 10) }); document.modelManager.addNode(node); transaction.commit(); view.cameraController.lookAt(new core.XYZ(20, 20, 200), new core.XYZ(20, 20, 0), new core.XYZ(0, 1, 0)); view.update(); await view.whenReady(); return { position: view.cameraController.cameraPosition.toArray() }; })()",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const controller = view.cameraController; const start = controller.cameraPosition.toArray(); const target = new core.XYZ(20, 20, 0); const eye = new core.XYZ(20, -180, 0); const up = new core.XYZ(0, 0, 1); controller.lookAt(eye, target, up, { duration: 600 }); view.update(); const immediate = controller.cameraPosition.toArray(); await new Promise((resolve) => setTimeout(resolve, 180)); const mid = controller.cameraPosition.toArray(); const midUp = controller.cameraUp.toArray(); await new Promise((resolve) => setTimeout(resolve, 1100)); const end = controller.cameraPosition.toArray(); const endUp = controller.cameraUp.toArray(); const failure = { start, immediate, mid, midUp, end, endUp, eye: eye.toArray() }; const jump = Math.hypot(immediate[0] - start[0], immediate[1] - start[1], immediate[2] - start[2]); const midStart = Math.hypot(mid[0] - start[0], mid[1] - start[1], mid[2] - start[2]); const midEnd = Math.hypot(mid[0] - eye.x, mid[1] - eye.y, mid[2] - eye.z); const endError = Math.hypot(end[0] - eye.x, end[1] - eye.y, end[2] - eye.z); const upLength = Math.hypot(midUp[0], midUp[1], midUp[2]); if (jump > 1e-6) throw new Error('lookAt with a duration jumped to the end immediately: ' + JSON.stringify(failure)); if (!(midStart > 1 && midEnd > 1)) throw new Error('the camera was not moving at the midpoint: ' + JSON.stringify(failure)); if (Math.abs(upLength - 1) > 1e-6) throw new Error('up is not a unit vector during the animation: ' + JSON.stringify(failure)); if (endError > 1e-3) throw new Error('the animation did not reach the target orientation: ' + JSON.stringify(failure)); if (Math.abs(endUp[2] - 1) > 1e-3) throw new Error('up after the animation is not the target up: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-after-fly",
+            "settle": false
+        }
+    ]
+}

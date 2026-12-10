@@ -1,0 +1,17 @@
+{
+    "//": "Pick-redraw coalescing regression: concurrent detectVisual calls must share one redraw task. Each pointermove pick waits for a frame first; if every request enqueued a full render, the shared mutex queue would back up with event frequency during hover movement. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'. Assertions: two concurrent picks of the same generation call shared.enqueue only once and both get hits (an empty array means they were misjudged as stale), and a pick made after both complete enqueues again (coalescing is not permanent memory).",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, '拾取合并 box'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 40, 30, 20); const node = new core.EditableShapeNode({ document, name: '拾取合并 box', shape }); document.modelManager.addNode(node); transaction.commit(); const view = globalThis.activeView; view.cameraController.fitContent({ duration: 0 }); view.update(); await view.whenReady(); if (!view.renderer) throw new Error('Ginger renderer was not created'); if (typeof view.shared?.enqueue !== 'function') throw new Error('the shared-context queue is unavailable'); globalThis.__pickCoalesce = { view }; return { width: view.width, height: view.height }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const { view } = globalThis.__pickCoalesce; const shared = view.shared; const original = shared.enqueue; const counter = { calls: 0 }; shared.enqueue = (v) => { counter.calls++; return original.call(shared, v); }; const x = view.width / 2; const y = view.height / 2; try { const [a, b] = await Promise.all([view.detectVisual(x, y), view.detectVisual(x + 4, y + 4)]); if (counter.calls !== 1) throw new Error('concurrent picks in the same generation scheduled ' + counter.calls + ' redraws, expected 1'); if (!a.length || !b.length) throw new Error('concurrent picks returned an empty result: ' + JSON.stringify({ a: a.length, b: b.length })); counter.calls = 0; const c = await view.detectVisual(x, y); if (!c.length) throw new Error('picking again after a completed pick returned an empty result'); if (counter.calls !== 1) throw new Error('picking was not requeued after the previous frame completed: ' + counter.calls); return { first: counter.calls, hits: [a.length, b.length, c.length] }; } finally { shared.enqueue = original; } })()"
+        }
+    ]
+}

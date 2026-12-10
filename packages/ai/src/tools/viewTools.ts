@@ -96,11 +96,11 @@ const SCREENSHOT_IMAGE: ToImageOptions = { maxSize: 1568, mimeType: "image/jpeg"
  * sees the result and the picture in one step. Shared with `click_view`, whose whole point after a
  * select is to show the highlight.
  */
-export function imageResult(
-    view: { toImage(options?: ToImageOptions): string },
+export async function imageResult(
+    view: { toImage(options?: ToImageOptions): Promise<string> },
     payload: Record<string, unknown>,
-): ToolResult {
-    const image = splitDataUrl(view.toImage(SCREENSHOT_IMAGE));
+): Promise<ToolResult> {
+    const image = splitDataUrl(await view.toImage(SCREENSHOT_IMAGE));
     // The canvas's own PNG header always names a type; the fallback is for a renderer that does not.
     const mediaType = image.mediaType || "image/png";
     return {
@@ -222,14 +222,15 @@ const captureViewsHandler: Tool["handler"] = async (args) => {
             ...SCREENSHOT_IMAGE,
             ...(restoreCapture ? {} : { width, height }),
         };
-        const images = views.map((name) => {
+        const images = [];
+        for (const name of views) {
             const preset = VIEW_PRESETS[name];
             const { eye, up } = presetEye(preset, target, distance);
             camera.lookAt(eye, target, up, { duration: 0 });
             view.update();
-            const image = splitDataUrl(view.toImage(imageOptions));
-            return { mediaType: image.mediaType || "image/jpeg", data: image.data };
-        });
+            const image = splitDataUrl(await view.toImage(imageOptions));
+            images.push({ mediaType: image.mediaType || "image/jpeg", data: image.data });
+        }
         return {
             content: JSON.stringify({
                 ok: true,

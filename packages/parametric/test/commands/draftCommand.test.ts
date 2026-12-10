@@ -150,19 +150,19 @@ const event = (x: number, y: number) =>
     }) as unknown as PointerEvent;
 
 describe("DraftFeatureCommand registration", () => {
-    test("the key the ribbon names resolves to the command", () => {
+    test("the key the ribbon names resolves to the command", async () => {
         // A ribbon item whose key is not registered renders no button at all — silently.
         expect(CommandStore.getCommand("feature.draft")).toBe(DraftFeatureCommand);
     });
 
-    test("every run starts at five degrees with the pull direction unflipped", () => {
+    test("every run starts at five degrees with the pull direction unflipped", async () => {
         const cmd = new DraftFeatureCommand() as any;
 
         expect(cmd.angle).toBe(5);
         expect(cmd.reverse).toBe(false);
     });
 
-    test("the angle and reverse rows drive the live handle, so the panel can watch them", () => {
+    test("the angle and reverse rows drive the live handle, so the panel can watch them", async () => {
         const cmd = new DraftFeatureCommand() as any;
         const seen: unknown[] = [];
         cmd.onPropertyChanged((property: string) => seen.push(property));
@@ -178,7 +178,7 @@ describe("DraftFeatureCommand registration", () => {
         expect(refresh).toHaveBeenCalledTimes(1);
     });
 
-    test("the two rows are the ones the dialog is meant to show", () => {
+    test("the two rows are the ones the dialog is meant to show", async () => {
         const names = PropertyUtils.getProperties(new DraftFeatureCommand()).map((x) => x.name);
 
         expect(names).toEqual(expect.arrayContaining(["angle", "reverse"]));
@@ -265,7 +265,7 @@ describe("draftLean", () => {
         faceData({} as ParametricBodyNode, 0, planarFace(point, normal)),
     ];
 
-    test("anchors on the face centre and leans along the normal's in-plane component", () => {
+    test("anchors on the face centre and leans along the normal's in-plane component", async () => {
         // A face standing 10 above XY with an +X normal: it leans along +X, with a 10mm lever.
         const lean = draftLean(worldFace(new XYZ(0, 0, 10), XYZ.unitX), Plane.XY);
 
@@ -275,7 +275,7 @@ describe("draftLean", () => {
         expect(lean!.height).toBe(10);
     });
 
-    test("a slanted normal contributes only its in-plane part", () => {
+    test("a slanted normal contributes only its in-plane part", async () => {
         // 45° between the face normal and the plane: the in-plane component is the unit diagonal.
         const lean = draftLean(worldFace(new XYZ(0, 0, 10), new XYZ(1, 0, 1)), Plane.XY);
 
@@ -283,17 +283,17 @@ describe("draftLean", () => {
         expect(Math.hypot(lean!.lean.x, lean!.lean.y)).toBeCloseTo(1, 6);
     });
 
-    test("a face lying in the neutral plane has no lever, and no handle", () => {
+    test("a face lying in the neutral plane has no lever, and no handle", async () => {
         // It has no rotation line either, so the kernel would refuse to taper it: no lean is the
         // honest answer rather than a lever of zero that would peg the angle at 90°.
         expect(draftLean(worldFace(XYZ.zero, XYZ.unitX), Plane.XY)).toBeUndefined();
     });
 
-    test("a face parallel to the neutral plane has nothing to lean towards", () => {
+    test("a face parallel to the neutral plane has nothing to lean towards", async () => {
         expect(draftLean(worldFace(new XYZ(0, 0, 10), XYZ.unitZ), Plane.XY)).toBeUndefined();
     });
 
-    test("the first face that can carry a handle wins", () => {
+    test("the first face that can carry a handle wins", async () => {
         const faces = [...worldFace(XYZ.zero, XYZ.unitX), ...worldFace(new XYZ(0, 0, 10), XYZ.unitY)];
 
         const lean = draftLean(faces, Plane.XY);
@@ -304,7 +304,7 @@ describe("draftLean", () => {
 });
 
 describe("draftArrowDirection", () => {
-    test("follows the sign of the angle, like the extrude and offset handles", () => {
+    test("follows the sign of the angle, like the extrude and offset handles", async () => {
         expect(draftArrowDirection(XYZ.unitX, 5).isEqualTo(XYZ.unitX)).toBe(true);
         expect(draftArrowDirection(XYZ.unitX, -5).isEqualTo(new XYZ(-1, 0, 0))).toBe(true);
         // Zero is not negative: the arrow only flips once the angle really is.
@@ -372,7 +372,7 @@ describe("DraftDragHandler", () => {
         return { drag, doc, body, view, onAngle, arrowPart, draftFn, context, highlighter };
     }
 
-    test("a press-and-move drag reads as an ANGLE: travel at the lever becomes atan(travel / height)", () => {
+    test("a press-and-move drag reads as an ANGLE: travel at the lever becomes atan(travel / height)", async () => {
         // The ray meets the lean axis 10mm from the anchor: atan(10 / 10) is exactly 45°.
         const { drag, view } = scenario({
             ray: () => new Ray({ point: new XYZ(10, 5, 10), direction: new XYZ(0, 0, -1) }),
@@ -382,7 +382,7 @@ describe("DraftDragHandler", () => {
         drag.dispose();
     });
 
-    test("a pointer ray through the anchor reads as zero", () => {
+    test("a pointer ray through the anchor reads as zero", async () => {
         const { drag, view } = scenario();
 
         // The default mock ray runs down the anchor's own z line, so no travel has happened.
@@ -390,7 +390,7 @@ describe("DraftDragHandler", () => {
         drag.dispose();
     });
 
-    test("the arrow points along the lean, and flips once the angle turns negative", () => {
+    test("the arrow points along the lean, and flips once the angle turns negative", async () => {
         const { drag, onAngle } = scenario();
         const forward = (drag as any).arrowSegment() as { start: XYZ; end: XYZ };
         expect(forward.end.x - forward.start.x).toBeGreaterThan(0);
@@ -403,7 +403,7 @@ describe("DraftDragHandler", () => {
         drag.dispose();
     });
 
-    test("with no face that can carry a lever the arrow is not drawn, and cannot be committed", () => {
+    test("with no face that can carry a lever the arrow is not drawn, and cannot be committed", async () => {
         // A face lying IN the neutral plane: no rotation line, so nothing to lean against — this
         // is also the state every draft opens in, before the first face is picked.
         const { drag, view } = scenario({ faces: [] });
@@ -420,7 +420,7 @@ describe("DraftDragHandler", () => {
         drag.dispose();
     });
 
-    test("the faces it opens with are put into the selection, so the first click toggles them", () => {
+    test("the faces it opens with are put into the selection, so the first click toggles them", async () => {
         // `syncFaces` re-reads the picked set from the selection, so a seed that only lived in
         // the handler's state would be dropped by the very first click.
         const { drag, doc } = scenario();
@@ -430,7 +430,7 @@ describe("DraftDragHandler", () => {
         drag.dispose();
     });
 
-    test("clicking a face picks it, clicking it again puts it back", () => {
+    test("clicking a face picks it, clicking it again puts it back", async () => {
         const { drag, doc, body, view } = scenario({ faces: [] });
         doc.selection.clearSelection();
         // ONE object, as a real viewport reports: the selection identifies a sub-shape by its
@@ -438,29 +438,29 @@ describe("DraftDragHandler", () => {
         const hit = faceData(body, 0, leanFace());
         (view as any).detectShapes = () => [hit];
 
-        (drag as any).toggleFace(doc.application.activeView, event(0, 0));
+        await (drag as any).toggleFace(doc.application.activeView, event(0, 0));
         expect(drag.state.faces).toHaveLength(1);
 
-        (drag as any).toggleFace(doc.application.activeView, event(0, 0));
+        await (drag as any).toggleFace(doc.application.activeView, event(0, 0));
         expect(drag.state.faces).toHaveLength(0);
         drag.dispose();
     });
 
-    test("a click on another body switches the target — one chain per draft", () => {
+    test("a click on another body switches the target — one chain per draft", async () => {
         const { drag, doc } = scenario({ hits: [] });
         const other = new ParametricBodyNode({ document: doc, features: [] });
         rs.spyOn(other, "faceIdAt").mockReturnValue(undefined);
         doc.modelManager.addNode(other);
-        (doc.application.activeView as any).detectShapes = () => [faceData(other, 0, leanFace())];
+        (doc.application.activeView as any).detectShapes = async () => [faceData(other, 0, leanFace())];
 
-        (drag as any).toggleFace(doc.application.activeView, event(0, 0));
+        await (drag as any).toggleFace(doc.application.activeView, event(0, 0));
 
         expect(drag.state.node).toBe(other);
         expect(drag.state.faces).toHaveLength(1);
         drag.dispose();
     });
 
-    test("the handle moves to another face when the set changes", () => {
+    test("the handle moves to another face when the set changes", async () => {
         const { drag, doc, body } = scenario({ faces: [] });
         doc.selection.clearSelection();
         const face = (point: XYZ, normal: XYZ) => faceData(body, 0, planarFace(point, normal));
@@ -477,7 +477,7 @@ describe("DraftDragHandler", () => {
         drag.dispose();
     });
 
-    test("the body the preview stands in for is ghosted, and put back on dispose", () => {
+    test("the body the preview stands in for is ghosted, and put back on dispose", async () => {
         const { drag, highlighter } = scenario();
 
         expect(highlighter.addState).toHaveBeenCalledWith({}, VisualStates.faceTransparent, ShapeTypes.shape);
@@ -491,7 +491,7 @@ describe("DraftDragHandler", () => {
         );
     });
 
-    test("disposing tears the arrow down too", () => {
+    test("disposing tears the arrow down too", async () => {
         const { drag, context } = scenario();
 
         drag.dispose();
@@ -557,7 +557,7 @@ describe("DraftFeatureCommand seed faces", () => {
         return { doc, body, cmd };
     }
 
-    test("the faces picked before the command started are what the drag opens with", () => {
+    test("the faces picked before the command started are what the drag opens with", async () => {
         const { doc, cmd } = scenario();
 
         cmd.getSteps();
@@ -568,7 +568,7 @@ describe("DraftFeatureCommand seed faces", () => {
         expect(cmd.dragData().faces).toHaveLength(1);
     });
 
-    test("the snapshot is not re-taken, so a restart does not come back empty", () => {
+    test("the snapshot is not re-taken, so a restart does not come back empty", async () => {
         const { doc, cmd } = scenario();
 
         cmd.getSteps();
@@ -580,7 +580,7 @@ describe("DraftFeatureCommand seed faces", () => {
         expect(cmd.dragData().faces).toHaveLength(1);
     });
 
-    test("a command started with nothing selected seeds nothing", () => {
+    test("a command started with nothing selected seeds nothing", async () => {
         const { doc, cmd } = scenario();
         doc.selection.clearSelection();
 
@@ -636,7 +636,7 @@ describe("DraftFeatureCommand commit", () => {
         return { restoreFactory, doc, body, cmd, draftFn, tool, face };
     }
 
-    test("committing appends the feature with the picked faces, the plane and the angle", () => {
+    test("committing appends the feature with the picked faces, the plane and the angle", async () => {
         const { restoreFactory, body, cmd } = scenario();
         try {
             cmd.angle = 7;
@@ -657,7 +657,7 @@ describe("DraftFeatureCommand commit", () => {
         }
     });
 
-    test("the opposite-direction choice is recorded on the feature", () => {
+    test("the opposite-direction choice is recorded on the feature", async () => {
         const { restoreFactory, body, cmd } = scenario();
         try {
             cmd.reverse = true;
@@ -670,7 +670,7 @@ describe("DraftFeatureCommand commit", () => {
         }
     });
 
-    test("an angle that does not resolve refuses the commit instead of tapering by nothing", () => {
+    test("an angle that does not resolve refuses the commit instead of tapering by nothing", async () => {
         const { restoreFactory, body, cmd } = scenario();
         try {
             cmd.angle = "missingVariable";
@@ -683,7 +683,7 @@ describe("DraftFeatureCommand commit", () => {
         }
     });
 
-    test("a zero angle is refused too — it would be a feature that quietly does nothing", () => {
+    test("a zero angle is refused too — it would be a feature that quietly does nothing", async () => {
         // Measured: the kernel does not fail at zero, it hands the input straight back.
         const { restoreFactory, body, cmd } = scenario();
         try {
@@ -697,7 +697,7 @@ describe("DraftFeatureCommand commit", () => {
         }
     });
 
-    test("committing with no face picked is refused — there is nothing to taper", () => {
+    test("committing with no face picked is refused — there is nothing to taper", async () => {
         const { restoreFactory, body, cmd } = scenario();
         try {
             cmd.stepDatas[1] = { shapes: [], nodes: [body], type: "shape" };
@@ -710,7 +710,7 @@ describe("DraftFeatureCommand commit", () => {
         }
     });
 
-    test("committing with no neutral plane is refused — the taper has nothing to measure from", () => {
+    test("committing with no neutral plane is refused — the taper has nothing to measure from", async () => {
         const { restoreFactory, body, cmd } = scenario();
         try {
             cmd.neutral = undefined;
@@ -723,7 +723,7 @@ describe("DraftFeatureCommand commit", () => {
         }
     });
 
-    test("the neutral plane is picked first, then one step does the faces and the angle", () => {
+    test("the neutral plane is picked first, then one step does the faces and the angle", async () => {
         // The plane decides whether a face can be tapered at all, and it is what the handle is
         // measured against — so it has to come first for the handle to be up while picking.
         // Built through the shared scenario because `getSteps` snapshots the selection, which
@@ -740,7 +740,7 @@ describe("DraftFeatureCommand commit", () => {
         }
     });
 
-    test("the preview is the same kernel call the feature will make", () => {
+    test("the preview is the same kernel call the feature will make", async () => {
         const { restoreFactory, cmd, draftFn, tool } = scenario();
         try {
             cmd.angle = 4;
@@ -761,7 +761,7 @@ describe("DraftFeatureCommand commit", () => {
         }
     });
 
-    test("the reverse row flips the pull direction the preview is built with", () => {
+    test("the reverse row flips the pull direction the preview is built with", async () => {
         const { restoreFactory, cmd, draftFn } = scenario();
         try {
             cmd.angle = 4;
@@ -780,7 +780,7 @@ describe("DraftFeatureCommand commit", () => {
         }
     });
 
-    test("nothing is previewed before a body is picked, or at a zero angle", () => {
+    test("nothing is previewed before a body is picked, or at a zero angle", async () => {
         const { restoreFactory, cmd, draftFn } = scenario();
         try {
             expect((cmd as any).buildPreview({ faces: [], angle: 5 }).meshes).toEqual([]);
@@ -799,7 +799,7 @@ describe("DraftFeatureCommand commit", () => {
         }
     });
 
-    test("a body whose transform cannot be inverted is refused rather than thrown", () => {
+    test("a body whose transform cannot be inverted is refused rather than thrown", async () => {
         const { restoreFactory, cmd } = scenario();
         try {
             expect(
@@ -819,7 +819,7 @@ describe("DraftFeatureCommand commit", () => {
 });
 
 describe("neutralPlaneInHost", () => {
-    test("maps a world plane into the body's own frame", () => {
+    test("maps a world plane into the body's own frame", async () => {
         // The kernel runs in the body's frame while the neutral plane is captured in world
         // coordinates, so a moved body is where a missing mapping would show up as a taper about
         // the wrong plane.

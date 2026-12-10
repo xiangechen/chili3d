@@ -1,0 +1,158 @@
+{
+    "//": "Hovering/snapping to a sketch point in a sketch: the hover highlight and the session's persistent point marker are two on-top sphere markers at the same point, and the transient layer used to compare depth with strict Greater, so the green marker drawn later was rejected whole (measured: hovering a sketch point gave neither a highlight nor any size feedback; under Three the endpoint turns green for the same operation). The transient layer now uses GreaterEqual. Assertions: without hovering the endpoint has no green; once the cursor enters the point's pick radius, green appears there with no rendering errors. Run with CHILI3D_WEBGPU=1 CHILI3D_URL=http://127.0.0.1:8080/?renderer=ginger.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, '草图吸附回归'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '台面', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 40, 40, 10) }); document.modelManager.addNode(node); transaction.commit(); view.cameraController.lookAt(new core.XYZ(20, 20, 200), new core.XYZ(20, 20, 0), new core.XYZ(0, 1, 0)); view.update(); await view.whenReady(); const rect = view.dom.getBoundingClientRect(); const at = (x, y, z) => { const p = view.worldToScreen(new core.XYZ(x, y, z)); return { x: rect.left + p.x, y: rect.top + p.y }; }; globalThis.__pts = { face: at(20, 20, 10), a: at(5, 5, 10), b: at(35, 5, 10), near: at(5, 5, 10) }; globalThis.__pts.near.x += 6; return { rect: [rect.left, rect.top, rect.width, rect.height], pts: globalThis.__pts }; })()",
+            "settle": false
+        },
+        {
+            "kind": "runCommand",
+            "name": "sketch.create",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 800,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__pts.face",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 1200,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const document = globalThis.activeDocument; const handler = document.visual.eventHandler?.constructor?.name; const sketch = document.visual.context.visuals().find((visual) => visual.node.constructor.name === 'SketchNode'); if (handler !== 'SketchEventHandler') throw new Error('the sketch session was not entered: ' + handler); if (!sketch) throw new Error('the sketch node was not created'); globalThis.__sketch = sketch; return { handler, sketch: sketch.node.name, onTop: sketch.onTop }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const controller = view.cameraController; let previous = controller.cameraPosition.toArray(); for (let attempt = 0; attempt < 30; attempt++) { await new Promise((resolve) => setTimeout(resolve, 150)); const next = controller.cameraPosition.toArray(); const moved = Math.hypot(next[0] - previous[0], next[1] - previous[1], next[2] - previous[2]); previous = next; if (moved < 1e-6) break; } const rect = view.dom.getBoundingClientRect(); const at = (x, y, z) => { const p = view.worldToScreen(new core.XYZ(x, y, z)); return { x: rect.left + p.x, y: rect.top + p.y }; }; const a = at(5, 5, 10); const b = at(35, 5, 10); globalThis.__pts = { a, b, mid: at(20, 5, 10), near: { x: a.x + 6, y: a.y }, face: at(20, 20, 10), point: at(10, 10, 10) }; return { camera: previous, pts: globalThis.__pts }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const view = globalThis.activeView; globalThis.__probePoint = async () => { const core = globalThis.Chili3dCore; const mesh = globalThis.__sketch.entities[0].mesh.edges; const p = mesh.position; const anchor = { x: p[0], y: p[1], z: p[2] }; const restore = view.beginImageCapture(400, 400); try { view.update(); await view.whenReady(); const url = view.canvasElement.toDataURL(); const image = await createImageBitmap(await (await fetch(url)).blob()); const canvas = new OffscreenCanvas(400, 400); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const screen = view.cameraController.worldToScreen(new core.XYZ(anchor.x, anchor.y, anchor.z), 400, 400); const px = Math.round(screen.x); const py = Math.round(screen.y); const size = 31; const data = context.getImageData(px - 15 < 0 ? 0 : px - 15, py - 15 < 0 ? 0 : py - 15, size, size).data; let green = 0; let blue = 0; let orange = 0; let light = 0; const samples = []; for (let index = 0; index < data.length; index += 4) { const r = data[index]; const g = data[index + 1]; const b = data[index + 2]; if (g - Math.max(r, b) > 40) { green++; if (samples.length < 5) samples.push([r, g, b]); } if (b - Math.max(r, g) > 40) blue++; if (r > 180 && g > 100 && g < 190 && b < 80) { orange++; if (samples.length < 10) samples.push([r, g, b]); } if (r + g + b > 600) light++; } return { green, blue, orange, light, samples, at: [px, py], anchor }; } finally { restore(); } }; return true; })()"
+        },
+        {
+            "kind": "runCommand",
+            "name": "sketch.line",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__pts.a",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__pts.b",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__pts.b",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 800,
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 300,
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__pts.point",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 600,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const baseline = await globalThis.__probePoint(); globalThis.__snapBaseline = baseline; return { baseline }; })()"
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__pts.near",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 1200,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const baseline = globalThis.__snapBaseline; const snapped = await globalThis.__probePoint(); const failure = { baseline, snapped }; if (baseline.green !== 0) throw new Error('the endpoint already has a green highlight in the baseline: ' + JSON.stringify(failure)); if (!(snapped.green > 10)) throw new Error('no highlight appeared when hovering the sketch point: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-hover-endpoint",
+            "settle": false
+        }
+    ]
+}

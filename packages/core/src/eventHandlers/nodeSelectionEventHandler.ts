@@ -11,7 +11,7 @@ import { SelectionHandler } from "./selectionEventHandler";
 export class NodeSelectionHandler extends SelectionHandler {
     private _highlights: IVisualObject[] | undefined;
     private _detectAtMouse: IVisualObject[] | undefined;
-    private _lockDetected: IVisualObject | undefined; // 用于切换捕获的对象
+    private _lockDetected: IVisualObject | undefined; // Used to switch which object is captured
     protected highlighState = VisualStates.edgeHighlight;
 
     constructor(
@@ -39,13 +39,14 @@ export class NodeSelectionHandler extends SelectionHandler {
         return event.shiftKey;
     }
 
-    getDetecteds(view: IView, event: PointerEvent) {
+    async getDetecteds(view: IView, event: PointerEvent) {
+        const revision = this.detectionRevision;
         if (
             this.rect &&
             Math.abs(this.mouse.x - event.offsetX) > 3 &&
             Math.abs(this.mouse.y - event.offsetY) > 3
         ) {
-            return view.detectVisualRect(
+            return await view.detectVisualRect(
                 this.mouse.x,
                 this.mouse.y,
                 event.offsetX,
@@ -53,7 +54,9 @@ export class NodeSelectionHandler extends SelectionHandler {
                 this.filter,
             );
         }
-        this._detectAtMouse = view.detectVisual(event.offsetX, event.offsetY, this.filter);
+        const detecteds = await view.detectVisual(event.offsetX, event.offsetY, this.filter);
+        if (revision !== this.detectionRevision) return [];
+        this._detectAtMouse = detecteds;
         const detected = this.getDetecting();
         return detected ? [detected] : [];
     }
@@ -74,13 +77,16 @@ export class NodeSelectionHandler extends SelectionHandler {
         return -1;
     }
 
-    override pointerMove(view: IView, event: PointerEvent): void {
-        super.pointerMove(view, event);
+    override pointerMove(view: IView, event: PointerEvent): void | Promise<void> {
+        const task = super.pointerMove(view, event);
         this._lockDetected = undefined;
+        return task;
     }
 
-    protected override setHighlight(view: IView, event: PointerEvent) {
-        const detecteds = this.getDetecteds(view, event);
+    protected override async setHighlight(view: IView, event: PointerEvent) {
+        const revision = this.detectionRevision;
+        const detecteds = await this.getDetecteds(view, event);
+        if (revision !== this.detectionRevision) return;
         this.highlightDetecteds(view, detecteds);
     }
 

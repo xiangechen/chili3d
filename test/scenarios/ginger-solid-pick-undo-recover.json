@@ -1,0 +1,39 @@
+{
+    "//": "Solid picking on the Ginger backend. Asserts the document uses `GingerVisual`, picks the top face and an edge of a box, draws a non-empty selection overlay, then after delete nothing is pickable, undo restores the face, and device recovery replays the selection. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'Ginger solid box'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 40, 30, 20); const node = new core.EditableShapeNode({ document, name: 'Ginger solid box', shape }); document.modelManager.addNode(node); transaction.commit(); globalThis.__solidPickNode = node; const view = globalThis.activeView; view.cameraController.fitContent({ duration: 0 }); view.update(); if (view.document.visual.constructor.name !== 'GingerVisual') throw new Error('not using GingerVisual'); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const point = view.worldToScreen(new core.XYZ(20, 15, 20)); const hits = await view.detectShapes(core.ShapeTypes.face, point.x, point.y); if (hits.length === 0 || hits[0].shape.shapeType !== core.ShapeTypes.face || Math.abs(hits[0].point?.z - 20) > 1e-3) throw new Error('top face pick failed: ' + JSON.stringify(hits.map((hit) => ({ type: hit.shape.shapeType, point: hit.point?.toArray(), indexes: hit.indexes })))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const point = view.worldToScreen(new core.XYZ(20, 0, 20)); const hits = await view.detectShapes(core.ShapeTypes.edge, point.x, point.y); if (hits.length === 0 || hits[0].shape.shapeType !== core.ShapeTypes.edge) throw new Error('edge pick failed: ' + JSON.stringify(hits.map((hit) => ({ type: hit.shape.shapeType, point: hit.point?.toArray(), indexes: hit.indexes })))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const point = view.worldToScreen(new core.XYZ(20, 15, 20)); const hits = await view.detectShapes(core.ShapeTypes.face, point.x, point.y); if (hits.length === 0) throw new Error('face missing before selection'); view.document.selection.setSelectedShapes(hits.slice(0, 1), core.VisualStates.faceSelected, false); view.update(); await view.detectShapes(core.ShapeTypes.face, point.x, point.y); const stats = JSON.parse(view.renderer.cadSelectionStats()); if (!(stats.chunks > 0 && stats.triangles > 0)) throw new Error('selection overlay missing: ' + JSON.stringify(stats)); return true; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "ginger-solid-pick-undo-recover-selected"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'Ginger delete solid'); transaction.start(); globalThis.__solidPickNode.parent.remove(globalThis.__solidPickNode); transaction.commit(); const view = globalThis.activeView; const point = view.worldToScreen(new core.XYZ(20, 15, 20)); const count = (await view.detectVisual(point.x, point.y)).length; if (count !== 0) throw new Error('deleted entity remains pickable'); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; globalThis.activeDocument.history.undo(); const view = globalThis.activeView; const point = view.worldToScreen(new core.XYZ(20, 15, 20)); const hits = await view.detectShapes(core.ShapeTypes.face, point.x, point.y); if (hits.length === 0) throw new Error('undo did not restore the face'); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const view = globalThis.activeView; view.renderer.forceDeviceLoss(); await new Promise((resolve) => setTimeout(resolve, 50)); const result = await view.recoverDevice(); const selection = JSON.parse(view.renderer.cadSelectionStats()); const core = globalThis.Chili3dCore; const point = view.worldToScreen(new core.XYZ(20, 15, 20)); const hits = await view.detectShapes(core.ShapeTypes.face, point.x, point.y); if (result !== 'recovered' || hits.length === 0 || !(selection.chunks > 0 && selection.triangles > 0)) throw new Error('device recovery or selection replay failed: ' + JSON.stringify({ result, selection, hits: hits.length })); return true; })()"
+        }
+    ]
+}

@@ -104,28 +104,28 @@ describe("ThreeViewHandler — mouseWheel", () => {
         expect(receivedDelta).toBe(120);
     });
 
-    test.each([
-        "Solidworks",
-        "Creo",
-    ] as Navigation3DType[])("mouseWheel with %s navigation inverts deltaY sign", (navigation) => {
-        const handler = new ThreeViewHandler();
-        let receivedDelta: number | undefined;
-        const cc = createMockCameraController();
-        cc.zoom = (_x, _y, delta) => {
-            receivedDelta = delta;
-        };
-        const view = createHandlerMockView({ cameraController: cc });
+    test.each(["Solidworks", "Creo"] as Navigation3DType[])(
+        "mouseWheel with %s navigation inverts deltaY sign",
+        (navigation) => {
+            const handler = new ThreeViewHandler();
+            let receivedDelta: number | undefined;
+            const cc = createMockCameraController();
+            cc.zoom = (_x, _y, delta) => {
+                receivedDelta = delta;
+            };
+            const view = createHandlerMockView({ cameraController: cc });
 
-        const origNav = Config.instance.navigation3D;
-        (Config.instance as any)._navigation3D = navigation;
+            const origNav = Config.instance.navigation3D;
+            (Config.instance as any)._navigation3D = navigation;
 
-        try {
-            handler.mouseWheel(view, new WheelEvent("wheel", { deltaY: 120 }));
-        } finally {
-            (Config.instance as any)._navigation3D = origNav;
-        }
-        expect(receivedDelta).toBe(-120);
-    });
+            try {
+                handler.mouseWheel(view, new WheelEvent("wheel", { deltaY: 120 }));
+            } finally {
+                (Config.instance as any)._navigation3D = origNav;
+            }
+            expect(receivedDelta).toBe(-120);
+        },
+    );
 });
 
 // ============================================================================
@@ -239,6 +239,61 @@ describe("ThreeViewHandler — pointerMove (mouse)", () => {
         expect(panCalled).toBe(false);
     });
 
+    test("waits for asynchronous rotate-center detection before rotating", async () => {
+        const handler = new ThreeViewHandler();
+        let finishDetection!: () => void;
+        const detection = new Promise<void>((resolve) => (finishDetection = resolve));
+        const rotate = rs.fn((_dx: number, _dy: number) => {});
+        const cc = createMockCameraController();
+        cc.startRotate = () => detection;
+        cc.rotate = rotate;
+        const view = createHandlerMockView({ cameraController: cc });
+        handler.pointerDown(
+            view,
+            createPointerEvent({ pointerType: "mouse", buttons: 4, offsetX: 100, offsetY: 200 }),
+        );
+        const moved = handler.pointerMove(
+            view,
+            createPointerEvent({
+                pointerType: "mouse",
+                buttons: 4,
+                shiftKey: true,
+                offsetX: 110,
+                offsetY: 210,
+            }),
+        );
+
+        expect(rotate).not.toHaveBeenCalled();
+        finishDetection();
+        await moved;
+        expect(rotate).toHaveBeenCalledWith(10, 10);
+    });
+
+    test("falls back to the camera target when rotate-center detection fails", async () => {
+        const handler = new ThreeViewHandler();
+        const rotate = rs.fn((_dx: number, _dy: number) => {});
+        const cc = createMockCameraController();
+        cc.startRotate = () => Promise.reject(new Error("Pick failed"));
+        cc.rotate = rotate;
+        const view = createHandlerMockView({ cameraController: cc });
+        handler.pointerDown(
+            view,
+            createPointerEvent({ pointerType: "mouse", buttons: 4, offsetX: 100, offsetY: 200 }),
+        );
+        await handler.pointerMove(
+            view,
+            createPointerEvent({
+                pointerType: "mouse",
+                buttons: 4,
+                shiftKey: true,
+                offsetX: 110,
+                offsetY: 210,
+            }),
+        );
+
+        expect(rotate).toHaveBeenCalledWith(10, 10);
+    });
+
     test("shift + middle-button drag does not rotate when canRotate is false", () => {
         const handler = new ThreeViewHandler();
         handler.canRotate = false;
@@ -322,6 +377,91 @@ describe("ThreeViewHandler — pointerDown", () => {
 
         expect(fitContentCalled).toBe(true);
     });
+
+    test("the double-click window survives the first pointerup", () => {
+        const handler = new ThreeViewHandler();
+        let fitContentCalled = false;
+        let startRotateCalled = 0;
+        const cc = createMockCameraController();
+        cc.fitContent = () => {
+            fitContentCalled = true;
+        };
+        cc.startRotate = () => {
+            startRotateCalled++;
+        };
+        const view = createHandlerMockView({ cameraController: cc });
+        const down = createPointerEvent({
+            pointerType: "mouse",
+            buttons: 4,
+            offsetX: 100,
+            offsetY: 200,
+        });
+        // A browser reports the buttons still held at pointerup, so releasing the middle
+        // button is buttons: 0 — not the 4 that was pressed.
+        const up = createPointerEvent({ pointerType: "mouse", buttons: 0 });
+
+        // a real middle-button double-click is down, up, down — not two downs in a row
+        handler.pointerDown(view, down);
+        handler.pointerUp(view, up);
+        handler.pointerDown(view, down);
+
+        expect(startRotateCalled).toBe(1);
+        expect(fitContentCalled).toBe(true);
+        handler.dispose();
+    });
+
+    test("the 500 ms expiry clears the double-click window", () => {
+        const scheduled: { callback: () => void; delay: number }[] = [];
+        const setTimeoutSpy = rs.spyOn(window, "setTimeout").mockImplementation(((
+            callback: () => void,
+            delay?: number,
+        ) => {
+            scheduled.push({ callback, delay: delay ?? 0 });
+            return 1;
+        }) as unknown as typeof window.setTimeout);
+        try {
+            const handler = new ThreeViewHandler();
+            let fitContentCalled = false;
+            let startRotateCalled = 0;
+            const cc = createMockCameraController();
+            cc.fitContent = () => {
+                fitContentCalled = true;
+            };
+            cc.startRotate = () => {
+                startRotateCalled++;
+            };
+            const view = createHandlerMockView({ cameraController: cc });
+            const down = createPointerEvent({
+                pointerType: "mouse",
+                buttons: 4,
+                offsetX: 100,
+                offsetY: 200,
+            });
+            // A middle-button release itself reports buttons: 0. The expiry branch is
+            // reached by releasing *another* button while the middle one is still held,
+            // which is the realistic shape that arms the timer.
+            const downWithLeftHeld = createPointerEvent({ pointerType: "mouse", buttons: 5 });
+            const upWithMiddleStillHeld = createPointerEvent({ pointerType: "mouse", buttons: 4 });
+
+            handler.pointerDown(view, down);
+            handler.pointerDown(view, downWithLeftHeld);
+            handler.pointerUp(view, upWithMiddleStillHeld);
+
+            expect(scheduled).toHaveLength(1);
+            expect(scheduled[0].delay).toBe(500);
+
+            // what the timer does when it fires: the stale press is gone, so the next
+            // press is a fresh rotate rather than a double-click
+            scheduled[0].callback();
+            handler.pointerDown(view, down);
+
+            expect(startRotateCalled).toBe(2);
+            expect(fitContentCalled).toBe(false);
+            handler.dispose();
+        } finally {
+            setTimeoutSpy.mockRestore();
+        }
+    });
 });
 
 // ============================================================================
@@ -365,7 +505,7 @@ describe("ThreeViewHandler — pointerUp / pointerOut", () => {
 
         handler.pointerUp(
             view,
-            createPointerEvent({ pointerType: "mouse", buttons: 4, offsetX: 100, offsetY: 200 }),
+            createPointerEvent({ pointerType: "mouse", buttons: 0, offsetX: 100, offsetY: 200 }),
         );
         expect(offsetPointOf(handler)).toBeUndefined();
 

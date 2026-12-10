@@ -1,0 +1,59 @@
+{
+    "//": "Intermittent leftover selection rectangle: ShowPropertyEventHandler used to wait for hitDimension (Ginger's detectVisual takes a frame) before setting up mouse.isDown and the selection rectangle. When the pointer is released faster than that pick, pointerUp runs first (nothing is pressed yet, so it does nothing), the delayed press then creates the rectangle and sets isDown, but no further pointerUp arrives to close it - the blue selection box stays on the canvas and that press also selects nothing. This is invisible under Three because its detectVisual completes in the same microtask. Reproduce with real CDP mouse input: first temporarily delay view.detectVisual by 250 ms so the release always arrives first, then assert there is no leftover rectangle and the mouse is not in the pressed state; then remove the delay and rectangle-select a box normally, asserting the box is selected and still no rectangle remains. The headless viewport is small and the orientation gizmo covers the upper half of the canvas, so the scenario disables its pointer events (what is under test is box selection, not the gizmo). Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, '框选残留回归盒体'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 40, 40, 40); const node = new core.EditableShapeNode({ document, name: '框选残留回归盒体', shape }); document.modelManager.addNode(node); transaction.commit(); const view = globalThis.activeView; view.cameraController.lookAt(new core.XYZ(260, -260, 200), new core.XYZ(20, 20, 20), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); globalThis.__leakTarget = node; globalThis.__leakView = view; const gizmo = Array.from(view.dom.children).find((child) => child.tagName === 'DIV' && child.style.zIndex === '999'); if (gizmo) gizmo.style.pointerEvents = 'none'; globalThis.__leakRectCount = () => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); return all.filter((element) => element.tagName === 'DIV' && (element.style.cssText ?? '').includes('rgba(74, 158, 255')).length; }; const original = view.detectVisual.bind(view); globalThis.__leakSlowPick = true; view.detectVisual = async (...args) => { if (globalThis.__leakSlowPick) await new Promise((resolve) => setTimeout(resolve, 250)); return original(...args); }; globalThis.__leakRestorePick = () => { view.detectVisual = original; }; const box = view.canvasElement.getBoundingClientRect(); const free = []; for (let fy = 0.15; fy <= 0.9; fy += 0.1) for (let fx = 0.05; fx <= 0.95; fx += 0.05) { const x = box.left + box.width * fx; const y = box.top + box.height * fy; if (globalThis.document.elementFromPoint(x, y) === view.canvasElement) free.push({ x, y }); } if (free.length < 2) throw new Error('no free landing area on the canvas'); globalThis.__leakFrom = free[Math.floor(free.length / 3)]; globalThis.__leakTo = free[free.length - 1]; return { rects: globalThis.__leakRectCount(), free: free.length, from: globalThis.__leakFrom }; })()"
+        },
+        {
+            "kind": "dragEval",
+            "from": "globalThis.__leakFrom",
+            "to": "globalThis.__leakTo"
+        },
+        {
+            "kind": "wait",
+            "ms": 800
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const handler = globalThis.__leakView.document.visual.eventHandler; const result = { rects: globalThis.__leakRectCount(), isDown: handler.mouse?.isDown }; globalThis.__leakRestorePick(); if (result.rects !== 0) throw new Error('releasing before the async press left a box-selection rectangle: ' + JSON.stringify(result)); if (result.isDown) throw new Error('the mouse is still down after releasing before the async press: ' + JSON.stringify(result)); return result; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const core = globalThis.Chili3dCore; const view = globalThis.__leakView; const box = view.canvasElement.getBoundingClientRect(); const corners = []; for (const x of [0, 40]) for (const y of [0, 40]) for (const z of [0, 40]) { const p = view.worldToScreen(new core.XYZ(x, y, z)); corners.push({ x: box.left + p.x, y: box.top + p.y }); } globalThis.__leakBoxFrom = { x: Math.min(...corners.map((p) => p.x)) - 8, y: Math.min(...corners.map((p) => p.y)) - 8 }; globalThis.__leakBoxTo = { x: Math.max(...corners.map((p) => p.x)) + 8, y: Math.max(...corners.map((p) => p.y)) + 8 }; return { from: globalThis.__leakBoxFrom, to: globalThis.__leakBoxTo }; })()"
+        },
+        {
+            "kind": "dragEval",
+            "from": "globalThis.__leakBoxFrom",
+            "to": "globalThis.__leakBoxTo"
+        },
+        {
+            "kind": "wait",
+            "ms": 400
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const view = globalThis.__leakView; const handler = view.document.visual.eventHandler; const selected = view.document.selection.getSelectedNodes(); const result = { rects: globalThis.__leakRectCount(), isDown: handler.mouse?.isDown, selected: selected.length, hit: selected.includes(globalThis.__leakTarget), errors: globalThis.__errors }; if (!result.hit) throw new Error('a normal box selection did not select the box: ' + JSON.stringify(result)); if (result.rects !== 0) throw new Error('a box-selection rectangle remains after a normal selection: ' + JSON.stringify(result)); if (result.isDown) throw new Error('the mouse is still down after a normal box selection: ' + JSON.stringify(result)); if (result.errors.length > 0) throw new Error('box selection reported errors: ' + JSON.stringify(result.errors)); return result; })()"
+        }
+    ]
+}

@@ -293,28 +293,15 @@ export class NodeUtils {
     }
 
     static findNodes(parent: INodeLinkedList, predicate?: (value: INode) => boolean) {
-        function findNodesRecursive(
-            result: INode[],
-            node: INode | undefined,
-            predicate?: (value: INode) => boolean,
-        ) {
-            if (!node) return;
-
-            if (!predicate || predicate(node)) {
-                result.push(node);
-            }
-
-            if (NodeUtils.isLinkedListNode(node)) {
-                findNodesRecursive(result, node.firstChild, predicate);
-            }
-
-            if (node.nextSibling) {
-                findNodesRecursive(result, node.nextSibling, predicate);
-            }
-        }
-
         const result: INode[] = [];
-        findNodesRecursive(result, parent.firstChild, predicate);
+        const stack: INode[] = parent.firstChild ? [parent.firstChild] : [];
+        while (stack.length > 0) {
+            const node = stack.pop();
+            if (!node) break;
+            if (!predicate || predicate(node)) result.push(node);
+            if (node.nextSibling) stack.push(node.nextSibling);
+            if (NodeUtils.isLinkedListNode(node) && node.firstChild) stack.push(node.firstChild);
+        }
         return result;
     }
 

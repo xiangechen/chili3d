@@ -1,0 +1,55 @@
+{
+    "//": "View isolation: Ginger's `isolate`/`unisolate` used to throw directly (Three implements them with camera layers). They now show only the given nodes' visuals using per-instance hidden bits, without affecting picking (matching Three's raycaster). The scenario creates two boxes separated horizontally on screen and samples the brightness at both centers: both are visible before isolation; after isolating A, B's center becomes background; after unisolating, B is restored. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const transaction = new core.Transaction(document, 'Ginger 隔离回归'); transaction.start(); const factory = document.application.shapeProvider.factory; const boxA = new core.EditableShapeNode({ document, name: 'A', shape: factory.box(core.Plane.XY, 300, 300, 300) }); const boxB = new core.EditableShapeNode({ document, name: 'B', shape: factory.box(core.Plane.XY, 300, 300, 300) }); boxB.transform = core.Matrix4.fromTranslation(400, 0, 0); document.modelManager.addNode(boxA, boxB); transaction.commit(); globalThis.__isolate = { view, boxA, boxB }; view.cameraController.lookAt(new core.XYZ(900, -1600, 700), new core.XYZ(350, 150, 150), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 300)); const sample = (point) => view.worldToScreen(new core.XYZ(point[0], point[1], point[2])); globalThis.__isolate.points = { a: sample([150, 150, 150]), b: sample([550, 150, 150]) }; globalThis.__isolateProbe = async () => { const current = globalThis.activeView; const restore = current.beginImageCapture(current.width, current.height); try { current.update(); await current.whenReady(); const image = await createImageBitmap(await (await fetch(current.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(current.width, current.height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const data = context.getImageData(0, 0, current.width, current.height).data; const brightness = (point) => { const x = Math.round(point.x); const y = Math.round(point.y); if (x < 0 || y < 0 || x >= current.width || y >= current.height) return -1; let total = 0; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const i = ((y + dy) * current.width + (x + dx)) * 4; total = Math.max(total, Math.max(data[i], data[i + 1], data[i + 2])); } return total; }; return { a: brightness(globalThis.__isolate.points.a), b: brightness(globalThis.__isolate.points.b), size: [current.width, current.height] }; } finally { restore(); } }; const initial = await globalThis.__isolateProbe(); if (initial.a < 30 || initial.b < 30) throw new Error('both boxes should initially be visible: ' + JSON.stringify(initial)); return initial; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "00-before",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const state = globalThis.__isolate; const view = state.view; view.isolate([state.boxA]); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 400)); const probe = await globalThis.__isolateProbe(); const flags = view.document.visual.context.visuals().map((visual) => visual.flags); if (probe.a < 30) throw new Error('A should still be visible after isolating: ' + JSON.stringify({ ...probe, flags })); if (probe.b > 20) throw new Error('B should be hidden after isolating: ' + JSON.stringify({ ...probe, flags })); return { ...probe, flags }; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-after",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const state = globalThis.__isolate; const view = state.view; view.unisolate(); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 400)); const probe = await globalThis.__isolateProbe(); if (probe.b < 30) throw new Error('B should be restored after unisolating: ' + JSON.stringify(probe)); const errors = globalThis.__errors.filter((message) => /Ginger|pick|不支持|does not support|isolate/.test(message)); if (errors.length > 0) throw new Error('isolate reported errors: ' + JSON.stringify(errors)); return { ...probe, errors }; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "02-restored",
+            "settle": false
+        }
+    ]
+}

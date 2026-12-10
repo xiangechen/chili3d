@@ -51,7 +51,7 @@ describe("gripOf", () => {
     const doc = new TestDocument({ application: createMockApplication() });
     const body = new ParametricBodyNode({ document: doc, features: [] });
 
-    test("a face drags out along its own normal, from where the pointer landed", () => {
+    test("a face drags out along its own normal, from where the pointer landed", async () => {
         const at = new XYZ({ x: 1, y: 2, z: 3 });
 
         const grip = gripOf(picked(body, shapeOf(ShapeTypes.face, XYZ.unitZ), at));
@@ -60,7 +60,7 @@ describe("gripOf", () => {
         expect(grip!.direction.dot(XYZ.unitZ)).toBeCloseTo(1, 6);
     });
 
-    test("a curved face answers on the side the pointer landed, not the seam's", () => {
+    test("a curved face answers on the side the pointer landed, not the seam's", async () => {
         // A closed cylinder's (0, 0) parameter is its seam: the normal there can face straight
         // away from the pick. The kernel also hands back the raw D1U×D1V, whose length follows
         // the parametrization (a cylinder of radius r answers a vector of length r), so the
@@ -80,7 +80,7 @@ describe("gripOf", () => {
         expect(grip!.direction.dot(XYZ.unitNY)).toBeCloseTo(1, 6);
     });
 
-    test("a pick off the analytic surface (a mesh point) is projected before it is read", () => {
+    test("a pick off the analytic surface (a mesh point) is projected before it is read", async () => {
         // A viewport pick lands on the tessellation, off the analytic surface by the mesh
         // deflection — past the `parameter` tolerance. The grip must project it first, or it
         // falls back to the seam normal on every curved face.
@@ -106,7 +106,7 @@ describe("gripOf", () => {
         expect(grip!.direction.dot(XYZ.unitNY)).toBeCloseTo(1, 6);
     });
 
-    test("an edge drags out of the material: its two faces' outward normals summed", () => {
+    test("an edge drags out of the material: its two faces' outward normals summed", async () => {
         // An edge has no normal of its own; what it has is the two faces meeting along it.
         const edge = shapeOf(ShapeTypes.edge, XYZ.unitZ);
         const first = shapeOf(ShapeTypes.face, XYZ.unitX, { findSubShapes: () => [edge] });
@@ -125,7 +125,7 @@ describe("gripOf", () => {
         expect(grip!.direction.z).toBeCloseTo(expected.z, 6);
     });
 
-    test("an edge with no two faces to sum, and anything that is neither, has no arrow", () => {
+    test("an edge with no two faces to sum, and anything that is neither, has no arrow", async () => {
         const node = new ParametricBodyNode({ document: doc, features: [] });
         Object.defineProperty(node, "shape", {
             value: Result.ok({ findSubShapes: () => [] }),
@@ -178,7 +178,7 @@ describe("PressPullHandler", () => {
         return { made, settled, target };
     }
 
-    test("a gesture with nothing picked cannot be confirmed — there is nothing to open", () => {
+    test("a gesture with nothing picked cannot be confirmed — there is nothing to open", async () => {
         const { made } = handler(5);
 
         expect((made as any).canConfirm()).toBe(false);
@@ -186,7 +186,7 @@ describe("PressPullHandler", () => {
         expect((made as any).arrowSegment().end.z).toBe(0);
     });
 
-    test("confirming with nothing picked ends the command instead of doing nothing", () => {
+    test("confirming with nothing picked ends the command instead of doing nothing", async () => {
         // The confirm button is shown regardless of the pick, so an inert click on it reads as
         // broken. An empty confirm means "done", the way an empty Enter ends a command.
         const { made } = handler(5);
@@ -196,7 +196,7 @@ describe("PressPullHandler", () => {
         expect(made.controller.result?.status).toBe("cancel");
     });
 
-    test("confirming a real push hands the gesture over", () => {
+    test("confirming a real push hands the gesture over", async () => {
         const { made, target } = handler(4);
         (made as any).picked.push({ shape: target.shape, owner: target.owner });
         (made as any).grip = { origin: XYZ.zero, direction: XYZ.unitZ };
@@ -206,7 +206,7 @@ describe("PressPullHandler", () => {
         expect(made.controller.result?.status).toBe("success");
     });
 
-    test("what the hand moves is reported out, so the panel follows the arrow", () => {
+    test("what the hand moves is reported out, so the panel follows the arrow", async () => {
         const { made, settled } = handler(2);
 
         (made as any).setCurrentValue(-3.5);
@@ -215,7 +215,7 @@ describe("PressPullHandler", () => {
         expect(made.value).toBe(-3.5);
     });
 
-    test("the shaft leaves the grip point by the value, and turns around past zero", () => {
+    test("the shaft leaves the grip point by the value, and turns around past zero", async () => {
         const { made } = handler(4);
         (made as any).picked.push({ shape: shapeOf(ShapeTypes.face, XYZ.unitZ), owner: { node: body } });
         (made as any).grip = { origin: XYZ.zero, direction: XYZ.unitZ };
@@ -233,7 +233,7 @@ describe("PressPullHandler", () => {
         expect((made as any).canConfirm()).toBe(true);
     });
 
-    test("the grip it stands on is published as a plane, so the command can read the direction", () => {
+    test("the grip it stands on is published as a plane, so the command can read the direction", async () => {
         const { made } = handler(2);
         const origin = new XYZ({ x: 1, y: 2, z: 3 });
         (made as any).grip = { origin, direction: XYZ.unitZ };
@@ -247,11 +247,11 @@ describe("PressPullHandler", () => {
         expect(plane!.xvec.dot(XYZ.unitZ)).toBeCloseTo(0, 6);
     });
 
-    test("no pick yet means no plane to hand over", () => {
+    test("no pick yet means no plane to hand over", async () => {
         expect(handler(2).made.gripPlane).toBeUndefined();
     });
 
-    test("a pick of another kind, or on another body, is refused", () => {
+    test("a pick of another kind, or on another body, is refused", async () => {
         // One distance has one meaning: on a face it is how far it moves, on an edge whether it is
         // rounded or chamfered. A body is one, too — the command that opens works on one.
         const { made, target } = handler(2);
@@ -267,7 +267,7 @@ describe("PressPullHandler", () => {
         ).toBe(false);
     });
 
-    test("the body being changed is ghosted while the preview is up, and put back after", () => {
+    test("the body being changed is ghosted while the preview is up, and put back after", async () => {
         // The preview IS that body moved: drawn together over the very faces the user is looking
         // at, the two overlap and it reads as a ghost over the geometry it replaces.
         const previous = doc.visual;
@@ -295,7 +295,7 @@ describe("PressPullHandler", () => {
         }
     });
 
-    test("only a sketch's profiles are detectable, never its edges", () => {
+    test("only a sketch's profiles are detectable, never its edges", async () => {
         // A sketch's edges are the lines the profile is drawn with. Pushing one has no meaning —
         // the edge branch would open a Fillet on a sketch line — so the pointer never takes one.
         const { made } = handler(2);
@@ -315,10 +315,10 @@ describe("PressPullHandler", () => {
         const profile = picked(shapeOf(ShapeTypes.face, XYZ.unitZ));
         const view = { detectShapes: () => [line, profile] } as any;
 
-        expect((made as any).detect(view, { offsetX: 0, offsetY: 0 })).toBe(profile);
+        expect(await (made as any).detect(view, { offsetX: 0, offsetY: 0 })).toBe(profile);
     });
 
-    test("a sketch lying on a solid face is taken before the face it is drawn on", () => {
+    test("a sketch lying on a solid face is taken before the face it is drawn on", async () => {
         // Coplanar, so the raycast hits both and their order flips with the pointer. The sketch
         // is what the user put there, so a pick that takes the first entry must take it.
         const { made } = handler(2);
@@ -343,10 +343,10 @@ describe("PressPullHandler", () => {
         };
         const view = { detectShapes: () => [solidFace, sketchFace] } as any;
 
-        expect((made as any).detect(view, { offsetX: 0, offsetY: 0 })).toBe(sketchFace);
+        expect(await (made as any).detect(view, { offsetX: 0, offsetY: 0 })).toBe(sketchFace);
     });
 
-    test("an empty pick admits anything", () => {
+    test("an empty pick admits anything", async () => {
         const { made } = handler(2);
 
         expect(

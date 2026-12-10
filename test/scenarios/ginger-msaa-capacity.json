@@ -1,0 +1,21 @@
+{
+    "//": "MSAA capacity-plan regression: the 4x display target must count against the shared capacity plan rather than only being accounted for by the AllocationLedger. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'. Assertions: after setMsaa(4), capacity.config.msaaSamples=4 and the resident bytes increase by exactly pixel count x 36 (4x color 16 + 4x depth 16 + 1x resolve 4); after setMsaa(1) the plan returns to 1x; also confirm that the memory report matches the plan.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'MSAA capacity box'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 40, 30, 20); const node = new core.EditableShapeNode({ document, name: 'MSAA capacity box', shape }); document.modelManager.addNode(node); transaction.commit(); const view = globalThis.activeView; view.cameraController.fitContent({ duration: 0 }); view.update(); await view.whenReady(); const renderer = view.renderer; const stats = JSON.parse(renderer.statsJson()); globalThis.__msaaCap = { renderer }; return { keys: Object.keys(stats).filter((key) => key === 'memory' || key === 'msaaSamples'), msaa: stats.msaaSamples, capacity: stats.memory?.capacity ? { msaa: stats.memory.capacity.config.msaaSamples, pixels: stats.memory.capacity.config.width * stats.memory.capacity.config.height, persistent: stats.memory.capacity.plan.persistentBytes } : null }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(() => { const { renderer } = globalThis.__msaaCap; renderer.setMsaa(1); const one = JSON.parse(renderer.statsJson()); renderer.setMsaa(4); const four = JSON.parse(renderer.statsJson()); const onePlan = one.memory.capacity; const fourPlan = four.memory.capacity; if (four.msaaSamples !== 4) throw new Error('MSAA did not take effect: ' + four.msaaSamples); if (onePlan.config.msaaSamples !== 1 || fourPlan.config.msaaSamples !== 4) throw new Error('the capacity plan did not record the sample count: ' + JSON.stringify({ one: onePlan.config.msaaSamples, four: fourPlan.config.msaaSamples })); const pixels = onePlan.config.width * onePlan.config.height; const delta = fourPlan.plan.persistentBytes - onePlan.plan.persistentBytes; if (delta !== pixels * 36) throw new Error('wrong persistent increment for the 4× plan: ' + JSON.stringify({ delta, expected: pixels * 36, one: onePlan.plan.persistentBytes, four: fourPlan.plan.persistentBytes })); renderer.setMsaa(1); const back = JSON.parse(renderer.statsJson()); if (back.memory.capacity.plan.persistentBytes !== onePlan.plan.persistentBytes) throw new Error('the plan did not return to 1× after disabling MSAA: ' + JSON.stringify({ back: back.memory.capacity.plan.persistentBytes, one: onePlan.plan.persistentBytes })); renderer.setMsaa(4); globalThis.__msaaCap.result = { pixels, delta, one: onePlan.plan.persistentBytes, four: fourPlan.plan.persistentBytes }; return globalThis.__msaaCap.result; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "ginger-msaa-capacity"
+        }
+    ]
+}

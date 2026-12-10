@@ -35,13 +35,14 @@ export abstract class ShapeSelectionHandler extends SelectionHandler {
         super(document, multiMode, controller);
     }
 
-    private getDetecteds(view: IView, event: PointerEvent) {
+    private async getDetecteds(view: IView, event: PointerEvent) {
+        const revision = this.detectionRevision;
         if (
             this.rect &&
             Math.abs(this.mouse.x - event.offsetX) > 3 &&
             Math.abs(this.mouse.y - event.offsetY) > 3
         ) {
-            return view.detectShapesRect(
+            return await view.detectShapesRect(
                 this.shapeType,
                 this.mouse.x,
                 this.mouse.y,
@@ -51,21 +52,23 @@ export abstract class ShapeSelectionHandler extends SelectionHandler {
                 this.nodeFilter,
             );
         }
-        const detecteds = view.detectShapes(
+        const detecteds = await view.detectShapes(
             this.shapeType,
             event.offsetX,
             event.offsetY,
             this.shapefilter,
             this.nodeFilter,
         );
+        if (revision !== this.detectionRevision) return [];
         this._detectAtMouse = this.sortDetected?.(detecteds) ?? detecteds;
         const detected = this.getDetecting();
         return detected ? [detected] : [];
     }
 
-    override pointerMove(view: IView, event: PointerEvent): void {
-        super.pointerMove(view, event);
+    override pointerMove(view: IView, event: PointerEvent): void | Promise<void> {
+        const task = super.pointerMove(view, event);
         this._lockDetected = undefined;
+        return task;
     }
 
     /** The pointer left the viewport: nothing is aimed at any more. */
@@ -74,8 +77,10 @@ export abstract class ShapeSelectionHandler extends SelectionHandler {
         this.onDetect?.(undefined);
     }
 
-    protected override setHighlight(view: IView, event: PointerEvent) {
-        const detecteds = this.getDetecteds(view, event);
+    protected override async setHighlight(view: IView, event: PointerEvent) {
+        const revision = this.detectionRevision;
+        const detecteds = await this.getDetecteds(view, event);
+        if (revision !== this.detectionRevision) return;
         this.highlightDetecteds(view, detecteds);
     }
 

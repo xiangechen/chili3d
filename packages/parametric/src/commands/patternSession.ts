@@ -448,11 +448,11 @@ export class PatternPreviewHandler extends AxisDragHandler implements PatternPan
         super.pointerDown(view, event);
     }
 
-    override pointerUp(view: IView, event: PointerEvent): void {
+    override async pointerUp(view: IView, event: PointerEvent): Promise<void> {
         // The base ignores a non-left release too; forgetting the gesture here would leave it
         // dragging with no arrow, and the next move would pour the value into direction 1.
         if (event.pointerType === "mouse" && event.button !== 0) return;
-        super.pointerUp(view, event);
+        await super.pointerUp(view, event);
         // A click that only opened the click-move gesture leaves its arrow held for the next click.
         if (!this.awaitingClick) this.forgetGesture();
         // The pointer is still where it let go: re-arm the hover it left behind (the drag

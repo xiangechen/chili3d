@@ -1,0 +1,123 @@
+{
+    "//": "The original model should be a semi-transparent ghost in the shell command: the command's first step selects the solid with `selectedState: VisualStates.faceTransparent` (solid type, no local indexes), and Three swaps all of the object's facets for a 10% material; Ginger's highlighter used to translate it into a ghost only for ShapeTypeUtils.isWhole (shape/compound/compoundSolid), so the solid type was treated as a selection highlight, leaving the original solid opaque and hiding the shell preview. The scenario uses the real command: create a 300 box, run modify.shell, click the solid, and assert the visual enters ghost, surface instances carry the hidden bit, and edges remain; then click an opening face and assert the ghost is still there while the opening face is being picked; take a screenshot; Esc restores it. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, '抽壳 ghost 盒体'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '抽壳盒体', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 300, 300, 300) }); document.modelManager.addNode(node); transaction.commit(); globalThis.__shellNode = node; view.cameraController.lookAt(new core.XYZ(700, -700, 520), new core.XYZ(150, 150, 150), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); const rect = view.dom.getBoundingClientRect(); const solid = view.worldToScreen(new core.XYZ(150, 0, 150)); const face = view.worldToScreen(new core.XYZ(150, 150, 300)); globalThis.__shellSolidClick = { x: rect.left + solid.x, y: rect.top + solid.y }; globalThis.__shellFaceClick = { x: rect.left + face.x, y: rect.top + face.y }; return { solid: globalThis.__shellSolidClick, face: globalThis.__shellFaceClick }; })()"
+        },
+        {
+            "kind": "runCommand",
+            "name": "modify.shell",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 400,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__shellSolidClick",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const view = globalThis.__shellView = globalThis.activeView; const visual = view.document.visual.context.getVisual(globalThis.__shellNode); const failure = { ghost: visual.ghostFaces, surfaceFlags: visual.surfaceFlags, lineFlags: visual.flags, handler: view.document.visual.eventHandler?.constructor?.name, selected: view.document.selection.getSelectedShapes().length, errors: globalThis.__errors }; if (!failure.ghost) throw new Error('clicking the solid did not make the original model ghost (semi-transparent): ' + JSON.stringify(failure)); if ((failure.surfaceFlags & 128) !== 128) throw new Error('the surface instance did not yield: ' + JSON.stringify(failure)); if ((failure.lineFlags & 128) !== 0) throw new Error('the edge instance should not be hidden: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-solid-picked",
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__shellFaceClick",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 600,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const view = globalThis.activeView; const visual = view.document.visual.context.getVisual(globalThis.__shellNode); const failure = { ghost: visual.ghostFaces, surfaceFlags: visual.surfaceFlags, handler: view.document.visual.eventHandler?.constructor?.name, selected: view.document.selection.getSelectedShapes().length, errors: globalThis.__errors }; if (!failure.ghost) throw new Error('the original model is no longer semi-transparent while picking the opening face: ' + JSON.stringify(failure)); if (failure.selected === 0) throw new Error('the opening face was not selected: ' + JSON.stringify(failure)); if (failure.errors.length > 0) throw new Error('shelling reported errors: ' + JSON.stringify(failure.errors)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "02-face-picked",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const rect = view.dom.getBoundingClientRect(); const p = view.worldToScreen(new core.XYZ(150, 0, 80)); globalThis.__shellHover = { x: rect.left + p.x, y: rect.top + p.y }; const renderer = view.renderer; globalThis.__shellCalls = []; const original = renderer.setCadSelections.bind(renderer); renderer.setCadSelections = (json) => { globalThis.__shellCalls.push(json); return original(json); }; view.document.visual.highlighter.applied = undefined; return globalThis.__shellHover; })()"
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__shellHover",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const view = globalThis.activeView; const calls = globalThis.__shellCalls; const last = calls.at(-1); const faces = last ? JSON.parse(last).map((entry) => entry.faceId).filter((id) => id !== undefined) : []; const failure = { calls: calls.length, faces, errors: globalThis.__errors }; if (faces.length < 2) throw new Error('hovered/selected faces on the ghost were not both sent as the selection: ' + JSON.stringify(failure)); if (new Set(faces).size < 2) throw new Error('the hovered face was not included in the selection dispatch: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "03-hover-side",
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 400,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const view = globalThis.activeView; const visual = view.document.visual.context.getVisual(globalThis.__shellNode); const failure = { ghost: visual.ghostFaces, surfaceFlags: visual.surfaceFlags, errors: globalThis.__errors }; if (failure.ghost || (failure.surfaceFlags & 128) !== 0) throw new Error('the original model was not restored after leaving the shell command: ' + JSON.stringify(failure)); return failure; })()"
+        }
+    ]
+}

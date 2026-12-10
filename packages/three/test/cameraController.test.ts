@@ -275,10 +275,10 @@ describe("CameraController — zoom", () => {
 // ============================================================================
 
 describe("CameraController — startRotate", () => {
-    test("startRotate with no selection and no detected shape sets no rotate center", () => {
+    test("startRotate with no selection and no detected shape sets no rotate center", async () => {
         const view = createFakeView();
         const cc = new CameraController(view);
-        cc.startRotate(400, 300);
+        await cc.startRotate(400, 300);
         expect((cc as any)._rotateCenter).toBeUndefined();
 
         // Without a rotate center, rotate orbits the target and keeps it fixed
@@ -288,7 +288,7 @@ describe("CameraController — startRotate", () => {
         expect(cc.target.z).toBeCloseTo(0);
     });
 
-    test("selected geometry ignores invalid children when choosing the rotate center", () => {
+    test("selected geometry ignores invalid children when choosing the rotate center", async () => {
         const shape = new Object3D();
         const validGeometry = new BufferGeometry();
         validGeometry.setAttribute(
@@ -311,21 +311,21 @@ describe("CameraController — startRotate", () => {
         } as unknown as IDocument;
         const cc = new CameraController(createFakeView({ document }));
 
-        cc.startRotate(0, 0);
+        await cc.startRotate(0, 0);
         expect((cc as any)._rotateCenter.toArray()).toEqual([15, 15, 15]);
         cc.rotate(20, 10);
         expect([...cc.cameraPosition.toArray(), ...cc.target.toArray()].every(Number.isFinite)).toBe(true);
     });
 
-    test("detected geometry without a valid box leaves the camera finite", () => {
+    test("detected geometry without a valid box leaves the camera finite", async () => {
         const visual = new ThreeMeshObject(createThreeMockVisualContext(), createTestMeshNode());
         const geometry = (visual.mesh as Mesh).geometry;
         geometry.boundingBox!.min.set(Number.NaN, Number.NaN, Number.NaN);
         geometry.boundingBox!.max.set(Number.NaN, Number.NaN, Number.NaN);
-        const view = createFakeView({ detectVisual: () => [visual] });
+        const view = createFakeView({ detectVisual: async () => [visual] });
         const cc = new CameraController(view);
 
-        cc.startRotate(0, 0);
+        await cc.startRotate(0, 0);
         expect((cc as any)._rotateCenter).toBeUndefined();
         cc.rotate(20, 10);
         expect([...cc.cameraPosition.toArray(), ...cc.target.toArray()].every(Number.isFinite)).toBe(true);

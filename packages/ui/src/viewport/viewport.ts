@@ -12,6 +12,7 @@ import {
     type IView,
     isCancelableCommand,
     Localize,
+    Logger,
     PubSub,
     Result,
     type ViewMode,
@@ -362,11 +363,23 @@ export class Viewport extends HTMLElement {
         eventName: Exclude<keyof IEventHandler, "isEnabled" | "dispose">,
         event: PointerEvent | WheelEvent,
     ) => {
-        if (this.view.document.visual.eventHandler.isEnabled)
-            this.view.document.visual.eventHandler[eventName]?.(this.view, event as any);
-        if (this.view.document.visual.viewHandler.isEnabled)
-            this.view.document.visual.viewHandler[eventName]?.(this.view, event as any);
+        const visual = this.view.document.visual;
+        if (visual.eventHandler.isEnabled) {
+            this.reportEventError(eventName, visual.eventHandler[eventName]?.(this.view, event as any));
+        }
+        if (visual.viewHandler.isEnabled) {
+            this.reportEventError(eventName, visual.viewHandler[eventName]?.(this.view, event as any));
+        }
     };
+
+    /// Event handlers may be async (picking waits a frame for rendering). The browser
+    /// discards the Promise returned by a listener; if it is not caught here, an async
+    /// failure leaves only an unhandled rejection.
+    private reportEventError(eventName: string, result: unknown): void {
+        if (result instanceof Promise) {
+            result.catch((error) => Logger.error(`Async event handling failed: ${eventName}`, error));
+        }
+    }
 
     private readonly pointerMove = (event: PointerEvent) => {
         if (this._flyout) {
@@ -413,12 +426,16 @@ export class Viewport extends HTMLElement {
      * viewport in the first place.
      */
     private readonly doubleClick = (event: MouseEvent) => {
+        this.reportEventError("doubleClick", this.handleDoubleClick(event));
+    };
+
+    private readonly handleDoubleClick = async (event: MouseEvent) => {
         const handler = this.view.document.visual.eventHandler;
         if (handler.isEnabled && handler.doubleClick !== undefined) {
             handler.doubleClick(this.view, event);
             return;
         }
-        const detected = this.view.detectVisual(event.offsetX, event.offsetY);
+        const detected = await this.view.detectVisual(event.offsetX, event.offsetY);
         const node = detected.length ? this.view.document.visual.context.getNode(detected[0]) : undefined;
         if (node === undefined) return;
         PubSub.default.pub("nodeDoubleClicked", node);

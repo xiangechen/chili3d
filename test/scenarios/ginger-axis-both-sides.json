@@ -1,0 +1,101 @@
+{
+    "//": "Direction of the polar-tracking dashed line: TrackingSnap used to draw a one-way segment 1e10 world units long from the reference point along the cursor direction. The dash phase is computed from world distance, and at that length f32 has errors of hundreds of units near the reference point (the dash period is only 60), so for some directions the whole visible portion fell into a blank phase; moreover such a long segment always has one end beyond the camera plane, and the old line shader discarded the whole line. It is now still one-way but the length is derived from viewport pixels (the start remains the reference point, matching Three), and the engine gained the same near-plane clipping as Three's LineMaterial. Assertions: when the cursor is on the positive side of the axis, the positive side of the reference point (90-250 px sampling, points outside the viewport are skipped) shows a green dashed line (coverage 25%-95%) and the opposite side does not; move the cursor to the opposite side and sample again, and the two sides swap. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, '极轴方向回归 box'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '极轴方向回归 box', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 300, 300, 300) }); document.modelManager.addNode(node); transaction.commit(); view.cameraController.fitContent({ duration: 0 }); view.update(); await view.whenReady(); const rect = view.dom.getBoundingClientRect(); const center = view.worldToScreen(new core.XYZ(150, 300, 150)); globalThis.__axisFirst = { x: rect.left + center.x, y: rect.top + center.y }; return { first: globalThis.__axisFirst, size: [view.width, view.height] }; })()",
+            "settle": false
+        },
+        {
+            "kind": "runCommand",
+            "name": "create.line",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__axisFirst",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 400,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const handler = view.document.visual.eventHandler; const p = handler.data?.refPoint?.() ?? handler.snaped?.point; if (!p) throw new Error('the first point was not picked: handler=' + handler?.constructor?.name); const XYZ = core.XYZ; const s0 = view.worldToScreen(p); const s1 = view.worldToScreen(new XYZ({ x: p.x + 1, y: p.y, z: p.z })); let dx = s1.x - s0.x; let dy = s1.y - s0.y; const len = Math.hypot(dx, dy); if (!len) throw new Error('the X axis degenerates on screen'); dx /= len; dy /= len; const rect = view.dom.getBoundingClientRect(); globalThis.__axisMove = { plus: { x: rect.left + s0.x + dx * 150, y: rect.top + s0.y + dy * 150 }, minus: { x: rect.left + s0.x - dx * 150, y: rect.top + s0.y - dy * 150 } }; globalThis.__axisProbe = async () => { const view2 = globalThis.activeView; const handler2 = view2.document.visual.eventHandler; const type = handler2?.snaped?.type; if (type !== 'trace') throw new Error('polar tracking did not take effect: ' + type); const p2 = handler2.data?.refPoint?.() ?? handler2.snaped?.point; const core2 = globalThis.Chili3dCore; const restore = view2.beginImageCapture(view2.width, view2.height); try { view2.update(); await view2.whenReady(); const image = await createImageBitmap(await (await fetch(view2.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(view2.width, view2.height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const data = context.getImageData(0, 0, view2.width, view2.height).data; const width = view2.width; const height = view2.height; const isGreen = (x, y) => { if (x < 0 || y < 0 || x >= width || y >= height) return false; const i = (y * width + x) * 4; const r = data[i]; const g = data[i + 1]; const b = data[i + 2]; return g > 140 && g - Math.max(r, b) > 40; }; const ref = view2.cameraController.worldToScreen(p2, width, height); const along = view2.cameraController.worldToScreen(new core2.XYZ({ x: p2.x + 1, y: p2.y, z: p2.z }), width, height); let ax = along.x - ref.x; let ay = along.y - ref.y; const length = Math.hypot(ax, ay); ax /= length; ay /= length; const band = (x, y) => isGreen(x, y) || isGreen(Math.round(x - ay), Math.round(y + ax)) || isGreen(Math.round(x + ay), Math.round(y - ax)); const scan = (sign) => { let hits = 0; let total = 0; for (let k = 90; k <= 250; k += 2) { const x = Math.round(ref.x + ax * k * sign); const y = Math.round(ref.y + ay * k * sign); if (x < 0 || y < 0 || x >= width || y >= height) continue; total++; if (band(x, y)) hits++; } return { hits, total, fraction: total ? hits / total : 0 }; }; return { type, ref: [ref.x, ref.y], plus: scan(1), minus: scan(-1) }; } finally { restore(); } }; return { point: [p.x, p.y, p.z], dir: [dx, dy], move: globalThis.__axisMove }; })()"
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__axisMove.plus",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 700,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const sample = await globalThis.__axisProbe(); const errors = globalThis.__errors.filter((message) => /Ginger|pick|不支持|does not support/.test(message)); const failure = { ...sample, errors }; if (errors.length > 0) throw new Error('forward tracking reported errors: ' + JSON.stringify(failure)); if (sample.plus.total < 20) throw new Error('too few on-screen samples on the forward side: ' + JSON.stringify(failure)); if (sample.plus.fraction < 0.25) throw new Error('the forward side has no dashed line: ' + JSON.stringify(failure)); if (sample.plus.fraction > 0.95) throw new Error('the forward side looks solid rather than dashed: ' + JSON.stringify(failure)); if (sample.minus.fraction > 0.05) throw new Error('the reverse side should not have a tracking dashed line: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-plus-side",
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__axisMove.minus",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 700,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const sample = await globalThis.__axisProbe(); const failure = sample; if (sample.minus.total < 20) throw new Error('too few on-screen samples on the reverse side: ' + JSON.stringify(failure)); if (sample.minus.fraction < 0.25) throw new Error('the reverse side has no dashed line: ' + JSON.stringify(failure)); if (sample.minus.fraction > 0.95) throw new Error('the reverse side looks solid rather than dashed: ' + JSON.stringify(failure)); if (sample.plus.fraction > 0.05) throw new Error('the forward side should not have a tracking dashed line: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "02-minus-side",
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        }
+    ]
+}

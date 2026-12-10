@@ -467,7 +467,7 @@ export class ThreeView extends Observable implements IView {
         return element;
     }
 
-    toImage(options?: ToImageOptions): string {
+    async toImage(options?: ToImageOptions): Promise<string> {
         const { width, height } = options ?? {};
         if (width === undefined || height === undefined) {
             this.syncCameraDependentState();
@@ -711,7 +711,7 @@ export class ThreeView extends Observable implements IView {
         this._isolatedNodes = undefined;
     }
 
-    detectVisual(x: number, y: number, nodeFilter?: INodeFilter): IVisualObject[] {
+    async detectVisual(x: number, y: number, nodeFilter?: INodeFilter): Promise<IVisualObject[]> {
         const visual: IVisualObject[] = [];
         const detecteds = this.findIntersectedNodes(x, y);
         for (const detected of detecteds) {
@@ -733,13 +733,13 @@ export class ThreeView extends Observable implements IView {
         return visual;
     }
 
-    detectVisualRect(
+    async detectVisualRect(
         mx1: number,
         my1: number,
         mx2: number,
         my2: number,
         nodeFilter?: INodeFilter,
-    ): IVisualObject[] {
+    ): Promise<IVisualObject[]> {
         const candidates = this.sectionPlanes.length
             ? this.detectVisualsInRect(
                   Math.min(mx1, mx2),
@@ -855,7 +855,7 @@ export class ThreeView extends Observable implements IView {
         return selectionBox;
     }
 
-    detectShapesRect(
+    async detectShapesRect(
         shapeType: ShapeType,
         mx1: number,
         my1: number,
@@ -863,7 +863,7 @@ export class ThreeView extends Observable implements IView {
         my2: number,
         shapeFilter?: IShapeFilter,
         nodeFilter?: INodeFilter,
-    ): VisualShapeData[] {
+    ): Promise<VisualShapeData[]> {
         const minX = Math.min(mx1, mx2);
         const maxX = Math.max(mx1, mx2);
         const minY = Math.min(my1, my2);
@@ -1160,14 +1160,14 @@ export class ThreeView extends Observable implements IView {
         return x <= maxX && x >= minX && y <= maxY && y >= minY;
     }
 
-    detectShapes(
+    async detectShapes(
         shapeType: ShapeType,
         mx: number,
         my: number,
         shapeFilter?: IShapeFilter,
         nodeFilter?: INodeFilter,
         includeHiddenVisuals = false,
-    ): VisualShapeData[] {
+    ): Promise<VisualShapeData[]> {
         const intersections = this.findIntersectedShapes(shapeType, mx, my, includeHiddenVisuals);
         // A vertex pick asks for the vertex ITSELF, wherever it lives: vertex is otherwise
         // "whole" (a point node picked as one shape), but here the sub-shape is the answer.

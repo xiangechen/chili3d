@@ -1,0 +1,55 @@
+{
+    "//": "Per-face materials: `GeometryNode.faceMaterialPair` / `materialId: string[]` used to be rejected wholesale by the adapter (the engine has a single material per instance); they are now folded via `FaceMeshData.groups` into a per-triangle palette index written into the GCAD face record (the former reserved field = material count) and the geometry table (the material table immediately follows the FaceId table), and the vertex shader selects the material per triangle. The scenario paints the box's top face with a red material and asserts the top-face center pixel is red while the front face is still the default gray; clearing faceMaterialPair then restores the top face to gray. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const transaction = new core.Transaction(document, 'Ginger 逐面材质回归'); transaction.start(); const factory = document.application.shapeProvider.factory; const box = new core.EditableShapeNode({ document, name: 'box', shape: factory.box(core.Plane.XY, 200, 200, 200) }); document.modelManager.addNode(box); transaction.commit(); const red = new core.Material({ document, id: 'face-red', name: 'face-red', color: 0xff0000 }); document.modelManager.materials.push(red); const faces = box.mesh.faces; if (!faces) throw new Error('missing face mesh'); let top = -1; let topZ = -Infinity; faces.range.forEach((range, index) => { let sum = 0; let count = 0; for (let at = range.start; at < range.start + range.count; at++) { const vertex = faces.index[at]; sum += faces.position[vertex * 3 + 2] ?? 0; count++; } const z = sum / Math.max(count, 1); if (z > topZ) { topZ = z; top = index; } }); globalThis.__faceMaterial = { view, box, red, top }; globalThis.__faceMaterial.sample = (point) => view.worldToScreen(new core.XYZ(point[0], point[1], point[2])); view.cameraController.lookAt(new core.XYZ(920, -1500, 1100), new core.XYZ(100, 100, 100), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 300)); globalThis.__faceMaterialProbe = async () => { const current = globalThis.activeView; const restore = current.beginImageCapture(current.width, current.height); try { current.update(); await current.whenReady(); const image = await createImageBitmap(await (await fetch(current.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(current.width, current.height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const data = context.getImageData(0, 0, current.width, current.height).data; const at = (point) => { const x = Math.round(point.x); const y = Math.round(point.y); let best = [0, 0, 0]; let total = -1; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const index = ((y + dy) * current.width + (x + dx)) * 4; const value = [data[index], data[index + 1], data[index + 2]]; const sum = value[0] + value[1] + value[2]; if (sum > total) { total = sum; best = value; } } return best; }; return { top: at(globalThis.__faceMaterial.sample([100, 100, 200])), front: at(globalThis.__faceMaterial.sample([100, 0, 100])), groups: globalThis.__faceMaterial.box.mesh.faces.groups.length, size: [current.width, current.height] }; } finally { restore(); } }; return globalThis.__faceMaterialProbe(); })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "00-default",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const state = globalThis.__faceMaterial; const core = globalThis.Chili3dCore; const view = state.view; const base = state.box.materialId; state.box.materialId = [base, state.red.id]; state.box.faceMaterialPair = [new core.FaceMaterialPair({ faceIndex: state.top, materialIndex: 1 })]; view.document.visual.context.redrawNode([state.box]); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 500)); const probe = await globalThis.__faceMaterialProbe(); const detail = JSON.stringify(probe); if (probe.groups < 2) throw new Error('painting the top face should produce multiple material groups: ' + detail); if (!(probe.top[0] > probe.top[1] + 40 && probe.top[0] > probe.top[2] + 40)) throw new Error('the top face should show the red material: ' + detail); if (Math.abs(probe.front[0] - probe.front[1]) > 24 || Math.abs(probe.front[1] - probe.front[2]) > 24) throw new Error('the unpainted front face should stay the default grey: ' + detail); const errors = globalThis.__errors.filter((message) => /Ginger|材质|material/i.test(message)); if (errors.length > 0) throw new Error('per-face materials reported errors: ' + detail + JSON.stringify(errors)); return probe; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-painted",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const state = globalThis.__faceMaterial; const core = globalThis.Chili3dCore; const view = state.view; state.box.faceMaterialPair = []; view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 500)); const probe = await globalThis.__faceMaterialProbe(); const detail = JSON.stringify(probe); if (probe.top[0] > probe.top[1] + 40) throw new Error('clearing per-face materials should restore the top face to the default grey: ' + detail); return probe; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "02-restored",
+            "settle": false
+        }
+    ]
+}

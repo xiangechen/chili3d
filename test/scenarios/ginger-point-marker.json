@@ -1,0 +1,34 @@
+{
+    "//": "Shape of the vertex marker: Three draws VertexMeshData as screen-space points (PointsMaterial), and the Ginger adapter used to expand it into two world-space segments that looked like a cross. It is now a screen-space point primitive too: points travel in the transient binary buffer as xyz plus a physical-pixel diameter, the vertex shader expands each one into a camera-facing quad, and the fragment shader resolves an anti-aliased circle, so its outline is circular from any view and its on-screen size does not depend on world scale. Assertions: after showing an 8 px red vertex marker on the box's top face, the red pixels in the offscreen sampling window form a near-circular blob - fill ratio near pi/4 (a cross is only about 1/3), the four corners of the bounding box are uncolored (a square marker would color them), and width and height are similar and within a reasonable range; the transient summary returned by setTransientScene also counts one point, proving the pointRuns path. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, '圆点标记回归'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '台面', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 40, 40, 10) }); document.modelManager.addNode(node); transaction.commit(); view.cameraController.lookAt(new core.XYZ(20, 20, 200), new core.XYZ(20, 20, 0), new core.XYZ(0, 1, 0)); view.update(); await view.whenReady(); const rect = view.dom.getBoundingClientRect(); return { rect: [rect.left, rect.top, rect.width, rect.height] }; })()",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const point = new core.XYZ(20, 20, 10); const renderer = view.renderer; const upload = renderer.setTransientScene.bind(renderer); let transientSummary; renderer.setTransientScene = (...args) => { const result = upload(...args); transientSummary = result; return result; }; document.visual.context.displayMesh([core.MeshDataUtils.createVertexMesh(point, 8, 0xff0000)], { onTop: true }); view.update(); await view.whenReady(); if (!transientSummary) throw new Error('the transient layer was never uploaded'); const summary = JSON.parse(transientSummary); if (summary.points !== 1) throw new Error('the transient summary did not count the marker point: ' + transientSummary); const restore = view.beginImageCapture(400, 400); try { view.update(); await view.whenReady(); const image = await createImageBitmap(await (await fetch(view.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(400, 400); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const screen = view.cameraController.worldToScreen(point, 400, 400); const px = Math.round(screen.x); const py = Math.round(screen.y); const size = 25; const left = px - (size - 1) / 2; const top = py - (size - 1) / 2; const data = context.getImageData(left, top, size, size).data; const isRed = (x, y) => x >= 0 && y >= 0 && x < size && y < size && data[(y * size + x) * 4] > 100 && data[(y * size + x) * 4 + 1] < 80 && data[(y * size + x) * 4 + 2] < 80; const red = []; for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (isRed(x, y)) red.push([x, y]); const failure = { px, py, size, red: red.length, summary: JSON.parse(transientSummary) }; if (red.length === 0) throw new Error('the vertex marker drew no red pixels: ' + JSON.stringify(failure)); const xs = red.map((pixel) => pixel[0]); const ys = red.map((pixel) => pixel[1]); const width = Math.max(...xs) - Math.min(...xs) + 1; const height = Math.max(...ys) - Math.min(...ys) + 1; const fill = red.length / (width * height); const cx = Math.round((Math.min(...xs) + Math.max(...xs)) / 2); const cy = Math.round((Math.min(...ys) + Math.max(...ys)) / 2); const hx = Math.floor(width / 2); const hy = Math.floor(height / 2); const corners = [isRed(cx - hx, cy - hy), isRed(cx + hx, cy - hy), isRed(cx - hx, cy + hy), isRed(cx + hx, cy + hy)]; Object.assign(failure, { width, height, fill, corners }); if (width < 4 || width > 16 || height < 4 || height > 16) throw new Error('unreasonable marker size: ' + JSON.stringify(failure)); if (Math.abs(width - height) > 3) throw new Error('the marker is not roughly circular (width and height differ too much): ' + JSON.stringify(failure)); if (fill <= 0.5) throw new Error('the marker fill ratio is too low; it looks more like a cross than a dot: ' + JSON.stringify(failure)); if (corners.some(Boolean)) throw new Error('the marker bounding box is colored at its corners; it looks more like a square than a dot: ' + JSON.stringify(failure)); const errors = globalThis.__errors.filter((message) => /Ginger|pick|不支持|does not support/.test(message)); if (errors.length > 0) throw new Error('showing the marker reported errors: ' + JSON.stringify({ ...failure, errors })); return failure; } finally { restore(); } })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-round-point",
+            "settle": false
+        }
+    ]
+}

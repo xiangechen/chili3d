@@ -120,6 +120,14 @@ describe("node utils", () => {
             expect(specialNodes).toContain(child4);
         });
 
+        test("NodeUtils findNodes handles wide siblings in document order", () => {
+            const parentNode = new FolderNode({ document: doc, name: "parent" });
+            const nodes = Array.from({ length: 12000 }, (_, index) => newNode(`child-${index}`));
+            parentNode.add(...nodes);
+
+            expect(NodeUtils.findNodes(parentNode)).toEqual(nodes);
+        });
+
         test("NodeUtils children yields descendants in document order", () => {
             const root = new FolderNode({ document: doc, name: "root" });
             const child1 = newNode("child1");

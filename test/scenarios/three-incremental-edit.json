@@ -1,0 +1,32 @@
+{
+    "//": "Three-backend parity for the incremental-edit flow: a source box, a target box and a `BodyInstanceNode`. Asserts a Shape revision, a retarget and an added shared instance all stay pickable, and records per-operation timings, draw calls, triangles, renderer memory. Run with CHILI3D_URL='http://127.0.0.1:8080/?renderer=three'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'Three incremental edit'); transaction.start(); const factory = document.application.shapeProvider.factory; const source = new core.EditableShapeNode({ document, name: 'incremental edit source', shape: factory.box(core.Plane.XY, 40, 30, 20) }); const target = new core.EditableShapeNode({ document, name: 'incremental edit target', shape: factory.box(core.Plane.XY, 40, 30, 10) }); target.transform = core.Matrix4.fromTranslation(100, 0, 0); document.modelManager.addNode(source); document.modelManager.addNode(target); const instance = core.BodyInstanceNode.fromSource(source, core.Matrix4.fromTranslation(50, 0, 0)); document.modelManager.addNode(instance); transaction.commit(); const view = globalThis.activeView; view.cameraController.lookAt(new core.XYZ(50, 15, 200), new core.XYZ(50, 15, 0), new core.XYZ(0, 1, 0)); const state = { source, target, instance, view, timings: {} }; globalThis.__incrementalEdit = state; state.settle = async () => { view.update(); await new Promise((resolve) => requestAnimationFrame(resolve)); }; state.measure = async (name, action) => { const start = performance.now(); await action(); await state.settle(); state.timings[name] = performance.now() - start; }; await state.settle(); const point = view.worldToScreen(new core.XYZ(20, 15, 20)); const selected = await view.detectShapes(core.ShapeTypes.face, point.x, point.y); if (selected.length === 0) throw new Error('initial face selection failed'); document.selection.setSelectedShapes(selected.slice(0, 1), core.VisualStates.faceSelected, false); await state.settle(); return true; })().catch((error) => { throw new Error('Three incremental edit initialization: ' + String(error)); })"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const { source, instance, view } = globalThis.__incrementalEdit; await globalThis.__incrementalEdit.measure('shapeReplaceMs', async () => { const transaction = new core.Transaction(document, 'Three incremental edit replace Shape'); transaction.start(); source.shape = document.application.shapeProvider.factory.box(core.Plane.XY, 40, 30, 30); transaction.commit(); }); await globalThis.__incrementalEdit.settle(); const point = view.worldToScreen(new core.XYZ(20, 15, 30)); if ((await view.detectShapes(core.ShapeTypes.face, point.x, point.y)).length === 0) throw new Error('replaced Shape pick failed'); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const { target, instance, view } = globalThis.__incrementalEdit; await globalThis.__incrementalEdit.measure('retargetMs', async () => { const transaction = new core.Transaction(document, 'Three incremental edit retarget'); transaction.start(); instance.sourceId = target.id; transaction.commit(); }); view.cameraController.lookAt(new core.XYZ(50, 15, 200), new core.XYZ(50, 15, 0), new core.XYZ(0, 1, 0)); await globalThis.__incrementalEdit.settle(); const point = view.worldToScreen(new core.XYZ(50, 15, 10)); if ((await view.detectShapes(core.ShapeTypes.face, point.x, point.y)).length === 0) throw new Error('retarget pick failed'); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const { source, view } = globalThis.__incrementalEdit; const copy = core.BodyInstanceNode.fromSource(source, core.Matrix4.fromTranslation(-50, 0, 0)); globalThis.__incrementalEdit.copy = copy; await globalThis.__incrementalEdit.measure('addInstanceMs', async () => { const transaction = new core.Transaction(document, 'Three incremental edit add instance'); transaction.start(); document.modelManager.addNode(copy); transaction.commit(); }); view.cameraController.lookAt(new core.XYZ(-30, 15, 200), new core.XYZ(-30, 15, 0), new core.XYZ(0, 1, 0)); await globalThis.__incrementalEdit.settle(); const point = view.worldToScreen(new core.XYZ(-30, 15, 30)); if ((await view.detectShapes(core.ShapeTypes.face, point.x, point.y)).length === 0) throw new Error('added instance pick failed'); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const { view, timings } = globalThis.__incrementalEdit; const info = view.renderer.info; const gl = view.renderer.getContext(); const debug = gl.getExtension('WEBGL_debug_renderer_info'); return { adapter: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : 'unknown', timings, drawCalls: info.render.calls, submittedTriangles: info.render.triangles, rendererMemory: info.memory, jsHeapUsedBytes: performance.memory?.usedJSHeapSize ?? null }; })()",
+            "log": true
+        },
+        {
+            "kind": "screenshot",
+            "name": "three-incremental-edit"
+        }
+    ]
+}

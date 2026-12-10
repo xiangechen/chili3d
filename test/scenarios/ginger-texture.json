@@ -1,0 +1,55 @@
+{
+    "//": "Material textures: `Material.map` used to be rejected wholesale by the adapter. Textures are now rasterized to RGBA in the browser, packed into one atlas per texture type and handed to the engine with the scene (GCAD materials have no texture field), and the scene is rebuilt once after texture decoding finishes. The scenario generates a red-blue checkerboard PNG data URL on a canvas and assigns it to the material's `map`, then samples the top-face mesh: both red and blue pixels should appear; clearing the texture should return to the default gray. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const transaction = new core.Transaction(document, 'Ginger 贴图回归'); transaction.start(); const factory = document.application.shapeProvider.factory; const box = new core.EditableShapeNode({ document, name: 'box', shape: factory.box(core.Plane.XY, 200, 200, 200) }); document.modelManager.addNode(box); transaction.commit(); const painted = new core.Material({ document, id: 'checker', name: 'checker', color: 0xffffff }); const canvas = globalThis.document.createElement('canvas'); canvas.width = 64; canvas.height = 64; const context = canvas.getContext('2d'); for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { context.fillStyle = (x + y) % 2 === 0 ? '#ff0000' : '#0000ff'; context.fillRect(x * 8, y * 8, 8, 8); } painted.map.image = canvas.toDataURL('image/png'); document.modelManager.materials.push(painted); globalThis.__texture = { view, box, painted }; view.cameraController.lookAt(new core.XYZ(920, -1500, 1400), new core.XYZ(100, 100, 100), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 300)); globalThis.__texture.sample = (point) => view.worldToScreen(new core.XYZ(point[0], point[1], point[2])); globalThis.__textureProbe = async () => { const current = globalThis.activeView; const restore = current.beginImageCapture(current.width, current.height); try { current.update(); await current.whenReady(); const image = await createImageBitmap(await (await fetch(current.canvasElement.toDataURL())).blob()); const canvas2 = new OffscreenCanvas(current.width, current.height); const context2 = canvas2.getContext('2d'); context2.drawImage(image, 0, 0); const data = context2.getImageData(0, 0, current.width, current.height).data; const at = (point) => { const x = Math.round(point.x); const y = Math.round(point.y); const index = (y * current.width + x) * 4; return [data[index], data[index + 1], data[index + 2]]; }; const samples = []; for (let x = 20; x <= 180; x += 40) for (let y = 20; y <= 180; y += 40) samples.push(at(globalThis.__texture.sample([x, y, 200]))); const red = samples.filter((value) => value[0] > value[1] + 60 && value[0] > value[2] + 60).length; const blue = samples.filter((value) => value[2] > value[0] + 60 && value[2] > value[1] + 60).length; return { red, blue, samples, size: [current.width, current.height] }; } finally { restore(); } }; return globalThis.__textureProbe(); })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "00-default",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const state = globalThis.__texture; const view = state.view; state.box.materialId = state.painted.id; view.document.visual.context.redrawNode([state.box]); view.update(); await view.whenReady(); let probe; const started = Date.now(); while (Date.now() - started < 8000) { probe = await globalThis.__textureProbe(); if (probe.red > 0 && probe.blue > 0) break; await new Promise((resolve) => setTimeout(resolve, 250)); } const detail = JSON.stringify(probe); if (!(probe.red > 0 && probe.blue > 0)) throw new Error('the top face should show both red and blue checkerboard squares: ' + detail); const errors = globalThis.__errors.filter((message) => /Ginger|贴图|texture/i.test(message)); if (errors.length > 0) throw new Error('texturing reported errors: ' + detail + JSON.stringify(errors)); return probe; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-textured",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const state = globalThis.__texture; const view = state.view; state.painted.map.image = ''; view.document.visual.context.redrawNode([state.box]); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 500)); const probe = await globalThis.__textureProbe(); const detail = JSON.stringify(probe); if (probe.red > 0 || probe.blue > 0) throw new Error('clearing the texture should restore the top face to the default grey: ' + detail); return probe; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "02-restored",
+            "settle": false
+        }
+    ]
+}

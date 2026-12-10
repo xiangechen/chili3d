@@ -11,7 +11,7 @@ export abstract class BaseSnap implements ISnap {
 
     constructor(readonly referencePoint?: () => XYZ) {}
 
-    abstract snap(data: MouseAndDetected): SnapResult | undefined;
+    abstract snap(data: MouseAndDetected): SnapResult | undefined | Promise<SnapResult | undefined>;
 
     removeDynamicObject(): void {
         this.clearTempMeshes();

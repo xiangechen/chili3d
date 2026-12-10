@@ -150,19 +150,19 @@ describe("SectionOffsetDragHandler", () => {
         };
     }
 
-    test("selects the section frame while the edit handles are active", () => {
+    test("selects the section frame while the edit handles are active", async () => {
         const { handler, view } = scene();
         const document = view.document;
         const visual = {} as IVisualObject;
         const node = new SectionPlaneNode({ document, plane: Plane.XY });
         const select = rs.spyOn(document.selection, "setSelectedNodes");
-        view.detectVisual = () => [visual];
+        view.detectVisual = async () => [visual];
         document.visual.context.getNode = (candidate) => (candidate === visual ? node : undefined);
         handler.start(view);
 
-        handler.pointerMove(view, pointer(1000));
-        handler.pointerDown(view, pointer(1000));
-        handler.pointerUp(view, pointer(1000));
+        await handler.pointerMove(view, pointer(1000));
+        await handler.pointerDown(view, pointer(1000));
+        await handler.pointerUp(view, pointer(1000));
 
         expect(select).toHaveBeenCalledWith([node], false);
         handler.dispose();
@@ -207,6 +207,30 @@ describe("SectionOffsetDragHandler", () => {
 
         expect(values).toEqual([]);
         expect(dom.releasePointerCapture).toHaveBeenCalledWith(1);
+    });
+
+    test("a hover pick that lands after a press does not end the drag the press started", async () => {
+        const { handler, view, values, onDragEnd } = scene();
+        handler.start(view);
+
+        let resolveHover!: (visuals: IVisualObject[]) => void;
+        const pendingHover = new Promise<IVisualObject[]>((resolve) => {
+            resolveHover = resolve;
+        });
+        let picks = 0;
+        view.detectVisual = () => (++picks === 1 ? pendingHover : Promise.resolve([]));
+
+        // The hover pick is in the air when the press starts a drag.
+        const hover = handler.pointerMove(view, { ...pointer(500), buttons: 0 });
+        await handler.pointerDown(view, pointer(440));
+        resolveHover([]);
+        await hover;
+
+        await handler.pointerMove(view, { ...pointer(460), buttons: 1 });
+
+        expect(onDragEnd).not.toHaveBeenCalled();
+        expect(values).toEqual([25]);
+        handler.dispose();
     });
 
     test("releases the pointer and stops dragging on pointer cancellation", () => {

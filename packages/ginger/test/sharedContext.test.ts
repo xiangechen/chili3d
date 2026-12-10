@@ -1,0 +1,570 @@
+// Part of the Chili3d Project, under the AGPL-3.0 License.
+// See LICENSE file in the project root for full license information.
+
+import { MeshDataUtils, XYZ } from "@chili3d/core";
+import { TestDocument } from "@chili3d/core/test-utils";
+import type { WebModel } from "../lib/ginger_web";
+import type { GingerHighlighter } from "../src/highlighter";
+import { GingerSharedContext } from "../src/sharedContext";
+import type { GingerView } from "../src/view";
+import { GingerVisualContext } from "../src/visualContext";
+
+// The full-rebuild fallback below really calls `init()`; the wasm build is not part of the unit test.
+rs.mock("../lib/ginger_web", () => ({
+    // `sharedContext` imports the wasm initializer as the default export (`import init, ...`).
+    default: async () => ({}),
+    createCadBinaryModelRendererWithTextures: async () => undefined,
+    createStreamingModelRenderer: async () => undefined,
+}));
+
+function modelMock() {
+    let nextId = 1;
+    const model = {
+        addView: rs.fn(() => nextId++),
+        removeView: rs.fn((_id: number) => {}),
+        prepareView: rs.fn((_id: number, _width: number, _height: number) => {}),
+        redrawView: rs.fn(async (_id: number) => {}),
+        applyCadPatch: rs.fn((_json: string, _redraw?: boolean) => JSON.stringify({ operations: [] })),
+        replaceCadBinarySceneWithTextures: rs.fn(
+            (
+                _bytes: Uint8Array,
+                _texturesJson: string,
+                _textureBytes: Uint8Array,
+                _chunkBytes: number,
+                _budgetMiB: number,
+            ) => {},
+        ),
+        cadEntityInstances: rs.fn(() => "{}"),
+        validateScene: rs.fn(async () => "validated"),
+        recoverDevice: rs.fn(async () => "recovered"),
+        statsJson: rs.fn(() => "{}"),
+        setSection: rs.fn((_planes: string, _capping: boolean) =>
+            JSON.stringify({ active: 0, capping: false, cappingSupported: false }),
+        ),
+        setDisplayMode: rs.fn((_enabled: boolean) => {}),
+        setMsaa: rs.fn((_samples: number) => {}),
+        setEdgeColor: rs.fn((_red: number, _green: number, _blue: number) => {}),
+        setTransientScene: rs.fn(
+            (_json: string, _v: Float32Array, _i: Uint32Array, _s: Float32Array, _p: Float32Array) => "ok",
+        ),
+        setBackgroundTransparent: rs.fn((_enabled: boolean) => {}),
+        setEdgeWidth: rs.fn((_width: number) => {}),
+        free: rs.fn(() => {}),
+    };
+    return { model: model as unknown as WebModel, calls: model };
+}
+
+/// A minimal but real scene document: one instance is enough for the fallback to reach the
+/// whole-group replacement instead of taking the "empty scene" branch.
+function sceneMock() {
+    return {
+        materials: [],
+        meshes: [],
+        lineMeshes: [],
+        instances: [{ mesh: "1", entityId: "2", transform: [], materialId: 0, flags: 0 }],
+        lineInstances: [],
+    };
+}
+
+async function flushMicrotasks(): Promise<void> {
+    for (let index = 0; index < 8; index++) await Promise.resolve();
+}
+
+function viewMock(width: number) {
+    const view = {
+        isClosed: false,
+        canvasElement: { width, height: 100 } as HTMLCanvasElement,
+        renderer: undefined as WebModel | undefined,
+        viewId: undefined as number | undefined,
+        cameraController: { fovDegrees: 45, cameraType: "perspective", cameraPosition: new XYZ(0, 0, 2000) },
+        direction: rs.fn(() => new XYZ(0, 0, -1)),
+        up: rs.fn(() => new XYZ(0, 1, 0)),
+        sectionPlaneJson: rs.fn(() => "[]"),
+        worldPerPixel: rs.fn(() => 1),
+        pixelRatio: rs.fn(() => 2),
+        syncCamera: rs.fn(() => {}),
+        layoutLabels: rs.fn(() => {}),
+        assignRenderer(renderer: WebModel | undefined, id: number | undefined) {
+            this.renderer = renderer;
+            this.viewId = id;
+        },
+    };
+    return view as unknown as GingerView;
+}
+
+describe("GingerSharedContext", () => {
+    test("shares one WebModel and releases it with the last view", async () => {
+        const { model, calls } = modelMock();
+        const context = {
+            sceneRevision: 1,
+            updateAssembly: rs.fn(async () => {}),
+            flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
+            usesNativeAssemblyStreaming: rs.fn(() => false),
+            deactivateAssemblyStream: rs.fn(() => {}),
+            syncIncremental: rs.fn(async (_renderer: WebModel) => {}),
+        } as unknown as GingerVisualContext;
+        const highlighter = { apply: rs.fn((_renderer: WebModel) => {}) } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const primary = viewMock(100);
+        const secondary = viewMock(200);
+        Object.assign(shared as unknown as object, { renderer: model, primary, renderedRevision: 1 });
+        shared.register(primary);
+        shared.register(secondary);
+        shared.attach(primary);
+        shared.attach(secondary);
+        shared.attach(secondary);
+
+        await shared.enqueue(primary);
+        await shared.enqueue(secondary);
+
+        expect(primary.renderer).toBe(model);
+        expect(secondary.renderer).toBe(model);
+        expect(primary.viewId).toBe(0);
+        expect(secondary.viewId).toBe(1);
+        expect(calls.addView).toHaveBeenCalledTimes(1);
+        expect(calls.prepareView.mock.calls.map((call) => call.slice(0, 3))).toEqual([
+            [0, 100, 100],
+            [1, 200, 100],
+        ]);
+        expect(calls.redrawView.mock.calls).toEqual([[0], [1]]);
+
+        let finishValidation!: (value: string) => void;
+        calls.validateScene.mockImplementationOnce(
+            () =>
+                new Promise<string>((resolve) => {
+                    finishValidation = resolve;
+                }),
+        );
+        const validation = shared.validate(primary);
+        const queuedDraw = shared.enqueue(secondary);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(calls.validateScene).toHaveBeenCalledTimes(1);
+        expect(calls.redrawView).toHaveBeenCalledTimes(2);
+        finishValidation("validated");
+        await expect(validation).resolves.toBe("validated");
+        await queuedDraw;
+        expect(calls.redrawView).toHaveBeenCalledTimes(3);
+
+        shared.close(primary);
+        expect(calls.free).not.toHaveBeenCalled();
+        shared.close(secondary);
+        expect(calls.removeView).toHaveBeenCalledWith(1);
+        // The release is deferred until after renderTask so it cannot race the draw in progress.
+        await Promise.resolve();
+        expect(calls.free).toHaveBeenCalledTimes(1);
+    });
+
+    test("applies a structural patch without replacing the scene", async () => {
+        const { model, calls } = modelMock();
+        const patch = {
+            meshes: [],
+            lineMeshes: [{ key: "3", segments: [], lineWidth: 2 }],
+            operations: [],
+        };
+        const candidate = { patch, entities: new Map() };
+        const context = {
+            sceneRevision: 2,
+            buildTransientPatch: rs.fn(() => undefined),
+            buildPatch: rs.fn(() => ({ candidate, changed: [] })),
+            commitPatch: rs.fn(() => {}),
+            buildScene: rs.fn(() => {
+                throw new Error("An incremental patch must not rebuild the whole document");
+            }),
+            updateAssembly: rs.fn(async () => {}),
+            flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
+            usesNativeAssemblyStreaming: rs.fn(() => false),
+            deactivateAssemblyStream: rs.fn(() => {}),
+            syncIncremental: rs.fn(async (_renderer: WebModel) => {}),
+        } as unknown as GingerVisualContext;
+        const highlighter = { apply: rs.fn((_renderer: WebModel) => {}) } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const primary = viewMock(100);
+        Object.assign(shared as unknown as object, { renderer: model, primary, renderedRevision: 1 });
+        shared.register(primary);
+
+        await shared.enqueue(primary);
+
+        const encodedPatch = JSON.parse(calls.applyCadPatch.mock.calls[0][0]) as typeof patch;
+        expect(encodedPatch.lineMeshes[0].lineWidth).toBe(4);
+        expect(patch.lineMeshes[0].lineWidth).toBe(2);
+        expect(calls.applyCadPatch.mock.calls[0][1]).toBe(false);
+        expect(context.commitPatch).toHaveBeenCalledWith(candidate, { operations: [] }, []);
+        expect(context.buildScene).not.toHaveBeenCalled();
+        expect(calls.redrawView).toHaveBeenCalledWith(0);
+    });
+
+    test("flushes temporary visuals through the engine transient layer", async () => {
+        const { model, calls } = modelMock();
+        const context = {
+            sceneRevision: 1,
+            buildPatch: rs.fn(() => {
+                throw new Error("Transient visuals must not go through the structural patch");
+            }),
+            buildScene: rs.fn(() => {
+                throw new Error("Transient visuals must not rebuild the whole group");
+            }),
+            updateAssembly: rs.fn(async () => {}),
+            flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
+            usesNativeAssemblyStreaming: rs.fn(() => false),
+            deactivateAssemblyStream: rs.fn(() => {}),
+            syncIncremental: rs.fn(async (_renderer: WebModel) => {}),
+        } as unknown as GingerVisualContext;
+        const highlighter = { apply: rs.fn((_renderer: WebModel) => {}) } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const primary = viewMock(100);
+        Object.assign(shared as unknown as object, { renderer: model, primary, renderedRevision: 1 });
+        shared.register(primary);
+
+        await shared.enqueue(primary);
+
+        // The second argument is the camera used to orient annotation text (perspective eye + view
+        // direction + up); the third is the view's canvas ratio, which turns the CSS-pixel marker
+        // sizes into physical pixels.
+        const flushCall = (context.flushTransient as unknown as { mock: { calls: unknown[][] } }).mock
+            .calls[0];
+        expect(flushCall[0]).toBe(model);
+        expect(flushCall[1]).toMatchObject({
+            eye: expect.anything(),
+            forward: expect.anything(),
+            up: expect.anything(),
+        });
+        expect(flushCall[2]).toBe(2);
+        expect(flushCall).toHaveLength(3);
+        expect(calls.applyCadPatch).not.toHaveBeenCalled();
+        expect(context.buildPatch).not.toHaveBeenCalled();
+        expect(context.buildScene).not.toHaveBeenCalled();
+        expect(calls.redrawView).toHaveBeenCalledWith(0);
+    });
+
+    test("scales transient point markers by the view's pixel ratio", async () => {
+        const { model, calls } = modelMock();
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        // A VertexMeshData size means CSS pixels (Three's PointsMaterial); the engine draws physical
+        // pixels, so the view's 2× ratio must reach it or the marker looks half-sized.
+        context.displayMesh([MeshDataUtils.createVertexMesh(XYZ.zero, 5, 0xff0000)]);
+        const highlighter = { apply: rs.fn((_renderer: WebModel) => {}) } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const primary = viewMock(100);
+        Object.assign(shared as unknown as object, {
+            renderer: model,
+            primary,
+            renderedRevision: context.sceneRevision,
+        });
+        shared.register(primary);
+
+        await shared.enqueue(primary);
+
+        expect(calls.setTransientScene).toHaveBeenCalledTimes(1);
+        expect(Array.from(calls.setTransientScene.mock.calls[0][4])).toEqual([0, 0, 0, 10]);
+        context.dispose();
+    });
+
+    test("falls back to a full rebuild when a patch is rejected", async () => {
+        const { model, calls } = modelMock();
+        const candidate = { patch: { meshes: [], lineMeshes: [], operations: [] }, entities: new Map() };
+        const context = {
+            sceneRevision: 2,
+            buildPatch: rs.fn(() => ({ candidate, changed: [] })),
+            commitPatch: rs.fn(() => {}),
+            buildScene: rs.fn(() => sceneMock()),
+            applyInstanceMapping: rs.fn(() => {}),
+            updateAssembly: rs.fn(async () => {}),
+            flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
+            usesNativeAssemblyStreaming: rs.fn(() => false),
+            deactivateAssemblyStream: rs.fn(() => {}),
+            syncIncremental: rs.fn(async (_renderer: WebModel) => {}),
+        } as unknown as GingerVisualContext;
+        const highlighter = { apply: rs.fn((_renderer: WebModel) => {}) } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const primary = viewMock(100);
+        Object.assign(shared as unknown as object, { renderer: model, primary, renderedRevision: 1 });
+        shared.register(primary);
+        calls.applyCadPatch.mockImplementationOnce(() => {
+            throw new Error("Insufficient capacity");
+        });
+
+        await shared.enqueue(primary);
+
+        // The rejected patch falls through to the whole-group replacement, which does execute.
+        expect(context.commitPatch).not.toHaveBeenCalled();
+        expect(context.buildPatch).toHaveBeenCalledTimes(1);
+        expect(context.buildScene).toHaveBeenCalledTimes(1);
+        expect(calls.replaceCadBinarySceneWithTextures).toHaveBeenCalledTimes(1);
+        const [bytes] = calls.replaceCadBinarySceneWithTextures.mock.calls[0];
+        expect(Array.from(bytes.slice(0, 4))).toEqual([71, 67, 65, 68]);
+        expect(context.applyInstanceMapping).toHaveBeenCalledTimes(1);
+        expect(calls.redrawView).toHaveBeenCalledWith(0);
+    });
+
+    test("rebuilds CSS-pixel edges when image capture changes the pixel ratio", async () => {
+        const { model, calls } = modelMock();
+        const context = {
+            sceneRevision: 1,
+            pixelRatio: 2,
+            buildPatch: rs.fn(() => {
+                throw new Error("A pixel-ratio change must not use the old physical-width patch path");
+            }),
+            buildScene: rs.fn(() => ({
+                ...sceneMock(),
+                lineMeshes: [
+                    {
+                        key: "3",
+                        segments: [0, 0, 0, 1, 0, 0],
+                        edgeOfSegment: ["4"],
+                        lineWidth: 1,
+                    },
+                ],
+            })),
+            applyInstanceMapping: rs.fn(() => {}),
+            updateAssembly: rs.fn(async () => {}),
+            flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
+            usesNativeAssemblyStreaming: rs.fn(() => false),
+            deactivateAssemblyStream: rs.fn(() => {}),
+            syncIncremental: rs.fn(async (_renderer: WebModel) => {}),
+        } as unknown as GingerVisualContext;
+        const highlighter = { apply: rs.fn((_renderer: WebModel) => {}) } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const primary = viewMock(100);
+        (primary.pixelRatio as unknown as { mockReturnValue(value: number): void }).mockReturnValue(1);
+        Object.assign(shared as unknown as object, {
+            renderer: model,
+            primary,
+            renderedRevision: 1,
+            renderedPixelRatio: 2,
+        });
+        shared.register(primary);
+
+        await shared.enqueue(primary);
+
+        expect(context.pixelRatio).toBe(1);
+        expect(context.buildPatch).not.toHaveBeenCalled();
+        expect(context.buildScene).toHaveBeenCalledTimes(1);
+        const [bytes] = calls.replaceCadBinarySceneWithTextures.mock.calls[0];
+        expect(new DataView(bytes.buffer).getUint32(32 + 16, true)).toBe(10 << 8);
+        expect(calls.setEdgeWidth).toHaveBeenCalledWith(1.3);
+    });
+
+    test("does not rebuild for a pixel-ratio change within the same quantization bucket", async () => {
+        const { model, calls } = modelMock();
+        const context = {
+            sceneRevision: 1,
+            pixelRatio: 2,
+            buildPatch: rs.fn(() => {
+                throw new Error("An unchanged quantized ratio must not rebuild or patch the scene");
+            }),
+            buildScene: rs.fn(() => {
+                throw new Error("An unchanged quantized ratio must not rebuild the scene");
+            }),
+            updateAssembly: rs.fn(async () => {}),
+            flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
+            usesNativeAssemblyStreaming: rs.fn(() => false),
+            deactivateAssemblyStream: rs.fn(() => {}),
+            syncIncremental: rs.fn(async (_renderer: WebModel) => {}),
+        } as unknown as GingerVisualContext;
+        const highlighter = { apply: rs.fn((_renderer: WebModel) => {}) } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const primary = viewMock(100);
+        (primary.pixelRatio as unknown as { mockReturnValue(value: number): void }).mockReturnValue(2.5);
+        Object.assign(shared as unknown as object, {
+            renderer: model,
+            primary,
+            renderedRevision: 1,
+            renderedPixelRatio: 2,
+        });
+        shared.register(primary);
+
+        await shared.enqueue(primary);
+
+        expect(context.pixelRatio).toBe(2);
+        expect(context.buildScene).not.toHaveBeenCalled();
+        expect(calls.setEdgeWidth).not.toHaveBeenCalled();
+        const flushCall = (context.flushTransient as unknown as { mock: { calls: unknown[][] } }).mock
+            .calls[0];
+        expect(flushCall[2]).toBe(2);
+        expect(calls.redrawView).toHaveBeenCalledWith(0);
+    });
+
+    test("does not patch a renderer that still holds a streaming scene", async () => {
+        const { model, calls } = modelMock();
+        const context = {
+            sceneRevision: 2,
+            buildPatch: rs.fn(() => {
+                throw new Error("Streaming renderers must not go through the incremental patch");
+            }),
+            commitPatch: rs.fn(() => {}),
+            buildScene: rs.fn(() => sceneMock()),
+            applyInstanceMapping: rs.fn(() => {}),
+            updateAssembly: rs.fn(async () => {}),
+            flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
+            usesNativeAssemblyStreaming: rs.fn(() => false),
+            deactivateAssemblyStream: rs.fn(() => {}),
+            syncIncremental: rs.fn(async (_renderer: WebModel) => {}),
+        } as unknown as GingerVisualContext;
+        const highlighter = { apply: rs.fn((_renderer: WebModel) => {}) } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const primary = viewMock(100);
+        Object.assign(shared as unknown as object, {
+            renderer: model,
+            primary,
+            renderedRevision: 1,
+            streamDirectory: {},
+        });
+        shared.register(primary);
+
+        await shared.enqueue(primary);
+        expect(context.buildPatch).not.toHaveBeenCalled();
+        expect(calls.applyCadPatch).not.toHaveBeenCalled();
+        expect(context.buildScene).toHaveBeenCalledTimes(1);
+        // The streaming scene is replaced whole, not patched.
+        expect(calls.replaceCadBinarySceneWithTextures).toHaveBeenCalledTimes(1);
+        expect(calls.redrawView).toHaveBeenCalledWith(0);
+    });
+
+    test("re-sends section planes when they change and after recovery", async () => {
+        const { model, calls } = modelMock();
+        const context = {
+            sceneRevision: 1,
+            updateAssembly: rs.fn(async () => {}),
+            flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
+            touchTransient: rs.fn(() => {}),
+            usesNativeAssemblyStreaming: rs.fn(() => false),
+            deactivateAssemblyStream: rs.fn(() => {}),
+            syncIncremental: rs.fn(async (_renderer: WebModel) => {}),
+        } as unknown as GingerVisualContext;
+        const highlighter = { apply: rs.fn((_renderer: WebModel) => {}) } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const view = viewMock(100);
+        Object.assign(shared as unknown as object, { renderer: model, primary: view, renderedRevision: 1 });
+        shared.register(view);
+        const sectionJson = (
+            view as unknown as { sectionPlaneJson: { mockReturnValue(value: string): void } }
+        ).sectionPlaneJson;
+
+        sectionJson.mockReturnValue("[[1,0,0,0]]");
+        await shared.enqueue(view);
+        expect(calls.setSection).toHaveBeenCalledWith("[[1,0,0,0]]", true);
+        // Redrawing with the same signature must not resend device-level state.
+        await shared.enqueue(view);
+        expect(calls.setSection).toHaveBeenCalledTimes(1);
+
+        sectionJson.mockReturnValue("[[1,0,0,1]]");
+        await shared.enqueue(view);
+        expect(calls.setSection).toHaveBeenCalledTimes(2);
+
+        await shared.recover(view);
+        sectionJson.mockReturnValue("[[1,0,0,1]]");
+        await shared.enqueue(view);
+        expect(calls.setSection).toHaveBeenCalledTimes(3);
+        expect(calls.setSection.mock.calls[2]).toEqual(["[[1,0,0,1]]", true]);
+    });
+
+    test("re-uploads the transient layer after device recovery", async () => {
+        const { model } = modelMock();
+        const context = {
+            sceneRevision: 1,
+            updateAssembly: rs.fn(async () => {}),
+            flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
+            touchTransient: rs.fn(() => {}),
+            usesNativeAssemblyStreaming: rs.fn(() => false),
+            deactivateAssemblyStream: rs.fn(() => {}),
+            syncIncremental: rs.fn(async (_renderer: WebModel) => {}),
+        } as unknown as GingerVisualContext;
+        const highlighter = { apply: rs.fn((_renderer: WebModel) => {}) } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const view = viewMock(100);
+        Object.assign(shared as unknown as object, { renderer: model, primary: view, renderedRevision: 1 });
+        shared.register(view);
+
+        await expect(shared.recover(view)).resolves.toBe("recovered");
+
+        // The device was rebuilt: the transient layer's content (axes, previews, annotations) is gone
+        // unless the next frame re-uploads it.
+        expect(context.touchTransient).toHaveBeenCalledTimes(1);
+    });
+
+    test("survives the last view closing while device recovery is in flight", async () => {
+        const { model, calls } = modelMock();
+        let finishRecovery!: (value: string) => void;
+        calls.recoverDevice.mockImplementationOnce(
+            () =>
+                new Promise<string>((resolve) => {
+                    finishRecovery = resolve;
+                }),
+        );
+        const context = {
+            sceneRevision: 1,
+            updateAssembly: rs.fn(async () => {}),
+            flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
+            touchTransient: rs.fn(() => {}),
+            usesNativeAssemblyStreaming: rs.fn(() => false),
+            deactivateAssemblyStream: rs.fn(() => {}),
+            syncIncremental: rs.fn(async (_renderer: WebModel) => {}),
+        } as unknown as GingerVisualContext;
+        const highlighter = { apply: rs.fn((_renderer: WebModel) => {}) } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const view = viewMock(100);
+        Object.assign(shared as unknown as object, { renderer: model, primary: view, renderedRevision: 1 });
+        shared.register(view);
+
+        const recovering = shared.recover(view);
+        await flushMicrotasks();
+        expect(calls.recoverDevice).toHaveBeenCalledTimes(1);
+        // The window closes before the device comes back; `close()` releases the shared renderer.
+        shared.close(view);
+        finishRecovery("recovered");
+
+        await expect(recovering).resolves.toBe("recovered");
+        // It must not touch the released renderer afterwards (that was a TypeError before the re-check).
+        expect(calls.setBackgroundTransparent).not.toHaveBeenCalled();
+        expect(context.touchTransient).not.toHaveBeenCalled();
+        await flushMicrotasks();
+        expect(calls.free).toHaveBeenCalledTimes(1);
+    });
+
+    test("defers the renderer release until an in-flight draw finishes", async () => {
+        const { model, calls } = modelMock();
+        const context = {
+            sceneRevision: 1,
+            updateAssembly: rs.fn(async () => {}),
+            flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
+            usesNativeAssemblyStreaming: rs.fn(() => false),
+            deactivateAssemblyStream: rs.fn(() => {}),
+            syncIncremental: rs.fn(async (_renderer: WebModel) => {}),
+        } as unknown as GingerVisualContext;
+        const highlighter = { apply: rs.fn((_renderer: WebModel) => {}) } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const view = viewMock(100);
+        Object.assign(shared as unknown as object, { renderer: model, primary: view, renderedRevision: 1 });
+        shared.register(view);
+        let finishDraw!: () => void;
+        calls.redrawView.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    finishDraw = resolve;
+                }),
+        );
+
+        const draw = shared.enqueue(view);
+        await flushMicrotasks();
+        expect(calls.redrawView).toHaveBeenCalledTimes(1);
+        // Close while that draw is still awaiting the engine: the wasm object must stay alive.
+        shared.close(view);
+        expect(calls.free).not.toHaveBeenCalled();
+        finishDraw();
+        await draw;
+        await flushMicrotasks();
+        expect(calls.free).toHaveBeenCalledTimes(1);
+    });
+
+    test("forwards the renderer slot map to the visual context", () => {
+        const mapping = { e: { surface: [3, 4], line: [7] } };
+        const context = { applyInstanceMapping: rs.fn(() => {}) } as unknown as GingerVisualContext;
+        const renderer = { cadEntityInstances: rs.fn(() => JSON.stringify(mapping)) };
+        const shared = new GingerSharedContext(context, { apply: rs.fn() } as unknown as GingerHighlighter);
+        Object.assign(shared as unknown as object, { renderer });
+        (shared as unknown as { applyInstanceMapping(): void }).applyInstanceMapping();
+        expect(context.applyInstanceMapping).toHaveBeenCalledWith(mapping);
+    });
+});

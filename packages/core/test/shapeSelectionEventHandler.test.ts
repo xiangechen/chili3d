@@ -82,18 +82,18 @@ function setupSubshapeSelectionHandler(options: SetupOptions = {}) {
 
 describe("SubshapeSelectionHandler", () => {
     describe("constructor", () => {
-        test("should initialize with defaults", () => {
+        test("should initialize with defaults", async () => {
             const { handler } = setupSubshapeSelectionHandler();
             expect(handler.isEnabled).toBe(true);
             expect(handler.highlightState).toBe(VisualStates.edgeHighlight);
         });
 
-        test("should initialize with custom shapeType", () => {
+        test("should initialize with custom shapeType", async () => {
             const { handler } = setupSubshapeSelectionHandler({ shapeType: ShapeTypes.edge });
             expect(handler.shapeType).toBe(ShapeTypes.edge);
         });
 
-        test("should store shapeFilter and nodeFilter", () => {
+        test("should store shapeFilter and nodeFilter", async () => {
             const shapeFilter: IShapeFilter = { allow: () => true };
             const nodeFilter: INodeFilter = { allow: () => true };
 
@@ -103,7 +103,7 @@ describe("SubshapeSelectionHandler", () => {
             expect(handler.nodeFilter).toBe(nodeFilter);
         });
 
-        test("should register cancellation callback on controller", () => {
+        test("should register cancellation callback on controller", async () => {
             let cancelCount = 0;
             const controller = new AsyncController();
             controller.onCancelled(() => cancelCount++);
@@ -113,7 +113,7 @@ describe("SubshapeSelectionHandler", () => {
             expect(cancelCount).toBe(1);
         });
 
-        test("should clear selection on controller cancel", () => {
+        test("should clear selection on controller cancel", async () => {
             const controller = new AsyncController();
             const { selection } = setupSubshapeSelectionHandler({ controller });
 
@@ -128,14 +128,14 @@ describe("SubshapeSelectionHandler", () => {
     });
 
     describe("selectedState", () => {
-        test("should default to edgeSelected", () => {
+        test("should default to edgeSelected", async () => {
             const { handler } = setupSubshapeSelectionHandler();
             expect(handler.selectedState).toBe(VisualStates.edgeSelected);
         });
     });
 
     describe("select", () => {
-        test("should return 0 when no highlights", () => {
+        test("should return 0 when no highlights", async () => {
             const { handler, view } = setupSubshapeSelectionHandler();
 
             const event = createPointerEvent();
@@ -144,7 +144,7 @@ describe("SubshapeSelectionHandler", () => {
             expect(count).toBe(0);
         });
 
-        test("should set selected shapes when highlights exist", () => {
+        test("should set selected shapes when highlights exist", async () => {
             const { handler, view, selection } = setupSubshapeSelectionHandler();
 
             const shapeData1 = createVisualShapeData();
@@ -172,7 +172,7 @@ describe("SubshapeSelectionHandler", () => {
             expect(toggleArg).toBe(false); // multiMode is false
         });
 
-        test("should pass multiMode as toggle flag", () => {
+        test("should pass multiMode as toggle flag", async () => {
             const { handler, view, selection } = setupSubshapeSelectionHandler({ multiMode: true });
 
             const shapeData = createVisualShapeData();
@@ -192,7 +192,7 @@ describe("SubshapeSelectionHandler", () => {
     });
 
     describe("highlightDetecteds", () => {
-        test("should add highlight state for each detected shape", () => {
+        test("should add highlight state for each detected shape", async () => {
             const { handler, view, addCalls } = setupSubshapeSelectionHandler();
 
             const shapeData1 = createVisualShapeData({ indexes: [0, 1] });
@@ -214,7 +214,7 @@ describe("SubshapeSelectionHandler", () => {
             expect((handler as any)._highlights).toEqual([shapeData1, shapeData2]);
         });
 
-        test("should clean previous highlights before adding new ones", () => {
+        test("should clean previous highlights before adding new ones", async () => {
             const { handler, view, addCalls, removeCalls } = setupSubshapeSelectionHandler();
 
             const oldShape = createVisualShapeData();
@@ -232,7 +232,7 @@ describe("SubshapeSelectionHandler", () => {
             expect(addCalls[0].shape).toBe(newShape.owner);
         });
 
-        test("should call view.update() after highlighting", () => {
+        test("should call view.update() after highlighting", async () => {
             const { handler, view } = setupSubshapeSelectionHandler();
 
             let updateCalled = false;
@@ -246,7 +246,7 @@ describe("SubshapeSelectionHandler", () => {
     });
 
     describe("cleanHighlights", () => {
-        test("should remove highlight state from all highlighted shapes", () => {
+        test("should remove highlight state from all highlighted shapes", async () => {
             const { handler, removeCalls } = setupSubshapeSelectionHandler();
 
             const shapeData1 = createVisualShapeData({ indexes: [0] });
@@ -265,7 +265,7 @@ describe("SubshapeSelectionHandler", () => {
             expect((handler as any)._highlights).toBeUndefined();
         });
 
-        test("should be a no-op when no highlights", () => {
+        test("should be a no-op when no highlights", async () => {
             const { handler, removeCalls } = setupSubshapeSelectionHandler();
             (handler as any)._highlights = undefined;
 
@@ -275,57 +275,57 @@ describe("SubshapeSelectionHandler", () => {
     });
 
     describe("pointerMove", () => {
-        test("should highlight shapes under mouse", () => {
+        test("should highlight shapes under mouse", async () => {
             const { handler, view, addCalls } = setupSubshapeSelectionHandler();
 
             const shapeData = createVisualShapeData({ indexes: [0] });
-            view.detectShapes = () => [shapeData];
+            view.detectShapes = async () => [shapeData];
 
             const event = createPointerEvent({ buttons: 0, offsetX: 100, offsetY: 200 });
-            handler.pointerMove(view, event);
+            await handler.pointerMove(view, event);
 
             expect(addCalls).toHaveLength(1);
             expect(addCalls[0].shape).toBe(shapeData.owner);
             expect(addCalls[0].indexes).toEqual([0]);
         });
 
-        test("should reset lock detected", () => {
+        test("should reset lock detected", async () => {
             const { handler, view } = setupSubshapeSelectionHandler();
 
             // Set internal lock state
             (handler as any)._lockDetected = new MockShape();
 
             const event = createPointerEvent({ buttons: 0 });
-            handler.pointerMove(view, event);
+            await handler.pointerMove(view, event);
 
             expect((handler as any)._lockDetected).toBeUndefined();
         });
 
-        test("should skip when middle mouse button pressed", () => {
+        test("should skip when middle mouse button pressed", async () => {
             const { handler, view, addCalls } = setupSubshapeSelectionHandler();
 
-            view.detectShapes = () => [createVisualShapeData()];
+            view.detectShapes = async () => [createVisualShapeData()];
 
             const event = createPointerEvent({ buttons: 4 }); // MOUSE_MIDDLE = 4
-            handler.pointerMove(view, event);
+            await handler.pointerMove(view, event);
 
             expect(addCalls).toHaveLength(0);
         });
 
-        test("should use shape type in detection", () => {
+        test("should use shape type in detection", async () => {
             const { handler, view } = setupSubshapeSelectionHandler({ shapeType: ShapeTypes.edge });
 
             let detectedType: number | undefined;
-            view.detectShapes = (type: number) => {
+            view.detectShapes = async (type: number) => {
                 detectedType = type;
                 return [];
             };
 
-            handler.pointerMove(view, createPointerEvent());
+            await handler.pointerMove(view, createPointerEvent());
             expect(detectedType).toBe(ShapeTypes.edge);
         });
 
-        test("should pass filters to point detection", () => {
+        test("should pass filters to point detection", async () => {
             const shapeFilter: IShapeFilter = { allow: () => true };
             const nodeFilter: INodeFilter = { allow: () => true };
 
@@ -333,7 +333,7 @@ describe("SubshapeSelectionHandler", () => {
 
             let passedShapeFilter: IShapeFilter | undefined;
             let passedNodeFilter: INodeFilter | undefined;
-            view.detectShapes = (
+            view.detectShapes = async (
                 _type: number,
                 _x: number,
                 _y: number,
@@ -345,19 +345,19 @@ describe("SubshapeSelectionHandler", () => {
                 return [];
             };
 
-            handler.pointerMove(view, createPointerEvent());
+            await handler.pointerMove(view, createPointerEvent());
             expect(passedShapeFilter).toBe(shapeFilter);
             expect(passedNodeFilter).toBe(nodeFilter);
         });
 
-        test("should highlight the first shape sortDetected moves to the front", () => {
+        test("should highlight the first shape sortDetected moves to the front", async () => {
             const { handler, view, addCalls } = setupSubshapeSelectionHandler();
             const first = createVisualShapeData({ indexes: [1] });
             const second = createVisualShapeData({ indexes: [2] });
-            view.detectShapes = () => [first, second];
+            view.detectShapes = async () => [first, second];
             handler.sortDetected = (detected: VisualShapeData[]) => [...detected].reverse();
 
-            handler.pointerMove(view, createPointerEvent());
+            await handler.pointerMove(view, createPointerEvent());
 
             expect(addCalls).toHaveLength(1);
             expect(addCalls[0].indexes).toEqual([2]);
@@ -365,7 +365,7 @@ describe("SubshapeSelectionHandler", () => {
     });
 
     describe("highlightNext (Tab cycling)", () => {
-        test("should cycle through detected shapes on Tab", () => {
+        test("should cycle through detected shapes on Tab", async () => {
             const { handler, view, addCalls } = setupSubshapeSelectionHandler();
 
             const shape1 = createVisualShapeData();
@@ -392,7 +392,7 @@ describe("SubshapeSelectionHandler", () => {
             expect(addCalls[0].shape).toBe(shape1.owner);
         });
 
-        test("should not cycle when only one detected shape", () => {
+        test("should not cycle when only one detected shape", async () => {
             const { handler, view, addCalls } = setupSubshapeSelectionHandler();
 
             (handler as any)._detectAtMouse = [createVisualShapeData()];
@@ -404,22 +404,22 @@ describe("SubshapeSelectionHandler", () => {
     });
 
     describe("pointerDown", () => {
-        test("should set mouse state on primary left button", () => {
+        test("should set mouse state on primary left button", async () => {
             const { handler, view } = setupSubshapeSelectionHandler();
 
             const event = createPointerEvent({ offsetX: 30, offsetY: 60 });
-            handler.pointerDown(view, event);
+            await handler.pointerDown(view, event);
 
             expect((handler as any).mouse.isDown).toBe(true);
             expect((handler as any).mouse.x).toBe(30);
             expect((handler as any).mouse.y).toBe(60);
         });
 
-        test("should create selection rect in multiMode", () => {
+        test("should create selection rect in multiMode", async () => {
             const { handler, view } = setupSubshapeSelectionHandler({ multiMode: true });
 
             const event = createPointerEvent({ clientX: 200, clientY: 300 });
-            handler.pointerDown(view, event);
+            await handler.pointerDown(view, event);
 
             expect((handler as any).rect).not.toBeNull();
             expect((handler as any).rect.clientX).toBe(200);
@@ -427,12 +427,155 @@ describe("SubshapeSelectionHandler", () => {
         });
     });
 
+    test("drops stale hover results and selects the latest completed pick", async () => {
+        const { handler, view, selection, addCalls } = setupSubshapeSelectionHandler();
+        const first = createVisualShapeData({ indexes: [1] });
+        const latest = createVisualShapeData({ indexes: [2] });
+        let resolveFirst!: (shapes: VisualShapeData[]) => void;
+        view.detectShapes = rs
+            .fn()
+            .mockImplementationOnce(
+                () => new Promise<VisualShapeData[]>((resolve) => (resolveFirst = resolve)),
+            )
+            .mockResolvedValueOnce([latest]);
+
+        const earlier = handler.pointerMove(view, createPointerEvent({ offsetX: 10, offsetY: 10 }));
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 20, offsetY: 20 }));
+        resolveFirst([first]);
+        await earlier;
+
+        expect(addCalls).toHaveLength(1);
+        expect(addCalls[0].indexes).toEqual([2]);
+        const selected = rs.spyOn(selection, "setSelectedShapes");
+        await handler.pointerDown(view, createPointerEvent({ offsetX: 20, offsetY: 20 }));
+        await handler.pointerUp(view, createPointerEvent({ offsetX: 20, offsetY: 20 }));
+        expect(selected).toHaveBeenCalledWith([latest], VisualStates.edgeSelected, false);
+    });
+
     describe("pointerUp", () => {
-        test("should complete selection on primary button release", () => {
+        test("commits the shape under the release when a move lands while the release's pick is pending", async () => {
+            const { handler, view, selection } = setupSubshapeSelectionHandler();
+            const release = createVisualShapeData({ indexes: [1] });
+            const moved = createVisualShapeData({ indexes: [2] });
+            let resolveRelease!: (shapes: VisualShapeData[]) => void;
+            view.detectShapes = rs
+                .fn()
+                .mockImplementationOnce(
+                    () => new Promise<VisualShapeData[]>((resolve) => (resolveRelease = resolve)),
+                )
+                .mockImplementationOnce(() => Promise.resolve([moved]))
+                .mockImplementation(() => Promise.resolve([release]));
+            const selected = rs
+                .spyOn(selection, "setSelectedShapes")
+                .mockImplementation((shapes) => shapes.length);
+
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1, offsetX: 10, offsetY: 10 }));
+            const up = handler.pointerUp(
+                view,
+                createPointerEvent({ pointerId: 1, offsetX: 10, offsetY: 10 }),
+            );
+            // a pointer move arrives while the release's own pick is still in the air
+            await handler.pointerMove(view, createPointerEvent({ pointerId: 1, offsetX: 20, offsetY: 20 }));
+            resolveRelease([release]);
+            await up;
+
+            expect(selected).toHaveBeenLastCalledWith([release], VisualStates.edgeSelected, false);
+        });
+
+        test("keeps a newer press alive when an older release's pick lands", async () => {
+            const { handler, view, selection } = setupSubshapeSelectionHandler({ multiMode: true });
+            const released = createVisualShapeData({ indexes: [1] });
+            const pressed = createVisualShapeData({ indexes: [2] });
+            let resolveRelease!: (shapes: VisualShapeData[]) => void;
+            view.detectShapes = rs
+                .fn()
+                .mockImplementationOnce(
+                    () => new Promise<VisualShapeData[]>((resolve) => (resolveRelease = resolve)),
+                )
+                .mockImplementation(() => Promise.resolve([pressed]));
+            const selected = rs
+                .spyOn(selection, "setSelectedShapes")
+                .mockImplementation((shapes) => shapes.length);
+
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1, offsetX: 10, offsetY: 10 }));
+            const release = handler.pointerUp(
+                view,
+                createPointerEvent({ pointerId: 1, offsetX: 10, offsetY: 10 }),
+            );
+            // a second press starts before the first release's own pick resolves
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1, offsetX: 30, offsetY: 30 }));
+            resolveRelease([released]);
+            await release;
+
+            // the release belongs to a gesture a newer press has already replaced: it must
+            // neither select nor tear down that newer press
+            expect(selected).not.toHaveBeenCalled();
+            expect((handler as any).mouse.isDown).toBe(true);
+            expect((handler as any).rect).not.toBeUndefined();
+
+            await handler.pointerUp(view, createPointerEvent({ pointerId: 1, offsetX: 30, offsetY: 30 }));
+            expect(selected).toHaveBeenCalledTimes(1);
+            expect(selected).toHaveBeenLastCalledWith([pressed], VisualStates.edgeSelected, true);
+        });
+
+        test("a newer release supersedes an older release still waiting on its pick", async () => {
+            const { handler, view, selection } = setupSubshapeSelectionHandler({ multiMode: true });
+            const released = createVisualShapeData({ indexes: [1] });
+            const pressed = createVisualShapeData({ indexes: [2] });
+            let resolveRelease!: (shapes: VisualShapeData[]) => void;
+            view.detectShapes = rs
+                .fn()
+                .mockImplementationOnce(
+                    () => new Promise<VisualShapeData[]>((resolve) => (resolveRelease = resolve)),
+                )
+                .mockImplementation(() => Promise.resolve([pressed]));
+            const selected = rs
+                .spyOn(selection, "setSelectedShapes")
+                .mockImplementation((shapes) => shapes.length);
+
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1, offsetX: 10, offsetY: 10 }));
+            const release = handler.pointerUp(
+                view,
+                createPointerEvent({ pointerId: 1, offsetX: 10, offsetY: 10 }),
+            );
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1, offsetX: 30, offsetY: 30 }));
+            await handler.pointerUp(view, createPointerEvent({ pointerId: 1, offsetX: 30, offsetY: 30 }));
+
+            expect(selected).toHaveBeenCalledTimes(1);
+            expect(selected).toHaveBeenLastCalledWith([pressed], VisualStates.edgeSelected, true);
+
+            // the earlier release's pick lands later; it must not commit a second time
+            resolveRelease([released]);
+            await release;
+            expect(selected).toHaveBeenCalledTimes(1);
+        });
+
+        test("does not commit a release whose gesture was cancelled while its pick was pending", async () => {
+            const { handler, view, selection } = setupSubshapeSelectionHandler();
+            let resolveRelease!: (shapes: VisualShapeData[]) => void;
+            view.detectShapes = () => new Promise<VisualShapeData[]>((resolve) => (resolveRelease = resolve));
+            const update = rs.fn();
+            view.update = update;
+            const selected = rs.spyOn(selection, "setSelectedShapes");
+
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1, offsetX: 10, offsetY: 10 }));
+            const up = handler.pointerUp(
+                view,
+                createPointerEvent({ pointerId: 1, offsetX: 10, offsetY: 10 }),
+            );
+            handler.pointerOut!(view, createPointerEvent({ isPrimary: true, pointerId: 1 }));
+            resolveRelease([]);
+            await up;
+
+            expect(selected).not.toHaveBeenCalled();
+            expect(update).not.toHaveBeenCalled();
+        });
+
+        test("should complete selection on primary button release", async () => {
             const { handler, view, selection } = setupSubshapeSelectionHandler();
 
             const shapeData = createVisualShapeData();
-            view.detectShapes = () => [shapeData];
+            view.detectShapes = async () => [shapeData];
 
             let selectedShapes: VisualShapeData[] = [];
             selection.setSelectedShapes = (shapes) => {
@@ -441,25 +584,25 @@ describe("SubshapeSelectionHandler", () => {
             };
 
             // Simulate full click-move-release cycle
-            handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
-            handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
-            handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
+            await handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
 
             expect(selectedShapes).toHaveLength(1);
             expect((handler as any).mouse.isDown).toBe(false);
         });
 
-        test("should remove rect on pointer up", () => {
+        test("should remove rect on pointer up", async () => {
             const { handler, view } = setupSubshapeSelectionHandler({ multiMode: true });
 
-            handler.pointerDown(view, createPointerEvent({ clientX: 100, clientY: 100 }));
+            await handler.pointerDown(view, createPointerEvent({ clientX: 100, clientY: 100 }));
             expect((handler as any).rect).not.toBeNull();
 
-            handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
             expect((handler as any).rect).toBeUndefined();
         });
 
-        test("should call controller.success when selection made in non-multi mode", () => {
+        test("should call controller.success when selection made in non-multi mode", async () => {
             const controller = new AsyncController();
             let successCalled = false;
             controller.onCompleted(() => {
@@ -469,47 +612,47 @@ describe("SubshapeSelectionHandler", () => {
             const { handler, view, selection } = setupSubshapeSelectionHandler({ controller });
 
             const shapeData = createVisualShapeData();
-            view.detectShapes = () => [shapeData];
+            view.detectShapes = async () => [shapeData];
             selection.setSelectedShapes = () => 1; // Return >0 to trigger success
 
-            handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
-            handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
-            handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
+            await handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
 
             expect(successCalled).toBe(true);
         });
 
-        test("reports the aimed shape through onDetect as the pointer moves", () => {
+        test("reports the aimed shape through onDetect as the pointer moves", async () => {
             const { handler, view } = setupSubshapeSelectionHandler();
             const first = createVisualShapeData();
             const second = createVisualShapeData();
             const seen: (VisualShapeData | undefined)[] = [];
             handler.onDetect = (detected) => seen.push(detected);
 
-            view.detectShapes = () => [first];
-            handler.pointerMove(view, createPointerEvent({ pointerId: 1 }));
-            view.detectShapes = () => [second];
-            handler.pointerMove(view, createPointerEvent({ pointerId: 2 }));
-            view.detectShapes = () => [];
-            handler.pointerMove(view, createPointerEvent({ pointerId: 3 }));
+            view.detectShapes = async () => [first];
+            await handler.pointerMove(view, createPointerEvent({ pointerId: 1 }));
+            view.detectShapes = async () => [second];
+            await handler.pointerMove(view, createPointerEvent({ pointerId: 2 }));
+            view.detectShapes = async () => [];
+            await handler.pointerMove(view, createPointerEvent({ pointerId: 3 }));
 
             expect(seen).toEqual([first, second, undefined]);
         });
 
-        test("reports nothing when the pointer leaves the viewport", () => {
+        test("reports nothing when the pointer leaves the viewport", async () => {
             const { handler, view } = setupSubshapeSelectionHandler();
             const seen: (VisualShapeData | undefined)[] = [];
-            view.detectShapes = () => [createVisualShapeData()];
+            view.detectShapes = async () => [createVisualShapeData()];
             handler.onDetect = (detected) => seen.push(detected);
 
-            handler.pointerMove(view, createPointerEvent({ pointerId: 1 }));
-            handler.pointerOut(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerMove(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerOut(view, createPointerEvent({ pointerId: 1 }));
 
             expect(seen).toHaveLength(2);
             expect(seen[1]).toBeUndefined();
         });
 
-        test("a pick that does not finish on click stays open until the confirm bar settles it", () => {
+        test("a pick that does not finish on click stays open until the confirm bar settles it", async () => {
             const controller = new AsyncController();
             let successCalled = false;
             controller.onCompleted(() => {
@@ -518,12 +661,12 @@ describe("SubshapeSelectionHandler", () => {
 
             const { handler, view, selection } = setupSubshapeSelectionHandler({ controller });
             handler.finishOnClick = false;
-            view.detectShapes = () => [createVisualShapeData()];
+            view.detectShapes = async () => [createVisualShapeData()];
             selection.setSelectedShapes = () => 1;
 
-            handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
-            handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
-            handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
+            await handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
 
             expect(successCalled).toBe(false);
 
@@ -532,7 +675,7 @@ describe("SubshapeSelectionHandler", () => {
             expect(successCalled).toBe(true);
         });
 
-        test("should call controller.success in multi mode when canFinish returns true", () => {
+        test("should call controller.success in multi mode when canFinish returns true", async () => {
             const controller = new AsyncController();
             let successCalled = false;
             controller.onCompleted(() => {
@@ -546,17 +689,17 @@ describe("SubshapeSelectionHandler", () => {
             handler.canFinish = () => true;
 
             const shapeData = createVisualShapeData();
-            view.detectShapes = () => [shapeData];
+            view.detectShapes = async () => [shapeData];
             selection.setSelectedShapes = () => 1;
 
-            handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
-            handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
-            handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
+            await handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
 
             expect(successCalled).toBe(true);
         });
 
-        test("should not complete in multi mode when canFinish returns false", () => {
+        test("should not complete in multi mode when canFinish returns false", async () => {
             const controller = new AsyncController();
             let successCalled = false;
             controller.onCompleted(() => {
@@ -570,17 +713,17 @@ describe("SubshapeSelectionHandler", () => {
             handler.canFinish = () => false;
 
             const shapeData = createVisualShapeData();
-            view.detectShapes = () => [shapeData];
+            view.detectShapes = async () => [shapeData];
             selection.setSelectedShapes = () => 1;
 
-            handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
-            handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
-            handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
+            await handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
 
             expect(successCalled).toBe(false);
         });
 
-        test("should pass the current selection to canFinish", () => {
+        test("should pass the current selection to canFinish", async () => {
             const controller = new AsyncController();
             const { handler, view, selection } = setupSubshapeSelectionHandler({
                 multiMode: true,
@@ -597,19 +740,19 @@ describe("SubshapeSelectionHandler", () => {
             };
 
             const shapeData = createVisualShapeData();
-            view.detectShapes = () => [shapeData];
+            view.detectShapes = async () => [shapeData];
             selection.setSelectedShapes = () => 1;
 
-            handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
-            handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
-            handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerMove(view, createPointerEvent({ pointerId: 1, buttons: 1 }));
+            await handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
 
             expect(received).toBe(selected);
         });
     });
 
     describe("pointerOut", () => {
-        test("should clean highlights and reset mouse state on primary pointer out", () => {
+        test("should clean highlights and reset mouse state on primary pointer out", async () => {
             const { handler, view, removeCalls } = setupSubshapeSelectionHandler();
 
             const shapeData = createVisualShapeData();
@@ -624,7 +767,7 @@ describe("SubshapeSelectionHandler", () => {
     });
 
     describe("keyDown", () => {
-        test("should cancel on Escape via controller", () => {
+        test("should cancel on Escape via controller", async () => {
             const controller = new AsyncController();
             let cancelled = false;
             controller.onCancelled(() => {
@@ -637,7 +780,7 @@ describe("SubshapeSelectionHandler", () => {
             expect(cancelled).toBe(true);
         });
 
-        test("should clear selection on Escape without controller", () => {
+        test("should clear selection on Escape without controller", async () => {
             const { handler, view, selection } = setupSubshapeSelectionHandler();
 
             let cleared = false;
@@ -649,7 +792,7 @@ describe("SubshapeSelectionHandler", () => {
             expect(cleared).toBe(true);
         });
 
-        test("should cycle highlight on Tab", () => {
+        test("should cycle highlight on Tab", async () => {
             const { handler, view, addCalls } = setupSubshapeSelectionHandler();
 
             const shape1 = createVisualShapeData();
@@ -663,7 +806,7 @@ describe("SubshapeSelectionHandler", () => {
             expect(addCalls[0].shape).toBe(shape2.owner);
         });
 
-        test("should complete on Enter and call controller.success", () => {
+        test("should complete on Enter and call controller.success", async () => {
             const controller = new AsyncController();
             let completed = false;
             controller.onCompleted(() => {
@@ -683,7 +826,7 @@ describe("SubshapeSelectionHandler", () => {
     });
 
     describe("dispose", () => {
-        test("should only dispose once", () => {
+        test("should only dispose once", async () => {
             const { handler } = setupSubshapeSelectionHandler();
             const disposeInternalSpy = rs.spyOn(handler as any, "disposeInternal");
 
@@ -695,20 +838,20 @@ describe("SubshapeSelectionHandler", () => {
     });
 
     describe("integration: rectangle selection", () => {
-        test("should use rect detection when mouse is dragged", () => {
+        test("should use rect detection when mouse is dragged", async () => {
             const { handler, view, addCalls } = setupSubshapeSelectionHandler({ multiMode: true });
 
             const shapeData = createVisualShapeData();
-            view.detectShapesRect = () => [shapeData];
+            view.detectShapesRect = async () => [shapeData];
 
             // pointerDown at (100, 100)
-            handler.pointerDown(
+            await handler.pointerDown(
                 view,
                 createPointerEvent({ pointerId: 1, offsetX: 100, offsetY: 100, clientX: 150, clientY: 150 }),
             );
 
             // pointerMove far away — should trigger rect detection (>3px threshold)
-            handler.pointerMove(
+            await handler.pointerMove(
                 view,
                 createPointerEvent({
                     pointerId: 1,
@@ -726,13 +869,13 @@ describe("SubshapeSelectionHandler", () => {
     });
 
     describe("integration: complete subshape selection flow", () => {
-        test("should select a subshape (face) from click to release", () => {
+        test("should select a subshape (face) from click to release", async () => {
             const { handler, view, selection } = setupSubshapeSelectionHandler({
                 shapeType: ShapeTypes.face,
             });
 
             const shapeData = createVisualShapeData({ indexes: [0] });
-            view.detectShapes = () => [shapeData];
+            view.detectShapes = async () => [shapeData];
 
             let selectedShapes: VisualShapeData[] = [];
             let passedState: number | undefined;
@@ -743,12 +886,12 @@ describe("SubshapeSelectionHandler", () => {
             };
 
             // Full interaction
-            handler.pointerDown(view, createPointerEvent({ pointerId: 1, offsetX: 50, offsetY: 50 }));
-            handler.pointerMove(
+            await handler.pointerDown(view, createPointerEvent({ pointerId: 1, offsetX: 50, offsetY: 50 }));
+            await handler.pointerMove(
                 view,
                 createPointerEvent({ pointerId: 1, offsetX: 50, offsetY: 50, buttons: 1 }),
             );
-            handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
+            await handler.pointerUp(view, createPointerEvent({ pointerId: 1 }));
 
             expect(selectedShapes).toHaveLength(1);
             expect(selectedShapes[0]).toBe(shapeData);

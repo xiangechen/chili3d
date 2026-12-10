@@ -1,0 +1,102 @@
+{
+    "//": "Line-drawing preview regression: while dragging the second point, the preview must not be swallowed by the per-frame intermediate state. SnapEventHandler used to remove the preview at the start of pointerMove and then wait for asynchronous snapping (which can take several frames when picking requires remeshing), so every frame in between drew the \"preview removed\" state; Ginger rendering is driven by whenReady, so this gap reaches the screen every frame and shows up as a flickering line. The preview is now replaced only once the new snap point has been computed. Assertions: once a preview has been drawn during the gesture, later frames must not lose it; after the point is placed and the command exits, transient visuals are cleared and the line node has been created. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, '预览回归 box'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 20, 20, 20); const node = new core.EditableShapeNode({ document, name: '预览回归 box', shape }); document.modelManager.addNode(node); transaction.commit(); const view = globalThis.activeView; view.cameraController.fitContent({ duration: 0 }); view.update(); await view.whenReady(); return { width: view.width, height: view.height, hasRenderer: Boolean(view.renderer) }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(() => { const view = globalThis.activeView; const renderer = view.renderer; const context = view.document.visual.context; const rect = view.dom.getBoundingClientRect(); const halfWidth = view.width / 2; const halfHeight = view.height / 2; const at = (dx, dy) => ({ x: rect.left + halfWidth + dx, y: rect.top + halfHeight + dy }); const frames = []; const originalRedraw = renderer.redrawView; renderer.redrawView = function (...args) { frames.push(context.transient.count); return originalRedraw.apply(this, args); }; globalThis.__linePreview = { view, renderer, context, frames }; globalThis.__linePoints = { first: at(0, 0), moves: [at(-10, -40), at(0, -20), at(6, 6), at(14, 40), at(20, 70)] }; return globalThis.__linePoints; })()"
+        },
+        {
+            "kind": "runCommand",
+            "name": "create.line",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__linePoints.first",
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__linePoints.moves[0]",
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__linePoints.moves[1]",
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__linePoints.moves[2]",
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__linePoints.moves[3]",
+            "settle": false
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__linePoints.moves[4]",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const { frames } = globalThis.__linePreview; const shown = frames.findIndex((count) => count > 0); if (shown < 0) throw new Error('no preview was ever drawn during drawing: ' + JSON.stringify(frames)); const dropped = frames.slice(shown).filter((count) => count === 0).length; if (dropped > 0) throw new Error('the preview was swallowed by intermediate frames while drawing ' + dropped + ' times: ' + JSON.stringify(frames)); return { shown, frames }; })()"
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__linePoints.moves[2]",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 500,
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 300,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(() => { const { context } = globalThis.__linePreview; const visuals = context.visuals().length; if (visuals !== 2) throw new Error('after creating the line there should be 2 visuals (box + line), actual ' + visuals); if (context.transient.count !== 0) throw new Error('transient visuals were not cleaned up after leaving the command: ' + context.transient.count); return { visuals, transient: context.transient.count }; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "ginger-line-preview"
+        }
+    ]
+}

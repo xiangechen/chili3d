@@ -278,6 +278,60 @@ describe("PickTrimEdgeEventHandler", () => {
         intersectsSpy.mockRestore();
     });
 
+    test("highlightDetecteds should find intersections through a node-based visual", () => {
+        const { doc, context } = makeDoc();
+        const handler = new PickTrimEdgeEventHandler(doc, new AsyncController());
+        const view = makeView(doc);
+        const curve = {
+            firstParameter: () => 0,
+            lastParameter: () => 10,
+            parameter: rs.fn(() => 8),
+        };
+        const edge = {
+            shapeType: ShapeTypes.edge,
+            curve,
+            trim: rs.fn(() => ({ mesh: { edges: {} } })),
+            dispose: rs.fn(),
+            transformedMul: rs.fn(function (this: any) {
+                return this;
+            }),
+        } as unknown as IEdge;
+        const otherEdge = {
+            shapeType: ShapeTypes.edge,
+            dispose: rs.fn(),
+            transformedMul: rs.fn(function (this: any) {
+                return this;
+            }),
+        } as unknown as IEdge;
+        const otherVisual = {
+            node: {
+                shape: { value: otherEdge },
+                worldTransform: () => Matrix4.identity(),
+            },
+        };
+        context.boundingBoxIntersectFilter = rs.fn(() => [otherVisual]);
+        const intersectsSpy = rs
+            .spyOn(GeometryUtils, "intersects")
+            .mockImplementation((_edge, others) =>
+                others.length > 0 ? [{ point: XYZ.zero, parameter: 5 }] : [],
+            );
+        const detected = {
+            shape: edge,
+            owner: { boundingBox: () => BoundingBox.zero },
+            transform: Matrix4.identity(),
+            point: new XYZ({ x: 8, y: 0, z: 0 }),
+        } as unknown as VisualShapeData;
+
+        try {
+            (handler as any).highlightDetecteds(view, [detected]);
+
+            expect(intersectsSpy).toHaveBeenCalledWith(edge, [otherEdge]);
+            expect((handler as any).highlight.segments.deleteSegment).toEqual({ start: 5, end: 10 });
+        } finally {
+            intersectsSpy.mockRestore();
+        }
+    });
+
     test("highlightDetecteds should not highlight when the delete segment trims to nothing", () => {
         const { doc, highlighter, context } = makeDoc();
         const handler = new PickTrimEdgeEventHandler(doc, new AsyncController());

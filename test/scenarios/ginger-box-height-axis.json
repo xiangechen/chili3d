@@ -1,0 +1,55 @@
+{
+    "//": "Height-step axis of the box: the third point (height) is handled by `LengthAtAxisStep`, whose `SnapLengthAtAxisHandler` only attaches ObjectSnap and AxisSnap; AxisSnap draws a dashed line along the bottom face normal (the height axis), but the length used to be 1e15 x dot in world units, so the dash phase was completely distorted in f32 and the visible portion could fall entirely into a blank span, looking like there was no axis. The length is now derived from viewport pixels. Assertions: after the box's second point, move the cursor onto the height axis; the snap type should be axis, and a 120-300 px sampling window along the height-axis screen direction should show a green dashed line (coverage 25%-95%) with nothing on the opposite side. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); view.workplane = core.Plane.XY; view.cameraController.lookAt(new core.XYZ(150, 150, 150), new core.XYZ(20, 15, 10), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); const click = async (point) => { const screen = view.worldToScreen(point); const rect = view.dom.getBoundingClientRect(); const handler = view.document.visual.eventHandler; const event = { offsetX: screen.x, offsetY: screen.y, clientX: rect.left + screen.x, clientY: rect.top + screen.y, pointerType: 'mouse', button: 0, isPrimary: true, pointerId: 1, preventDefault() {}, stopImmediatePropagation() {} }; handler.pointerMove(view, event); await new Promise((resolve) => setTimeout(resolve, 120)); handler.pointerDown(view, event); handler.pointerUp(view, event); await new Promise((resolve) => setTimeout(resolve, 120)); }; globalThis.__boxClick = click; globalThis.__chiliTest.dispatch('create.box'); await new Promise((resolve) => setTimeout(resolve, 120)); await click(new core.XYZ(0, 0, 0)); await click(new core.XYZ(40, 30, 0)); return { handler: view.document.visual.eventHandler?.constructor?.name }; })()",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const handler = view.document.visual.eventHandler; if (handler?.constructor?.name !== 'SnapLengthAtAxisHandler') throw new Error('the height step was not entered: ' + handler?.constructor?.name); const base = handler.data?.point ?? new core.XYZ(40, 30, 0); const axis = handler.data?.direction?.normalize() ?? new core.XYZ(0, 0, 1); view.cameraController.lookAt(new core.XYZ(base.x + 300, base.y - 300, base.z + 300), base, new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); const rect = view.dom.getBoundingClientRect(); const s0 = view.worldToScreen(base); const s1 = view.worldToScreen(base.add(axis)); let dx = s1.x - s0.x; let dy = s1.y - s0.y; const len = Math.hypot(dx, dy); if (!len) throw new Error('the height axis degenerates on screen'); dx /= len; dy /= len; globalThis.__boxHeightMove = { x: rect.left + s0.x + dx * 60, y: rect.top + s0.y + dy * 60 }; globalThis.__boxHeightProbe = async () => { const view2 = globalThis.activeView; const handler2 = view2.document.visual.eventHandler; const type = handler2?.snaped?.type; if (type !== 'axis') throw new Error('height-axis snapping did not take effect: ' + type); const restore = view2.beginImageCapture(view2.width, view2.height); try { view2.update(); await view2.whenReady(); const image = await createImageBitmap(await (await fetch(view2.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(view2.width, view2.height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const data = context.getImageData(0, 0, view2.width, view2.height).data; const width = view2.width; const height = view2.height; const isGreen = (x, y) => { if (x < 0 || y < 0 || x >= width || y >= height) return false; const i = (y * width + x) * 4; const r = data[i]; const g = data[i + 1]; const b = data[i + 2]; return g > 140 && g - Math.max(r, b) > 40; }; const ref = view2.cameraController.worldToScreen(base, width, height); const along = view2.cameraController.worldToScreen(base.add(axis), width, height); let ax = along.x - ref.x; let ay = along.y - ref.y; const length = Math.hypot(ax, ay); ax /= length; ay /= length; const band = (x, y) => isGreen(x, y) || isGreen(Math.round(x - ay), Math.round(y + ax)) || isGreen(Math.round(x + ay), Math.round(y - ax)); const scan = (sign) => { let hits = 0; let total = 0; for (let k = 120; k <= 300; k += 2) { const x = Math.round(ref.x + ax * k * sign); const y = Math.round(ref.y + ay * k * sign); total++; if (band(x, y)) hits++; } return { hits, total, fraction: hits / total }; }; return { type, ref: [ref.x, ref.y], plus: scan(1), minus: scan(-1) }; } finally { restore(); } }; return { base: [base.x, base.y, base.z], dir: [dx, dy], move: globalThis.__boxHeightMove }; })()"
+        },
+        {
+            "kind": "moveEval",
+            "point": "globalThis.__boxHeightMove",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 700,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const sample = await globalThis.__boxHeightProbe(); const errors = globalThis.__errors.filter((message) => /Ginger|pick|不支持|does not support/.test(message)); const failure = { ...sample, errors }; if (errors.length > 0) throw new Error('the height step reported errors: ' + JSON.stringify(failure));  if (sample.plus.fraction < 0.25) throw new Error('the height axis has no dashed line: ' + JSON.stringify(failure));\n            if (sample.plus.fraction > 0.95) throw new Error('the height axis looks solid rather than dashed: ' + JSON.stringify(failure)); if (sample.minus.fraction > 0.05) throw new Error('the reverse side of the height axis should have no line: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-box-height-axis",
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        }
+    ]
+}

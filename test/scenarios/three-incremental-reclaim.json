@@ -1,0 +1,40 @@
+{
+    "//": "Three-backend parity for the incremental-reclaim flow: 128 sources instanced 128 times. Runs four Shape revisions, 32 retargets, 32 added instances and an 8-pair delete/undo, asserts a final pick works, and records per-operation timings, draw calls, triangles, renderer memory. Run with CHILI3D_URL='http://127.0.0.1:8080/?renderer=three'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const factory = document.application.shapeProvider.factory; const transaction = new core.Transaction(document, 'Three incremental reclaim'); transaction.start(); const nodes = []; const instances = []; for (let i = 0; i < 128; i++) { const node = new core.EditableShapeNode({ document, name: 'reclaim source ' + i, shape: factory.box(core.Plane.XY, 40, 30, 20) }); node.transform = core.Matrix4.fromTranslation((i % 16) * 60, Math.floor(i / 16) * 60, 0); document.modelManager.addNode(node); const instance = core.BodyInstanceNode.fromSource(node, core.Matrix4.fromTranslation((i % 16) * 60 + 30, Math.floor(i / 16) * 60, 0)); document.modelManager.addNode(instance); nodes.push(node); instances.push(instance); } transaction.commit(); const view = globalThis.activeView; const state = { nodes, instances, added: [], view, timings: [] }; globalThis.__reclaim = state; state.settle = async () => { view.update(); await new Promise((resolve) => requestAnimationFrame(resolve)); }; state.measure = async (name, action) => { const start = performance.now(); await action(); const documentMs = performance.now() - start; await state.settle(); state.timings.push({ name, documentMs, totalMs: performance.now() - start }); }; view.cameraController.lookAt(new core.XYZ(20, 15, 200), new core.XYZ(20, 15, 0), new core.XYZ(0, 1, 0)); await state.settle(); const selectedPoint = view.worldToScreen(new core.XYZ(20, 15, 20)); const selected = await view.detectShapes(core.ShapeTypes.face, selectedPoint.x, selectedPoint.y); if (selected.length === 0) throw new Error('Three reclaim initial face selection failed'); document.selection.setSelectedShapes(selected.slice(0, 1), core.VisualStates.faceSelected, false); await state.settle(); view.cameraController.lookAt(new core.XYZ(450, 300, 2200), new core.XYZ(450, 300, 0), new core.XYZ(0, 1, 0)); await state.settle(); return true; })().catch((error) => { throw new Error('Three reclaim initialization: ' + String(error)); })"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const { nodes } = globalThis.__reclaim; for (const height of [25, 30, 35, 40]) { await globalThis.__reclaim.measure('shapeReplace-' + height, async () => { const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'Three reclaim Shape ' + height); transaction.start(); nodes[0].shape = document.application.shapeProvider.factory.box(core.Plane.XY, 40, 30, height); transaction.commit(); }); } return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const state = globalThis.__reclaim; await state.measure('retarget-32', async () => { const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'Three reclaim retarget 32'); transaction.start(); for (let i = 0; i < 32; i++) state.instances[i].sourceId = state.nodes[(i + 1) % state.nodes.length].id; transaction.commit(); }); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const state = globalThis.__reclaim; await state.measure('add-32', async () => { const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'Three reclaim add 32'); transaction.start(); for (let i = 0; i < 32; i++) { const copy = core.BodyInstanceNode.fromSource(state.nodes[0], core.Matrix4.fromTranslation((i % 16) * 60 + 30, 480 + Math.floor(i / 16) * 60, 0)); document.modelManager.addNode(copy); state.added.push(copy); } transaction.commit(); }); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const state = globalThis.__reclaim; const removed = []; for (let i = 120; i < 128; i++) removed.push([state.nodes[i], state.instances[i]]); state.removed = removed; await state.measure('delete-8-pairs', async () => { const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'Three reclaim delete 8 pairs'); transaction.start(); for (const [node, instance] of removed) { instance.parent.remove(instance); node.parent.remove(node); } transaction.commit(); }); await state.measure('undo-delete-8-pairs', async () => { globalThis.activeDocument.history.undo(); }); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const { view } = globalThis.__reclaim; view.cameraController.lookAt(new core.XYZ(20, 15, 200), new core.XYZ(20, 15, 0), new core.XYZ(0, 1, 0)); await globalThis.__reclaim.settle(); const point = view.worldToScreen(new core.XYZ(20, 15, 40)); if ((await view.detectShapes(core.ShapeTypes.face, point.x, point.y)).length === 0) throw new Error('Three reclaim final Shape pick failed'); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "expression": "(async () => { const { view, timings } = globalThis.__reclaim; const info = view.renderer.info; const gl = view.renderer.getContext(); const debug = gl.getExtension('WEBGL_debug_renderer_info'); return { adapter: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : 'unknown', timings, drawCalls: info.render.calls, submittedTriangles: info.render.triangles, rendererMemory: info.memory, jsHeapUsedBytes: performance.memory?.usedJSHeapSize ?? null }; })()",
+            "log": true
+        },
+        {
+            "kind": "screenshot",
+            "name": "three-incremental-reclaim"
+        }
+    ]
+}

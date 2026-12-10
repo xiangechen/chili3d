@@ -1,0 +1,55 @@
+{
+    "//": "Per-object line width: `MeshData.lineWidth` used to be ignored by the adapter (the engine only had a scene-wide uniform width). Line width is now written into the line geometry (high 8 bits of the GCAD style / lod_sigma.w in the geometry table), the vertex shader converts it to an NDC half-width from the viewport height, and fragment coverage reads the same value. The scenario changes the edge color to white, creates two identical boxes, gives only B's edge mesh a 6-pixel width, and at an oblique view integrates subpixel luminance above the local backgrounds on both sides of A's and B's right-front vertical edges: A provides a narrow baseline and B covers about 6 physical pixels; removing the width then returns B to its own initial coverage. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; core.VisualConfig.defaultEdgeColor = 0xffffff; const transaction = new core.Transaction(document, 'Ginger 线宽回归'); transaction.start(); const factory = document.application.shapeProvider.factory; const boxA = new core.EditableShapeNode({ document, name: 'A', shape: factory.box(core.Plane.XY, 200, 200, 200) }); const boxB = new core.EditableShapeNode({ document, name: 'B', shape: factory.box(core.Plane.XY, 200, 200, 200) }); boxB.transform = core.Matrix4.fromTranslation(800, 0, 0); document.modelManager.addNode(boxA, boxB); transaction.commit(); globalThis.__width = { view, boxA, boxB }; view.cameraController.lookAt(new core.XYZ(1900, -2400, 900), new core.XYZ(450, 0, 80), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 400)); const sample = (x) => view.worldToScreen(new core.XYZ(x, 0, 80)); globalThis.__width.edges = { a: sample(0), b: sample(800) }; globalThis.__widthProbe = async () => { const current = globalThis.activeView; const restore = current.beginImageCapture(current.width, current.height); try { current.update(); await current.whenReady(); const image = await createImageBitmap(await (await fetch(current.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(current.width, current.height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const data = context.getImageData(0, 0, current.width, current.height).data; const widthAt = (point) => { const y = Math.round(point.y); const x = Math.round(point.x); const luminance = (px) => { const index = (y * current.width + px) * 4; return Math.max(data[index], data[index + 1], data[index + 2]); }; const backgrounds = [luminance(x - 10), luminance(x + 10)]; let coverage = 0; for (let dx = -10; dx <= 10; dx++) { const background = backgrounds[dx < 0 ? 0 : 1]; coverage += Math.max(0, luminance(x + dx) - background) / Math.max(1, 255 - background); } return coverage; }; const row = (point) => { const y = Math.round(point.y); const x = Math.round(point.x); const values = []; for (let dx = -10; dx <= 10; dx++) { const index = (y * current.width + x + dx) * 4; values.push(Math.max(data[index], data[index + 1], data[index + 2])); } return { x, y, values }; }; return { a: widthAt(globalThis.__width.edges.a), b: widthAt(globalThis.__width.edges.b), size: [current.width, current.height], ratio: current.pixelRatio(), contextRatio: current.document.visual.context.pixelRatio, lineWidths: [globalThis.__width.boxA.mesh.edges?.lineWidth, globalThis.__width.boxB.mesh.edges?.lineWidth], rowA: row(globalThis.__width.edges.a), rowB: row(globalThis.__width.edges.b) }; } finally { restore(); } }; const probe = await globalThis.__widthProbe(); globalThis.__width.defaultProbe = probe; return probe; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "00-default",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const state = globalThis.__width; const view = state.view; const edges = state.boxB.mesh.edges; if (!edges) throw new Error('B is missing its edge mesh'); edges.lineWidth = 6; view.document.visual.context.redrawNode([state.boxB]); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 400)); const probe = await globalThis.__widthProbe(); const detail = JSON.stringify(probe); if (probe.a < 2 || probe.a > 4.5) throw new Error('the edges of A should remain a narrow baseline (capture ratio 1): ' + detail); if (probe.b < 4 || probe.b > 8) throw new Error('edges with 6-pixel line width should cover about 6 physical pixels: ' + detail); if (probe.b <= probe.a + 0.5) throw new Error('the line width of B should be greater than that of A: ' + detail); const errors = globalThis.__errors.filter((message) => /Ginger|线宽|width/i.test(message)); if (errors.length > 0) throw new Error('line width reported errors: ' + detail + JSON.stringify(errors)); return probe; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-wide",
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const state = globalThis.__width; const view = state.view; const edges = state.boxB.mesh.edges; if (!edges) throw new Error('B is missing its edge mesh'); edges.lineWidth = undefined; view.document.visual.context.redrawNode([state.boxB]); view.update(); await view.whenReady(); await new Promise((resolve) => setTimeout(resolve, 400)); const probe = await globalThis.__widthProbe(); if (Math.abs(probe.b - state.defaultProbe.b) > 0.5) throw new Error('after clearing the line width, B should return to its initial line width: ' + JSON.stringify(probe)); return probe; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "02-restored",
+            "settle": false
+        }
+    ]
+}

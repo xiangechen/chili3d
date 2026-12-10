@@ -92,11 +92,11 @@ describe("ShowPropertyEventHandler", () => {
     // ── constructor ───────────────────────────────────────────────
 
     describe("constructor", () => {
-        test("should subscribe to selection.onNodeChanged", () => {
+        test("should subscribe to selection.onNodeChanged", async () => {
             expect(listeners.length).toBe(1);
         });
 
-        test("should be an instance of ShowPropertyEventHandler", () => {
+        test("should be an instance of ShowPropertyEventHandler", async () => {
             expect(handler).toBeInstanceOf(ShowPropertyEventHandler);
         });
     });
@@ -104,7 +104,7 @@ describe("ShowPropertyEventHandler", () => {
     // ── handleSelectionChanged ────────────────────────────────────
 
     describe("handleSelectionChanged", () => {
-        test("should publish showProperties event when selection changes", () => {
+        test("should publish showProperties event when selection changes", async () => {
             const selectedNodes: INode[] = [{ id: "node-1" } as INode];
 
             // Trigger the subscription callback
@@ -120,7 +120,7 @@ describe("ShowPropertyEventHandler", () => {
             expect(latest.args[1]).toBe(selectedNodes);
         });
 
-        test("should publish showProperties with all selected nodes", () => {
+        test("should publish showProperties with all selected nodes", async () => {
             const nodes: INode[] = [{ id: "a" } as INode, { id: "b" } as INode, { id: "c" } as INode];
 
             listeners[0](nodes);
@@ -131,7 +131,7 @@ describe("ShowPropertyEventHandler", () => {
             expect(latest.args[1].length).toBe(3);
         });
 
-        test("should handle empty selection", () => {
+        test("should handle empty selection", async () => {
             listeners[0]([]);
 
             const showPropsEvents = collectedEvents.filter((e) => e.event === "showProperties");
@@ -139,7 +139,7 @@ describe("ShowPropertyEventHandler", () => {
             expect(latest.args[1]).toEqual([]);
         });
 
-        test("should publish event each time selection changes", () => {
+        test("should publish event each time selection changes", async () => {
             const before = collectedEvents.length;
 
             listeners[0]([{ id: "1" } as INode]);
@@ -154,7 +154,7 @@ describe("ShowPropertyEventHandler", () => {
     // ── disposeInternal ───────────────────────────────────────────
 
     describe("disposeInternal", () => {
-        test("should remove onNodeChanged listener on dispose", () => {
+        test("should remove onNodeChanged listener on dispose", async () => {
             expect(listeners.length).toBe(1);
 
             handler.dispose();
@@ -162,7 +162,7 @@ describe("ShowPropertyEventHandler", () => {
             expect(listeners.length).toBe(0);
         });
 
-        test("should not keep any listeners after dispose", () => {
+        test("should not keep any listeners after dispose", async () => {
             handler.dispose();
 
             expect(listeners.length).toBe(0);
@@ -184,7 +184,7 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
     let node: DimensionAnnotation;
     let historyAdds: IHistoryRecord[];
     let updateCalls: number;
-    let clearSelectionCalls: number;
+    let selectedNodes: INode[][];
 
     const pointer = (x: number, y: number) =>
         ({
@@ -199,10 +199,10 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
     beforeEach(() => {
         historyAdds = [];
         updateCalls = 0;
-        clearSelectionCalls = 0;
+        selectedNodes = [];
         document = createMockDocument({
             history: { add: (record: IHistoryRecord) => void historyAdds.push(record) },
-            selection: { clearSelection: () => clearSelectionCalls++ },
+            selection: { setSelectedNodes: (nodes: INode[]) => selectedNodes.push(nodes) },
         });
         node = new DimensionAnnotation({
             document,
@@ -216,7 +216,7 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
         document.visual.context.getNode = (v) => (v === visualObj ? node : undefined);
         view = createMockView({
             document,
-            detectVisual: () => [visualObj],
+            detectVisual: async () => [visualObj],
             update: () => updateCalls++,
         });
         handler = new ShowPropertyEventHandler(document);
@@ -226,27 +226,27 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
         handler.dispose();
     });
 
-    test("drags the text point when the press misses both grips", () => {
-        handler.pointerDown(view, pointer(500, 400));
-        handler.pointerMove(view, pointer(520, 380));
-        handler.pointerUp(view, pointer(520, 380));
+    test("drags the text point when the press misses both grips", async () => {
+        await handler.pointerDown(view, pointer(500, 400));
+        await handler.pointerMove(view, pointer(520, 380));
+        await handler.pointerUp(view, pointer(520, 380));
 
         expect(node.textPoint).toEqual(new XYZ(120, -80, 0));
         expect(node.startPoint).toEqual(start);
         expect(updateCalls).toBeGreaterThan(0);
     });
 
-    test("drags the start grip when the press lands on it", () => {
-        handler.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
-        handler.pointerMove(view, pointer(450, 350));
-        handler.pointerUp(view, pointer(450, 350));
+    test("drags the start grip when the press lands on it", async () => {
+        await handler.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
+        await handler.pointerMove(view, pointer(450, 350));
+        await handler.pointerUp(view, pointer(450, 350));
 
         expect(node.startPoint).toEqual(new XYZ(50, -50, 0));
         expect(node.endPoint).toEqual(end);
         expect(node.textPoint).toEqual(text);
     });
 
-    test("dragging one end of a bound linear dimension detaches only that end", () => {
+    test("dragging one end of a bound linear dimension detaches only that end", async () => {
         node.association = {
             kind: "pointPair",
             start: { nodeId: "body", ref: {}, point: { x: 0, y: 0, z: 0 } },
@@ -254,9 +254,9 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
             placement: { along: 5, lateral: 8, normal: { x: 0, y: 0, z: 1 } },
         };
 
-        handler.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
-        handler.pointerMove(view, pointer(450, 350));
-        handler.pointerUp(view, pointer(450, 350));
+        await handler.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
+        await handler.pointerMove(view, pointer(450, 350));
+        await handler.pointerUp(view, pointer(450, 350));
 
         const association = node.association;
         expect(association?.kind).toBe("pointPair");
@@ -265,7 +265,7 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
         expect(association.end.nodeId).toBe("body");
     });
 
-    test("dragging an attachment point of a radial dimension drops the association", () => {
+    test("dragging an attachment point of a radial dimension drops the association", async () => {
         node.dimensionType = "radial";
         node.planeNormal = XYZ.unitZ;
         node.association = {
@@ -277,29 +277,30 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
             distance: 10,
         };
 
-        handler.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
-        handler.pointerMove(view, pointer(450, 350));
-        handler.pointerUp(view, pointer(450, 350));
+        await handler.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
+        await handler.pointerMove(view, pointer(450, 350));
+        await handler.pointerUp(view, pointer(450, 350));
 
         expect(node.association).toBeUndefined();
     });
 
-    test("a press without movement stays a plain click: no drag, no history", () => {
-        handler.pointerDown(view, pointer(500, 400));
-        handler.pointerUp(view, pointer(500, 400));
+    test("a press without movement stays a plain click: no drag, no history", async () => {
+        await handler.pointerDown(view, pointer(500, 400));
+        await handler.pointerUp(view, pointer(500, 400));
 
         expect(node.textPoint).toEqual(text);
         expect(historyAdds).toHaveLength(0);
-        // the normal selection path still ran
-        expect(clearSelectionCalls).toBe(1);
+        // With no hover before the click, the latest pick is still completed first before
+        // entering the normal selection path.
+        expect(selectedNodes).toEqual([[node]]);
     });
 
-    test("a drag commits as a single undo step that restores the original point", () => {
-        handler.pointerDown(view, pointer(500, 400));
-        handler.pointerMove(view, pointer(520, 380));
-        handler.pointerMove(view, pointer(540, 360));
-        handler.pointerMove(view, pointer(560, 340));
-        handler.pointerUp(view, pointer(560, 340));
+    test("a drag commits as a single undo step that restores the original point", async () => {
+        await handler.pointerDown(view, pointer(500, 400));
+        await handler.pointerMove(view, pointer(520, 380));
+        await handler.pointerMove(view, pointer(540, 360));
+        await handler.pointerMove(view, pointer(560, 340));
+        await handler.pointerUp(view, pointer(560, 340));
 
         expect(node.textPoint).toEqual(new XYZ(160, -40, 0));
         expect(historyAdds).toHaveLength(1);
@@ -311,19 +312,19 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
         expect(node.textPoint).toEqual(text);
     });
 
-    test("Escape mid-drag rolls back and records nothing", () => {
-        handler.pointerDown(view, pointer(500, 400));
-        handler.pointerMove(view, pointer(520, 380));
+    test("Escape mid-drag rolls back and records nothing", async () => {
+        await handler.pointerDown(view, pointer(500, 400));
+        await handler.pointerMove(view, pointer(520, 380));
         expect(node.textPoint).not.toEqual(text);
 
         handler.keyDown(view, { key: "Escape" } as KeyboardEvent);
-        handler.pointerUp(view, pointer(520, 380));
+        await handler.pointerUp(view, pointer(520, 380));
 
         expect(node.textPoint).toEqual(text);
         expect(historyAdds).toHaveLength(0);
     });
 
-    test("a degenerate dimension cannot be dragged and falls back to selection", () => {
+    test("a degenerate dimension cannot be dragged and falls back to selection", async () => {
         const flat = new DimensionAnnotation({
             document,
             annotationType: "dimension",
@@ -334,17 +335,72 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
         });
         document.visual.context.getNode = () => flat;
 
-        handler.pointerDown(view, pointer(400, 300));
-        handler.pointerMove(view, pointer(450, 350));
-        handler.pointerUp(view, pointer(450, 350));
+        await handler.pointerDown(view, pointer(400, 300));
+        await handler.pointerMove(view, pointer(450, 350));
+        await handler.pointerUp(view, pointer(450, 350));
 
         expect(flat.startPoint).toEqual(XYZ.zero);
         expect(historyAdds).toHaveLength(0);
     });
 
-    test("dispose mid-drag rolls back", () => {
-        handler.pointerDown(view, pointer(500, 400));
-        handler.pointerMove(view, pointer(520, 380));
+    /**
+     * A view whose detection only finishes once the test releases it — the ordering a
+     * frame-awaiting backend (Ginger) produces whenever the pointer outruns a pick.
+     */
+    function gatedView(detected: IVisualObject[]) {
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        // Gate only the pick from the press; the pick on release (which `pointerUp`
+        // schedules itself) returns as usual, otherwise the test would stall on "release
+        // waiting for press" and would no longer reproduce the real race ordering.
+        let gated = true;
+        const slow = createMockView({
+            document,
+            detectVisual: async () => {
+                if (gated) {
+                    gated = false;
+                    await gate;
+                }
+                return detected;
+            },
+            update: () => updateCalls++,
+        });
+        return { slow, release };
+    }
+
+    test("a release that overtakes the async press does not leave a rubber band armed", async () => {
+        const { slow, release } = gatedView([]);
+
+        const press = handler.pointerDown(slow, pointer(500, 400));
+        await handler.pointerUp(slow, pointer(500, 400));
+        release();
+        await press;
+
+        expect((handler as any).mouse.isDown).toBe(false);
+        expect((handler as any).rect).toBeUndefined();
+    });
+
+    test("a release that overtakes the async press does not resurrect a pending drag", async () => {
+        const hit = {} as IVisualObject;
+        document.visual.context.getNode = ((v: IVisualObject) => (v === hit ? node : undefined)) as never;
+        const { slow, release } = gatedView([hit]);
+
+        const press = handler.pointerDown(slow, pointer(500, 400));
+        await handler.pointerUp(slow, pointer(500, 400));
+        release();
+        await press;
+        await handler.pointerMove(slow, pointer(520, 380));
+
+        expect(node.textPoint).toEqual(text);
+        expect(historyAdds).toHaveLength(0);
+        expect((handler as any)._pendingDrag).toBeUndefined();
+    });
+
+    test("dispose mid-drag rolls back", async () => {
+        await handler.pointerDown(view, pointer(500, 400));
+        await handler.pointerMove(view, pointer(520, 380));
         expect(node.textPoint).not.toEqual(text);
 
         handler.dispose();
@@ -366,13 +422,13 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
         return { h, snap, clear };
     }
 
-    test("an endpoint drag lands on the snapped feature point, not the plane", () => {
+    test("an endpoint drag lands on the snapped feature point, not the plane", async () => {
         const snapPoint = new XYZ(99, 88, 7);
         const { h, snap, clear } = handlerWithSnap(snapPoint);
 
-        h.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
-        h.pointerMove(view, pointer(450, 350));
-        h.pointerUp(view, pointer(450, 350));
+        await h.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
+        await h.pointerMove(view, pointer(450, 350));
+        await h.pointerUp(view, pointer(450, 350));
 
         expect(snap).toHaveBeenCalled();
         expect(node.startPoint).toEqual(snapPoint);
@@ -380,18 +436,18 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
         h.dispose();
     });
 
-    test("an endpoint drag falls back to the drag plane when nothing is snapped", () => {
+    test("an endpoint drag falls back to the drag plane when nothing is snapped", async () => {
         const { h } = handlerWithSnap(undefined);
 
-        h.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
-        h.pointerMove(view, pointer(450, 350));
-        h.pointerUp(view, pointer(450, 350));
+        await h.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
+        await h.pointerMove(view, pointer(450, 350));
+        await h.pointerUp(view, pointer(450, 350));
 
         expect(node.startPoint).toEqual(new XYZ(50, -50, 0));
         h.dispose();
     });
 
-    test("a text drag never consults the object snap", () => {
+    test("a text drag never consults the object snap", async () => {
         const createSnap = rs.fn();
         const h = new (class extends ShowPropertyEventHandler {
             protected override createObjectSnap(): ObjectSnap {
@@ -400,27 +456,27 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
             }
         })(document);
 
-        h.pointerDown(view, pointer(500, 400));
-        h.pointerMove(view, pointer(520, 380));
-        h.pointerUp(view, pointer(520, 380));
+        await h.pointerDown(view, pointer(500, 400));
+        await h.pointerMove(view, pointer(520, 380));
+        await h.pointerUp(view, pointer(520, 380));
 
         expect(createSnap).not.toHaveBeenCalled();
         expect(node.textPoint).toEqual(new XYZ(120, -80, 0));
         h.dispose();
     });
 
-    test("the object snap is cleared when a drag is cancelled", () => {
+    test("the object snap is cleared when a drag is cancelled", async () => {
         const { h, clear } = handlerWithSnap(undefined);
 
-        h.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
-        h.pointerMove(view, pointer(450, 350));
+        await h.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
+        await h.pointerMove(view, pointer(450, 350));
         h.keyDown(view, { key: "Escape" } as KeyboardEvent);
 
         expect(clear).toHaveBeenCalledTimes(1);
         h.dispose();
     });
 
-    test("detection includes faces for the occlusion filter, handed to the snap last", () => {
+    test("detection includes faces for the occlusion filter, handed to the snap last", async () => {
         const snap = rs.fn((_data: MouseAndDetected) => undefined);
         const stub = { snap, clear: () => {}, removeDynamicObject: () => {} } as unknown as ObjectSnap;
         const h = new (class extends ShowPropertyEventHandler {
@@ -432,14 +488,14 @@ describe("ShowPropertyEventHandler dimension dragging", () => {
         const face = { shape: { shapeType: ShapeTypes.face } } as VisualShapeData;
         const edge = { shape: { shapeType: ShapeTypes.edge } } as VisualShapeData;
         let seenMask: ShapeType | undefined;
-        view.detectShapes = (mask: ShapeType) => {
+        view.detectShapes = async (mask: ShapeType) => {
             seenMask = mask;
             return [face, edge];
         };
 
-        h.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
-        h.pointerMove(view, pointer(450, 350));
-        h.pointerUp(view, pointer(450, 350));
+        await h.pointerDown(view, pointer(GRIP_START.x + 2, GRIP_START.y - 1));
+        await h.pointerMove(view, pointer(450, 350));
+        await h.pointerUp(view, pointer(450, 350));
 
         expect(seenMask).toBe((ShapeTypes.edge | ShapeTypes.vertex | ShapeTypes.face) as ShapeType);
         expect(snap).toHaveBeenCalledTimes(1);

@@ -1,0 +1,28 @@
+{
+    "//": "Screen-space line antialiasing: a 1 CSS-pixel shallow diagonal must use the same analytic coverage along its body and round caps. Sample the integrated perpendicular luminance at both endpoints and several body positions with bilinear subpixel reads; a rectangular opaque cap or MSAA-only body makes those areas diverge. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; core.VisualConfig.defaultEdgeColor = 0xffffff; const transaction = new core.Transaction(document, '线段抗锯齿回归'); transaction.start(); const shape = document.application.shapeProvider.factory.line(new core.XYZ(-100, -75, 0), new core.XYZ(100, -45, 0)); const node = new core.EditableShapeNode({ document, name: '浅斜率白线', shape }); document.modelManager.addNode(node); transaction.commit(); const edges = node.mesh.edges; if (!edges) throw new Error('line mesh is missing'); edges.lineWidth = 1; document.visual.context.redrawNode([node]); view.cameraController.lookAt(new core.XYZ(0, -60, 300), new core.XYZ(0, -60, 0), new core.XYZ(0, 1, 0), { duration: 0 }); view.update(); await view.whenReady(); globalThis.__lineAA = { view, a: [-100, -75], b: [100, -45] }; return { width: view.width, height: view.height, pixelRatio: view.pixelRatio() }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const { view, a, b } = globalThis.__lineAA; const width = 740; const height = 478; const restore = view.beginImageCapture(width, height); try { view.update(); await view.whenReady(); const url = view.canvasElement.toDataURL(); globalThis.__lineAA.image = url; const image = await createImageBitmap(await (await fetch(url)).blob()); const canvas = new OffscreenCanvas(width, height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const data = context.getImageData(0, 0, width, height).data; const luminance = (x, y) => { const ix = Math.max(0, Math.min(width - 2, Math.floor(x))); const iy = Math.max(0, Math.min(height - 2, Math.floor(y))); const fx = Math.max(0, Math.min(1, x - ix)); const fy = Math.max(0, Math.min(1, y - iy)); const at = (px, py) => { const offset = (py * width + px) * 4; return Math.max(data[offset], data[offset + 1], data[offset + 2]); }; return at(ix, iy) * (1 - fx) * (1 - fy) + at(ix + 1, iy) * fx * (1 - fy) + at(ix, iy + 1) * (1 - fx) * fy + at(ix + 1, iy + 1) * fx * fy; }; const background = luminance(4, 4); const project = (point) => view.cameraController.worldToScreen(new core.XYZ(point[0], point[1], 0), width, height); const start = project(a); const end = project(b); const delta = { x: end.x - start.x, y: end.y - start.y }; const length = Math.hypot(delta.x, delta.y); const perpendicular = { x: -delta.y / length, y: delta.x / length }; const sample = (t) => { const center = { x: start.x + delta.x * t, y: start.y + delta.y * t }; let area = 0; for (let offset = -6; offset <= 6; offset += 0.25) { const value = luminance(center.x + perpendicular.x * offset, center.y + perpendicular.y * offset); area += Math.max(0, value - background) * 0.25; } return area / 255; }; const samples = [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1].map((t) => ({ t, area: sample(t) })); const areas = samples.map((entry) => entry.area); const min = Math.min(...areas); const max = Math.max(...areas); const ratio = max / Math.max(min, 1e-6); if (min < 0.45) throw new Error('the line is discontinuous or its caps are missing: ' + JSON.stringify({ background, samples })); if (ratio > 1.4) throw new Error('body and cap coverage are inconsistent: ' + JSON.stringify({ background, samples, ratio })); return { background, start, end, samples, ratio, msaa: JSON.parse(view.renderer.statsJson()).msaaSamples }; } finally { restore(); } })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const image = document.createElement('img'); image.src = globalThis.__lineAA.image; image.style.display = 'block'; image.style.width = '740px'; image.style.height = '478px'; document.body.replaceChildren(image); document.body.style.margin = '0'; return true; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-line-antialias",
+            "settle": false
+        }
+    ]
+}

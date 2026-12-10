@@ -1,0 +1,53 @@
+{
+    "//": "Dimension annotations entering the Ginger viewport: the adapter used to throw \"node type DimensionAnnotation\" for DimensionAnnotation in addNode; the exception surfaced from ModelManager's node notification chain, interrupting the annotation command's preview/commit and freezing the view on the previous frame (the user-visible \"view frozen\"). Annotations are now registered for drawing by the transient layer: dimension lines and arrows are unlit lines/quads, and text is triangulated with core's font service; annotations do not enter the document record stream, so adding or removing them does not rebuild the scene. Assertions: the real command flow (pick two points + annotation position) commits with no rendering/picking errors; the transient layer receives 1 annotation (3 dimension lines + arrow triangles + text triangles after the font arrives); the scene version does not change because of the annotation; moving to the back of the annotation plane does not mirror incorrectly; after delete/undo the annotation count returns to 0/1 and the renderer is unchanged. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, '标注回归'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '板', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 40, 30, 20) }); document.modelManager.addNode(node); transaction.commit(); view.cameraController.lookAt(new core.XYZ(20, -90, 65), new core.XYZ(20, 10, 12), new core.XYZ(0, 0, 1)); view.update(); await view.whenReady(); globalThis.__sceneRevision = view.document.visual.context.sceneRevision; globalThis.__renderer = view.renderer; const rect = view.dom.getBoundingClientRect(); const at = (x, y, z) => { const p = view.worldToScreen(new core.XYZ(x, y, z)); return { x: rect.left + p.x, y: rect.top + p.y }; }; globalThis.__pts = { a: at(0, 0, 20), b: at(40, 0, 20), text: at(20, -30, 20) }; return { rect: [rect.left, rect.top, rect.width, rect.height], pts: globalThis.__pts }; })()"
+        },
+        { "kind": "runCommand", "name": "annotate.dimension", "settle": false },
+        { "kind": "wait", "ms": 500, "settle": false },
+        { "kind": "clickEval", "point": "globalThis.__pts.a", "settle": false },
+        { "kind": "wait", "ms": 600, "settle": false },
+        { "kind": "clickEval", "point": "globalThis.__pts.b", "settle": false },
+        { "kind": "wait", "ms": 800, "settle": false },
+        { "kind": "moveEval", "point": "globalThis.__pts.text", "settle": false },
+        { "kind": "wait", "ms": 800, "settle": false },
+        { "kind": "clickEval", "point": "globalThis.__pts.text", "settle": false },
+        { "kind": "wait", "ms": 1500, "settle": false },
+        { "kind": "key", "text": "Escape", "settle": false },
+        { "kind": "wait", "ms": 500, "settle": false },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const document = globalThis.activeDocument; const started = Date.now(); while (core.defaultFontService.outline === undefined && Date.now() - started < 150000) await new Promise((resolve) => setTimeout(resolve, 250)); await view.whenReady(); const names = []; const walk = (node) => { names.push(node.constructor.name); for (let child = node.firstChild; child; child = child.nextSibling) walk(child); }; walk(document.modelManager.rootNode); const errors = globalThis.__errors.filter((message) => /Ginger|pick/.test(message)); const stats = view.annotationStats(); const sceneRevision = view.document.visual.context.sceneRevision; const failure = { font: core.defaultFontService.outline !== undefined, names, errors, stats, sceneRevision, base: globalThis.__sceneRevision }; if (errors.length > 0) throw new Error('creating the dimension annotation reported errors: ' + JSON.stringify(failure)); if (!names.includes('DimensionAnnotation')) throw new Error('the annotation node was not created: ' + JSON.stringify(failure)); if (!failure.font) throw new Error('the font is not loaded, so the text cannot be triangulated: ' + JSON.stringify(failure)); if (stats.annotations !== 1) throw new Error('the transient layer did not receive the annotation: ' + JSON.stringify(failure)); if (!(stats.segments >= 3)) throw new Error('too few dimension line segments: ' + JSON.stringify(failure)); if (!(stats.triangles >= 3)) throw new Error('arrow/text triangles are missing: ' + JSON.stringify(failure)); if (sceneRevision !== globalThis.__sceneRevision) throw new Error('the annotation triggered a document scene rebuild: ' + JSON.stringify(failure)); if (view.renderer !== globalThis.__renderer) throw new Error('the annotation replaced the renderer: ' + JSON.stringify(failure)); globalThis.__annotation = (() => { let found; const visit = (node) => { if (node.constructor.name === 'DimensionAnnotation') found = node; for (let child = node.firstChild; child; child = child.nextSibling) visit(child); }; visit(document.modelManager.rootNode); return found; })(); return { fontMs: Date.now() - started, stats, sceneRevision }; })()"
+        },
+        { "kind": "screenshot", "name": "01-dimension" },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; view.cameraController.lookAt(new core.XYZ(20, -90, -65), new core.XYZ(20, 10, 12), new core.XYZ(0, 0, 1)); view.update(); await view.whenReady(); const errors = globalThis.__errors.filter((message) => /Ginger|pick/.test(message)); const stats = view.annotationStats(); const failure = { errors, stats }; if (errors.length > 0) throw new Error('viewing from behind the annotation plane reported errors: ' + JSON.stringify(failure)); if (stats.annotations !== 1 || !(stats.triangles >= 3)) throw new Error('the annotation vanished when viewed from behind: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        { "kind": "screenshot", "name": "02-backside" },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const document = globalThis.activeDocument; const annotation = globalThis.__annotation; const transaction = new core.Transaction(document, '删除标注'); transaction.start(); annotation.parent.remove(annotation); transaction.commit(); view.update(); await view.whenReady(); const errors = globalThis.__errors.filter((message) => /Ginger|pick/.test(message)); const removed = view.annotationStats(); const replaced = view.renderer !== globalThis.__renderer; const failure = { errors, removed, replaced }; if (errors.length > 0) throw new Error('deleting the annotation reported errors: ' + JSON.stringify(failure)); if (removed.annotations !== 0) throw new Error('the annotation remains in the transient layer after deletion: ' + JSON.stringify(failure)); if (replaced) throw new Error('deleting the annotation replaced the renderer: ' + JSON.stringify(failure)); if (view.document.visual.context.sceneRevision !== globalThis.__sceneRevision) throw new Error('deleting the annotation triggered a document scene rebuild: ' + JSON.stringify(failure)); document.history.undo(); view.update(); await view.whenReady(); const restored = view.annotationStats(); if (restored.annotations !== 1) throw new Error('the annotation was not restored after undo: ' + JSON.stringify({ restored })); return { removed, restored }; })()"
+        },
+        { "kind": "screenshot", "name": "03-restored" }
+    ]
+}

@@ -16,13 +16,21 @@ import {
     type Locale,
     Logger,
 } from "@chili3d/core";
+// Type-only on purpose: `@chili3d/ginger` is still imported dynamically in the `use*`
+// methods below, so a build that never selects it does not pull the package into the
+// main chunk.
+import type { GingerRendererOptions } from "@chili3d/ginger";
 import { DefaultDataExchange } from "./defaultDataExchange";
+import { installApplicationErrorCapture } from "./errorCapture";
+import { detectRenderer, hasWebGL2 } from "./rendererSupport";
 import {
     DefaultRibbon,
     mergeRibbonProfiles,
     ParametricRibbonProfiles,
     type RibbonProfileExtra,
 } from "./ribbon";
+
+export type { GingerRendererOptions };
 
 export class AppBuilder {
     protected readonly _inits: (() => Promise<void>)[] = [];
@@ -33,6 +41,7 @@ export class AppBuilder {
     protected _window?: IWindow;
 
     constructor() {
+        this.installErrorCapture();
         this.initI18n();
         this.initConfig();
         this.ensureAPI();
@@ -61,6 +70,10 @@ export class AppBuilder {
                 I18n.addLanguage((i18n as { [key: string]: Locale })[key]);
             }
         });
+    }
+
+    installErrorCapture() {
+        installApplicationErrorCapture();
     }
 
     useIndexedDB() {
@@ -103,11 +116,61 @@ export class AppBuilder {
     }
 
     useThree(): this {
-        this._inits.push(async () => {
-            Logger.info("initializing three");
+        this._inits.push(() => this.initThree());
+        return this;
+    }
 
-            const three = await import("@chili3d/three");
-            this._visualFactory = new three.ThreeVisulFactory((d) => new ShowPropertyEventHandler(d));
+    useGinger(options?: GingerRendererOptions): this {
+        this._inits.push(() => this.initGinger(options));
+        return this;
+    }
+
+    protected async initThree(): Promise<void> {
+        Logger.info("initializing three");
+
+        const three = await import("@chili3d/three");
+        this._visualFactory = new three.ThreeVisulFactory((d) => new ShowPropertyEventHandler(d));
+    }
+
+    protected async initGinger(options?: GingerRendererOptions): Promise<void> {
+        Logger.info("initializing ginger");
+        const ginger = await import("@chili3d/ginger");
+        this._visualFactory = new ginger.GingerVisualFactory((d) => new ShowPropertyEventHandler(d), options);
+    }
+
+    /**
+     * Picks the renderer: an explicit `?renderer=` wins,
+     * and when neither names a backend the browser decides — WebGPU selects Ginger, WebGL2
+     * without WebGPU selects Three, and a browser with neither throws so the entry point can
+     * show the message. This is also where a Ginger chunk that fails to load falls back to
+     * Three: the init runs before storage, wasm, the UI, or any window exists, so recovering
+     * here cannot leave a half-built application behind. `auto` means the same as naming
+     * nothing.
+     */
+    useConfiguredRenderer(options?: GingerRendererOptions): this {
+        this._inits.push(async () => {
+            const named = new URLSearchParams(window.location.search).get("renderer");
+            const choice = named ?? (await detectRenderer());
+            if (!choice) {
+                throw new Error(
+                    "Chili3D needs WebGPU or WebGL to render, and this browser supports neither. " +
+                        "Please use a recent browser with hardware acceleration enabled.",
+                );
+            }
+            if (choice === "ginger") {
+                try {
+                    await this.initGinger(options);
+                } catch (error) {
+                    if (!hasWebGL2()) throw error;
+                    const reason = error instanceof Error ? error.message : String(error);
+                    Logger.warn(`The Ginger renderer could not start (${reason}); falling back to Three.`);
+                    await this.initThree();
+                }
+            } else if (choice === "three") {
+                await this.initThree();
+            } else {
+                throw new Error(`Unknown renderer: ${choice}; expected three, ginger`);
+            }
         });
         return this;
     }

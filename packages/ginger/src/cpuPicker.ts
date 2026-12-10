@@ -1,0 +1,219 @@
+// Part of the Chili3d Project, under the AGPL-3.0 License.
+// See LICENSE file in the project root for full license information.
+
+import {
+    Config,
+    type INodeFilter,
+    type IShapeFilter,
+    type Plane,
+    type Ray,
+    type ShapeType,
+    ShapeTypes,
+    ShapeTypeUtils,
+    type VisualShapeData,
+    type XYZ,
+} from "@chili3d/core";
+import { type AnnotationPickTarget, pickAnnotation, rectAnnotations } from "./annotationPick";
+import { EntityBvh, type ScreenRect } from "./entityBvh";
+import { EntityMeshIntersector, type MeshIntersection, type MeshProjection } from "./meshIntersection";
+import type { PickMapper } from "./pickMapper";
+import type { GingerVisualEntity, GingerVisualObject } from "./visualObject";
+
+export interface CpuPickProjection extends MeshProjection {
+    worldPerPixel(distance: number): number;
+}
+
+export interface CpuPickFilters {
+    shapeFilter?: IShapeFilter;
+    nodeFilter?: INodeFilter;
+    includeHiddenVisuals?: boolean;
+    includeLines?: boolean;
+    includeFaces?: boolean;
+    clipPlanes?: readonly Plane[];
+}
+
+export class GingerCpuPicker {
+    private readonly bvh = new EntityBvh();
+
+    constructor(
+        private readonly visuals: () => GingerVisualObject[],
+        private readonly revision: () => number,
+        private readonly mapper: PickMapper,
+        /// Annotations (dimensions/text/reference lines) don't go through the document record stream; they take
+        /// part in visual picking and rectangle selection separately.
+        private readonly annotations?: () => AnnotationPickTarget[],
+    ) {}
+
+    pick(
+        ray: Ray,
+        mx: number,
+        my: number,
+        shapeType: ShapeType,
+        projection: CpuPickProjection,
+        filters: CpuPickFilters = {},
+    ): VisualShapeData[] {
+        const result = this.point(ray, mx, my, shapeType, projection, filters);
+        return ShapeTypeUtils.isWhole(shapeType) && shapeType !== ShapeTypes.vertex
+            ? result.slice(0, 1)
+            : result;
+    }
+
+    pickVisuals(
+        ray: Ray,
+        mx: number,
+        my: number,
+        projection: CpuPickProjection,
+        nodeFilter?: INodeFilter,
+        filters: CpuPickFilters = {},
+    ): GingerVisualObject[] {
+        const hits = this.hits(ray, mx, my, ShapeTypes.shape, projection, { ...filters, nodeFilter });
+        const visuals = unique(hits.map((hit) => hit.entity.owner));
+        const annotation = this.annotationVisual(ray, mx, my, projection, nodeFilter, hits[0]?.distance);
+        return annotation ? [annotation, ...visuals] : visuals;
+    }
+
+    private annotationVisual(
+        ray: Ray,
+        mx: number,
+        my: number,
+        projection: CpuPickProjection,
+        nodeFilter: INodeFilter | undefined,
+        nearest: number | undefined,
+    ): GingerVisualObject | undefined {
+        const targets = this.annotations?.() ?? [];
+        if (targets.length === 0) return undefined;
+        const hit = pickAnnotation(targets, ray, mx, my, projection.project, projection.depth);
+        if (!hit) return undefined;
+        if (nearest !== undefined && hit.distance >= nearest) return undefined;
+        const visual = hit.visual as GingerVisualObject;
+        if (nodeFilter && !nodeFilter.allow(visual.node)) return undefined;
+        return visual;
+    }
+
+    private point(
+        ray: Ray,
+        mx: number,
+        my: number,
+        shapeType: ShapeType,
+        projection: CpuPickProjection,
+        filters: CpuPickFilters,
+    ): VisualShapeData[] {
+        return this.map(this.hits(ray, mx, my, shapeType, projection, filters), shapeType, filters);
+    }
+
+    private hits(
+        ray: Ray,
+        mx: number,
+        my: number,
+        shapeType: ShapeType,
+        projection: CpuPickProjection,
+        filters: CpuPickFilters,
+    ): MeshIntersection[] {
+        this.bvh.sync(this.visuals(), this.revision());
+        const snapDistance = Config.instance.SnapDistance;
+        const entities = this.bvh.ray(ray, snapDistance, projection.worldPerPixel);
+        return this.intersections(entities, filters, (entity) =>
+            new EntityMeshIntersector(entity).ray(
+                ray,
+                shapeType,
+                mx,
+                my,
+                snapDistance,
+                filters.includeLines !== false,
+                filters.includeFaces !== false,
+                projection,
+            ),
+        );
+    }
+
+    rect(
+        rect: ScreenRect,
+        shapeType: ShapeType,
+        projection: MeshProjection,
+        filters: CpuPickFilters = {},
+    ): VisualShapeData[] {
+        this.bvh.sync(this.visuals(), this.revision());
+        const entities = this.bvh.rect(rect, projection);
+        const hits = this.intersections(entities, filters, (entity) =>
+            new EntityMeshIntersector(entity).rect(
+                shapeType,
+                filters.includeLines !== false,
+                filters.includeFaces !== false,
+                rect,
+                projection,
+            ),
+        );
+        return this.map(hits, shapeType, filters);
+    }
+
+    rectVisuals(
+        rect: ScreenRect,
+        projection: MeshProjection & { version?: string },
+        nodeFilter?: INodeFilter,
+    ): GingerVisualObject[] {
+        this.bvh.sync(this.visuals(), this.revision());
+        const entities = this.bvh.rect(rect, projection);
+        const visuals = unique(
+            entities.filter((entity) => this.eligible(entity, { nodeFilter })).map((entity) => entity.owner),
+        );
+        const annotations = rectAnnotations(
+            this.annotations?.() ?? [],
+            rect,
+            projection.project,
+            projection.depth,
+        ).filter((visual) => !nodeFilter || nodeFilter.allow((visual as GingerVisualObject).node));
+        return [...(annotations as GingerVisualObject[]), ...visuals];
+    }
+
+    private intersections(
+        entities: GingerVisualEntity[],
+        filters: CpuPickFilters,
+        intersect: (entity: GingerVisualEntity) => MeshIntersection[],
+    ): MeshIntersection[] {
+        return entities
+            .filter((entity) => this.eligible(entity, filters))
+            .flatMap((entity) => intersect(entity))
+            .filter((hit) => !clipped(hit.point, filters.clipPlanes))
+            .sort(compareHits);
+    }
+
+    private eligible(entity: GingerVisualEntity, filters: CpuPickFilters): boolean {
+        return (
+            entity.owner.pickable(filters.includeHiddenVisuals) &&
+            entity.mesh !== undefined &&
+            (!filters.nodeFilter || filters.nodeFilter.allow(entity.owner.node))
+        );
+    }
+
+    private map(hits: MeshIntersection[], shapeType: ShapeType, filters: CpuPickFilters): VisualShapeData[] {
+        const result: VisualShapeData[] = [];
+        const added = new Set<string>();
+        for (const hit of hits) {
+            for (const data of this.mapper.mapCpu(hit, shapeType, filters.shapeFilter, filters.nodeFilter)) {
+                const entityId = hit.entity.metadata?.entityId ?? "";
+                const key = `${entityId}:${data.shape.id}:${data.indexes.join(",")}`;
+                if (added.has(key)) continue;
+                added.add(key);
+                result.push(data);
+            }
+        }
+        return result;
+    }
+}
+
+function clipped(point: XYZ | undefined, planes: readonly Plane[] | undefined): boolean {
+    if (!point || !planes || planes.length === 0) return false;
+    return planes.some((plane) => point.sub(plane.origin).dot(plane.normal) < 0);
+}
+
+function compareHits(a: MeshIntersection, b: MeshIntersection): number {
+    const difference = a.distance - b.distance;
+    if (Math.abs(difference) > 1e-7 * Math.max(1, Math.abs(a.distance), Math.abs(b.distance)))
+        return difference;
+    const priority = { vertex: 0, edge: 1, face: 2 };
+    return priority[a.kind] - priority[b.kind];
+}
+
+function unique<T>(items: T[]): T[] {
+    return [...new Set(items)];
+}

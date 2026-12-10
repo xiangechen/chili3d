@@ -45,7 +45,7 @@ function createPicker() {
     return { document, controller, handler, removeMesh, displayedIds };
 }
 
-test("displays and disposes the three datum planes", () => {
+test("displays and disposes the three datum planes", async () => {
     const { document, handler, removeMesh, displayedIds } = createPicker();
 
     expect(document.visual.context.displayMesh).toHaveBeenCalledTimes(3);
@@ -59,14 +59,14 @@ test("displays and disposes the three datum planes", () => {
     expect(removeMesh.mock.calls).toEqual(displayedIds.map((id) => [id]));
 });
 
-test("picks a highlighted datum plane in the viewport", () => {
+test("picks a highlighted datum plane in the viewport", async () => {
     const { document, controller, handler } = createPicker();
     const ray = new Ray({ point: new XYZ(125, 125, 100), direction: XYZ.unitNZ });
     const view = createMockView({ document, rayAt: () => ray });
 
-    handler.pointerMove(view, pointerEvent());
-    handler.pointerDown(view, pointerEvent());
-    handler.pointerUp(view, pointerEvent());
+    await handler.pointerMove(view, pointerEvent());
+    await handler.pointerDown(view, pointerEvent());
+    await handler.pointerUp(view, pointerEvent());
 
     expect(handler.result?.kind).toBe("datum");
     expect(handler.result?.kind === "datum" && handler.result.plane.normal.isEqualTo(XYZ.unitZ)).toBe(true);

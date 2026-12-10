@@ -131,33 +131,33 @@ function createTestView(overrides?: {
 // ============================================================================
 
 describe("ThreeView — construction", () => {
-    test("creates with default mode solidAndWireframe", () => {
+    test("creates with default mode solidAndWireframe", async () => {
         const { view } = createTestView();
         expect(view.mode).toBe("solidAndWireframe");
     });
 
-    test("camera is PerspectiveCamera by default", () => {
+    test("camera is PerspectiveCamera by default", async () => {
         const { view } = createTestView();
         expect(view.camera).toBeInstanceOf(PerspectiveCamera);
     });
 
-    test("name property getter returns constructor value", () => {
+    test("name property getter returns constructor value", async () => {
         const { view } = createTestView({ name: "my-view" });
         expect(view.name).toBe("my-view");
     });
 
-    test("isClosed defaults to false", () => {
+    test("isClosed defaults to false", async () => {
         const { view } = createTestView();
         expect(view.isClosed).toBe(false);
     });
 
-    test("dynamicLight is the key light, in the budget the environment shares", () => {
+    test("dynamicLight is the key light, in the budget the environment shares", async () => {
         const { view } = createTestView();
         expect(view.dynamicLight).toBeInstanceOf(DirectionalLight);
         expect(view.dynamicLight.intensity).toBe(1);
     });
 
-    test("registers itself in document.application.views", () => {
+    test("registers itself in document.application.views", async () => {
         const doc = new TestDocument();
         const before = doc.application.views.length;
         const { view } = createTestView({ document: doc });
@@ -165,7 +165,7 @@ describe("ThreeView — construction", () => {
         expect(doc.application.views).toContain(view);
     });
 
-    test("renderer property returns the renderer", () => {
+    test("renderer property returns the renderer", async () => {
         const { view } = createTestView();
         expect(view.renderer.domElement.tagName).toBe("CANVAS");
     });
@@ -176,7 +176,7 @@ describe("ThreeView — construction", () => {
 // ============================================================================
 
 describe("ThreeView — properties", () => {
-    test("name setter fires property changed", () => {
+    test("name setter fires property changed", async () => {
         const { view } = createTestView();
         const fired: string[] = [];
         view.onPropertyChanged((prop) => fired.push(prop as string));
@@ -186,7 +186,7 @@ describe("ThreeView — properties", () => {
         expect(fired).toContain("name");
     });
 
-    test("mode setter triggers camera layer update", () => {
+    test("mode setter triggers camera layer update", async () => {
         const { view } = createTestView();
 
         view.mode = "wireframe";
@@ -205,13 +205,13 @@ describe("ThreeView — properties", () => {
         expect(view.camera.layers.isEnabled(Constants.Layers.Solid)).toBe(true);
     });
 
-    test("workplane getter returns initial plane", () => {
+    test("workplane getter returns initial plane", async () => {
         const plane = Plane.YZ;
         const { view } = createTestView({ workplane: plane });
         expect(view.workplane).toBe(plane);
     });
 
-    test("workplane setter triggers property changed", () => {
+    test("workplane setter triggers property changed", async () => {
         const { view } = createTestView();
         const fired: string[] = [];
         view.onPropertyChanged((prop) => fired.push(prop as string));
@@ -222,7 +222,7 @@ describe("ThreeView — properties", () => {
         expect(fired).toContain("workplane");
     });
 
-    test("sectionPlane updates renderer clipping and can be cleared", () => {
+    test("sectionPlane updates renderer clipping and can be cleared", async () => {
         const { view, context } = createTestView();
         const fired: string[] = [];
         view.onPropertyChanged((prop) => fired.push(prop as string));
@@ -242,7 +242,7 @@ describe("ThreeView — properties", () => {
         expect(context.visualShapes.children.some((child) => child.name === "sectionPlane")).toBe(false);
     });
 
-    test("picking and bounds use the same clipping epsilon as rendering", () => {
+    test("picking and bounds use the same clipping epsilon as rendering", async () => {
         const { view } = createTestView();
         view.sectionPlane = Plane.XY;
         const clippingView = view as unknown as SectionClippingTestAccess;
@@ -259,7 +259,7 @@ describe("ThreeView — properties", () => {
         expect(clippingView.isBoundingBoxClipped(hiddenBounds, Matrix4.identity())).toBe(true);
     });
 
-    test("section frame is detected as its viewport-owned selection node", () => {
+    test("section frame is detected as its viewport-owned selection node", async () => {
         const { view, context } = createTestView();
         view.sectionPlane = Plane.XY;
         const visual = context.visualShapes.getObjectByName("sectionPlane") as ThreeSectionPlaneObject;
@@ -269,14 +269,14 @@ describe("ThreeView — properties", () => {
         const point = view.worldToScreen(new XYZ(0, 10, 0));
 
         (view.document.visual as any).context = context;
-        const detected = view.detectVisual(point.x, point.y);
+        const detected = await view.detectVisual(point.x, point.y);
 
         expect(detected.includes(visual)).toBe(true);
         expect(context.getNode(visual) === visual.sectionNode).toBe(true);
         expect(visual.sectionNode.document === view.document).toBe(true);
     });
 
-    test("section planes are shared between views of the same document", () => {
+    test("section planes are shared between views of the same document", async () => {
         const context = createThreeMockVisualContext();
         const first = createTestView({ content: context }).view;
         const second = createTestView({ content: context, document: first.document }).view;
@@ -288,7 +288,7 @@ describe("ThreeView — properties", () => {
         expect(second.sectionPlane).toBe(Plane.XY);
     });
 
-    test("renders and picks every section frame in the current document", () => {
+    test("renders and picks every section frame in the current document", async () => {
         const context = createThreeMockVisualContext();
         const first = createTestView({ content: context }).view;
         createTestView({ content: context, document: first.document });
@@ -305,7 +305,7 @@ describe("ThreeView — properties", () => {
         first.camera.updateMatrixWorld();
         const point = first.worldToScreen(new XYZ(-5, 10, 0));
 
-        const detected = first.detectVisual(point.x, point.y);
+        const detected = await first.detectVisual(point.x, point.y);
         expect(detected.includes(firstFrame)).toBe(true);
         expect(detected.includes(secondFrame)).toBe(true);
 
@@ -319,7 +319,7 @@ describe("ThreeView — properties", () => {
         render.mockRestore();
     });
 
-    test("section filtering removes clipped hits and uses a line's point on the geometry", () => {
+    test("section filtering removes clipped hits and uses a line's point on the geometry", async () => {
         const { view } = createTestView();
         view.sectionPlane = Plane.XY;
         const intersection = (point: Vector3, pointOnLine?: Vector3): Intersection => ({
@@ -343,7 +343,7 @@ describe("ThreeView — properties", () => {
         expect(result).toEqual([retained, boundary, line]);
     });
 
-    test("rectangle selection rejects only bounds entirely on the clipped side", () => {
+    test("rectangle selection rejects only bounds entirely on the clipped side", async () => {
         const { view } = createTestView();
         view.sectionPlane = Plane.XY;
         const clipped = new BoundingBox(new XYZ(-1, -1, -2), new XYZ(1, 1, -1));
@@ -354,7 +354,7 @@ describe("ThreeView — properties", () => {
         expect(clippingView.isBoundingBoxClipped(crossing, Matrix4.identity())).toBe(false);
     });
 
-    test("rectangle selection keeps a section frame on another section's clipped side", () => {
+    test("rectangle selection keeps a section frame on another section's clipped side", async () => {
         const { view, context } = createTestView();
         view.sectionPlane = Plane.YZ;
         const frame = context.visualShapes.getObjectByName("sectionPlane") as ThreeSectionPlaneObject;
@@ -368,12 +368,12 @@ describe("ThreeView — properties", () => {
             true,
         );
 
-        const detected = view.detectVisualRect(0, 0, 100, 100);
+        const detected = await view.detectVisualRect(0, 0, 100, 100);
         expect(detected.length).toBe(1);
         expect(detected.some((candidate) => candidate === frame)).toBe(true);
     });
 
-    test("dom returns undefined before setDom", () => {
+    test("dom returns undefined before setDom", async () => {
         const context = createThreeMockVisualContext();
         const doc = new TestDocument();
         const view = new TestView(doc, context, { setDom: false });
@@ -381,29 +381,29 @@ describe("ThreeView — properties", () => {
         expect(view.dom).toBeUndefined();
     });
 
-    test("dom returns element after setDom", () => {
+    test("dom returns element after setDom", async () => {
         const { view } = createTestView();
         expect(view.dom).toBe(container);
     });
 
-    test("width returns client width of dom", () => {
+    test("width returns client width of dom", async () => {
         const { view } = createTestView();
         expect(view.width).toBe(100);
     });
 
-    test("height returns client height of dom", () => {
+    test("height returns client height of dom", async () => {
         const { view } = createTestView();
         expect(view.height).toBe(100);
     });
 
-    test("width defaults to 1 when dom is undefined", () => {
+    test("width defaults to 1 when dom is undefined", async () => {
         const context = createThreeMockVisualContext();
         const doc = new TestDocument();
         const view = new TestView(doc, context, { setDom: false });
         expect(view.width).toBe(1);
     });
 
-    test("height defaults to 1 when dom is undefined", () => {
+    test("height defaults to 1 when dom is undefined", async () => {
         const context = createThreeMockVisualContext();
         const doc = new TestDocument();
         const view = new TestView(doc, context, { setDom: false });
@@ -416,21 +416,21 @@ describe("ThreeView — properties", () => {
 // ============================================================================
 
 describe("ThreeView — screenToCameraRect", () => {
-    test("top-left maps to (-1, 1)", () => {
+    test("top-left maps to (-1, 1)", async () => {
         const { view } = createTestView();
         const result = view.screenToCameraRect(0, 0);
         expect(result.x).toBeCloseTo(-1);
         expect(result.y).toBeCloseTo(1);
     });
 
-    test("bottom-right maps to (1, -1)", () => {
+    test("bottom-right maps to (1, -1)", async () => {
         const { view } = createTestView();
         const result = view.screenToCameraRect(100, 100);
         expect(result.x).toBeCloseTo(1);
         expect(result.y).toBeCloseTo(-1);
     });
 
-    test("center maps to (0, 0)", () => {
+    test("center maps to (0, 0)", async () => {
         const { view } = createTestView();
         const result = view.screenToCameraRect(50, 50);
         expect(result.x).toBeCloseTo(0);
@@ -443,7 +443,7 @@ describe("ThreeView — screenToCameraRect", () => {
 // ============================================================================
 
 describe("ThreeView — worldToScreen / screenToWorld", () => {
-    test("screenToWorld of the viewport center lies on the view axis", () => {
+    test("screenToWorld of the viewport center lies on the view axis", async () => {
         const { view } = createTestView();
         // The renderer never runs in tests, so flush the camera transform manually
         view.camera.updateMatrixWorld();
@@ -454,7 +454,7 @@ describe("ThreeView — worldToScreen / screenToWorld", () => {
         expect(world.z).toBeCloseTo(99.6, 0);
     });
 
-    test("worldToScreen of the origin is the viewport center", () => {
+    test("worldToScreen of the origin is the viewport center", async () => {
         const { view } = createTestView();
         view.camera.updateMatrixWorld();
         const screen = view.worldToScreen(new XYZ({ x: 0, y: 0, z: 0 }));
@@ -462,7 +462,7 @@ describe("ThreeView — worldToScreen / screenToWorld", () => {
         expect(screen.y).toBe(50);
     });
 
-    test("worldToScreen of a point on the view axis is the viewport center", () => {
+    test("worldToScreen of a point on the view axis is the viewport center", async () => {
         const { view } = createTestView();
         view.camera.updateMatrixWorld();
         const screen = view.worldToScreen(new XYZ({ x: 0, y: 0, z: 50 }));
@@ -476,7 +476,7 @@ describe("ThreeView — worldToScreen / screenToWorld", () => {
 // ============================================================================
 
 describe("ThreeView — rayAt", () => {
-    test("rayAt returns a Ray with point and direction", () => {
+    test("rayAt returns a Ray with point and direction", async () => {
         const { view } = createTestView();
         const ray = view.rayAt(50, 50);
         expect(ray).toBeInstanceOf(Ray);
@@ -485,14 +485,14 @@ describe("ThreeView — rayAt", () => {
         expect(Math.hypot(ray.direction.x, ray.direction.y, ray.direction.z)).toBeCloseTo(1);
     });
 
-    test("rayAt from center has direction toward scene", () => {
+    test("rayAt from center has direction toward scene", async () => {
         const { view } = createTestView();
         const ray = view.rayAt(50, 50);
         // Direction should point toward the scene (negative Z for default camera at 0,0,100 looking at 0,0,0)
         expect(ray.direction.z).toBeLessThan(0);
     });
 
-    test("rayAt with orthographic camera returns a normalized direction", () => {
+    test("rayAt with orthographic camera returns a normalized direction", async () => {
         const { view } = createTestView();
         view.cameraController.cameraType = "orthographic";
         const ray = view.rayAt(50, 50);
@@ -507,7 +507,7 @@ describe("ThreeView — rayAt", () => {
 // ============================================================================
 
 describe("ThreeView — direction / up", () => {
-    test("direction returns camera world direction", () => {
+    test("direction returns camera world direction", async () => {
         const { view } = createTestView();
         const dir = view.direction();
         expect(typeof dir.x).toBe("number");
@@ -515,7 +515,7 @@ describe("ThreeView — direction / up", () => {
         expect(typeof dir.z).toBe("number");
     });
 
-    test("up returns camera up vector", () => {
+    test("up returns camera up vector", async () => {
         const { view } = createTestView();
         const up = view.up();
         expect(up.y).toBeCloseTo(1);
@@ -527,7 +527,7 @@ describe("ThreeView — direction / up", () => {
 // ============================================================================
 
 describe("ThreeView — update", () => {
-    test("update marks the view for re-rendering", () => {
+    test("update marks the view for re-rendering", async () => {
         const { view } = createTestView();
         view.update();
         expect((view as any)._needsUpdate).toBe(true);
@@ -539,7 +539,7 @@ describe("ThreeView — update", () => {
 // ============================================================================
 
 describe("ThreeView — resize", () => {
-    test("resize with near-zero height returns early without touching the camera", () => {
+    test("resize with near-zero height returns early without touching the camera", async () => {
         const { view } = createTestView();
         view.resize(800, 600);
         const cam = view.camera as PerspectiveCamera;
@@ -549,14 +549,14 @@ describe("ThreeView — resize", () => {
         expect(cam.aspect).toBeCloseTo(800 / 600);
     });
 
-    test("resize with valid dimensions updates the camera aspect", () => {
+    test("resize with valid dimensions updates the camera aspect", async () => {
         const { view } = createTestView();
         view.resize(800, 600);
         const cam = view.camera as PerspectiveCamera;
         expect(cam.aspect).toBeCloseTo(800 / 600);
     });
 
-    test("resize with orthographic camera updates the frustum", () => {
+    test("resize with orthographic camera updates the frustum", async () => {
         const { view } = createTestView();
         view.cameraController.cameraType = "orthographic";
         view.resize(1024, 768);
@@ -574,13 +574,13 @@ describe("ThreeView — resize", () => {
 // ============================================================================
 
 describe("ThreeView — close", () => {
-    test("close marks isClosed true", () => {
+    test("close marks isClosed true", async () => {
         const { view } = createTestView();
         view.close();
         expect(view.isClosed).toBe(true);
     });
 
-    test("close removes view from application.views", () => {
+    test("close removes view from application.views", async () => {
         const doc = new TestDocument();
         const { view } = createTestView({ document: doc });
         expect(doc.application.views).toContain(view);
@@ -588,7 +588,7 @@ describe("ThreeView — close", () => {
         expect(doc.application.views).not.toContain(view);
     });
 
-    test("double close is a no-op", () => {
+    test("double close is a no-op", async () => {
         const { view } = createTestView();
         view.close();
         view.close();
@@ -601,13 +601,13 @@ describe("ThreeView — close", () => {
 // ============================================================================
 
 describe("ThreeView — toImage", () => {
-    test("toImage returns a data URL string", () => {
+    test("toImage returns a data URL string", async () => {
         const { view } = createTestView();
-        const img = view.toImage();
+        const img = await view.toImage();
         expect(typeof img).toBe("string");
     });
 
-    test("renders at the requested pixel size and restores the renderer", () => {
+    test("renders at the requested pixel size and restores the renderer", async () => {
         const { view } = createTestView();
         const renderer = (view as any)._renderer;
         rs.spyOn(renderer, "getSize").mockReturnValue(new Vector2(100, 80));
@@ -615,7 +615,7 @@ describe("ThreeView — toImage", () => {
         const setSize = rs.spyOn(renderer, "setSize");
         const setPixelRatio = rs.spyOn(renderer, "setPixelRatio");
 
-        view.toImage({ width: 640, height: 480 });
+        await view.toImage({ width: 640, height: 480 });
 
         expect(setSize.mock.calls.map((call) => [call[0], call[1]])).toEqual([
             [640, 480],
@@ -625,7 +625,7 @@ describe("ThreeView — toImage", () => {
         expect(setPixelRatio.mock.calls.map((call) => call[0])).toEqual([1, 2]);
     });
 
-    test("syncs the directional light to the camera before rendering", () => {
+    test("syncs the directional light to the camera before rendering", async () => {
         const { view } = createTestView();
         rs.spyOn((view as any)._renderer, "render").mockImplementation(() => {});
         view.cameraController.lookAt(
@@ -637,7 +637,7 @@ describe("ThreeView — toImage", () => {
             },
         );
 
-        view.toImage();
+        await view.toImage();
 
         const position = view.cameraController.cameraPosition;
         const target = view.cameraController.cameraTarget;
@@ -652,7 +652,7 @@ describe("ThreeView — toImage", () => {
 // ============================================================================
 
 describe("ThreeView — isolate / unisolate", () => {
-    test("unisolate when not isolated leaves camera layers untouched", () => {
+    test("unisolate when not isolated leaves camera layers untouched", async () => {
         const { view } = createTestView();
         const mask = view.camera.layers.mask;
 
@@ -660,7 +660,7 @@ describe("ThreeView — isolate / unisolate", () => {
         expect(view.camera.layers.mask).toBe(mask);
     });
 
-    test("isolate with empty nodes array still restricts camera layers", () => {
+    test("isolate with empty nodes array still restricts camera layers", async () => {
         const { view } = createTestView();
 
         view.isolate([]);
@@ -677,7 +677,7 @@ describe("ThreeView — isolate / unisolate", () => {
 // ============================================================================
 
 describe("ThreeView — htmlText", () => {
-    test("htmlText adds a disposable css object to the scene", () => {
+    test("htmlText adds a disposable css object to the scene", async () => {
         const { view, context } = createTestView();
         const before = context.cssObjects.children.length;
 
@@ -689,7 +689,7 @@ describe("ThreeView — htmlText", () => {
         expect(context.cssObjects.children.length).toBe(before);
     });
 
-    test("htmlText update reuses the css object and changes its text and position", () => {
+    test("htmlText update reuses the css object and changes its text and position", async () => {
         const { view, context } = createTestView();
         const result = view.htmlText("Before", XYZ.zero);
         const cssObject = context.cssObjects.children.at(-1) as any;
@@ -706,7 +706,7 @@ describe("ThreeView — htmlText", () => {
         result.dispose();
     });
 
-    test("htmlText with className option applies the class", () => {
+    test("htmlText with className option applies the class", async () => {
         const { view, context } = createTestView();
         const result = view.htmlText("Test", new XYZ({ x: 10, y: 20, z: 30 }), {
             className: "custom",
@@ -717,7 +717,7 @@ describe("ThreeView — htmlText", () => {
         result.dispose();
     });
 
-    test("htmlText dispose removes the css object", () => {
+    test("htmlText dispose removes the css object", async () => {
         const { view, context } = createTestView();
         const before = context.cssObjects.children.length;
 
@@ -728,7 +728,7 @@ describe("ThreeView — htmlText", () => {
         expect(context.cssObjects.children.length).toBe(before);
     });
 
-    test("htmlText with center option sets the css object center", () => {
+    test("htmlText with center option sets the css object center", async () => {
         const { view, context } = createTestView();
         const result = view.htmlText("Centered", new XYZ({ x: 0, y: 0, z: 0 }), {
             center: new XY({ x: 0.5, y: 0.5 }),
@@ -740,7 +740,7 @@ describe("ThreeView — htmlText", () => {
         result.dispose();
     });
 
-    test("htmlText with hideDelete option creates no delete icon", () => {
+    test("htmlText with hideDelete option creates no delete icon", async () => {
         const { view, context } = createTestView();
         const result = view.htmlText("No Delete", new XYZ({ x: 0, y: 0, z: 0 }), {
             hideDelete: true,
@@ -751,7 +751,7 @@ describe("ThreeView — htmlText", () => {
         result.dispose();
     });
 
-    test("htmlText with onDispose callback", () => {
+    test("htmlText with onDispose callback", async () => {
         const { view } = createTestView();
         let disposed = false;
         const result = view.htmlText("With Callback", new XYZ({ x: 0, y: 0, z: 0 }), {
@@ -769,7 +769,7 @@ describe("ThreeView — htmlText", () => {
 // ============================================================================
 
 describe("ThreeView — setDom", () => {
-    test("setDom appends renderer canvas to element", () => {
+    test("setDom appends renderer canvas to element", async () => {
         const context = createThreeMockVisualContext();
         const doc = new TestDocument();
         const view = new TestView(doc, context, { setDom: false });
@@ -784,7 +784,7 @@ describe("ThreeView — setDom", () => {
         expect(view.dom).toBe(el);
     });
 
-    test("setDom replaces previous dom element", () => {
+    test("setDom replaces previous dom element", async () => {
         const { view } = createTestView();
         const el = document.createElement("div");
         Object.defineProperties(el, {
@@ -803,7 +803,7 @@ describe("ThreeView — setDom", () => {
 // ============================================================================
 
 describe("ThreeView — CSS2DRenderer integration", () => {
-    test("initCssRenderer returns CSS2DRenderer instance", () => {
+    test("initCssRenderer returns CSS2DRenderer instance", async () => {
         const context = createThreeMockVisualContext();
         const doc = new TestDocument();
         const view = new TestView(doc, context, { setDom: false });
@@ -817,29 +817,29 @@ describe("ThreeView — CSS2DRenderer integration", () => {
 // ============================================================================
 
 describe("ThreeView — detectVisual", () => {
-    test("detectVisual returns empty array when no intersections", () => {
+    test("detectVisual returns empty array when no intersections", async () => {
         const { view } = createTestView();
-        const result = view.detectVisual(50, 50);
+        const result = await view.detectVisual(50, 50);
         expect(Array.isArray(result)).toBe(true);
         expect(result.length).toBe(0);
     });
 
-    test("detectVisual accepts nodeFilter parameter", () => {
+    test("detectVisual accepts nodeFilter parameter", async () => {
         const { view } = createTestView();
         const filter = { allow: () => true };
-        const result = view.detectVisual(50, 50, filter);
+        const result = await view.detectVisual(50, 50, filter);
         expect(Array.isArray(result)).toBe(true);
     });
 
-    test("detectVisual accepts undefined filter", () => {
+    test("detectVisual accepts undefined filter", async () => {
         const { view } = createTestView();
-        const result = view.detectVisual(0, 0, undefined);
+        const result = await view.detectVisual(0, 0, undefined);
         expect(Array.isArray(result)).toBe(true);
     });
 
-    test("detectVisual at edge coordinates returns empty", () => {
+    test("detectVisual at edge coordinates returns empty", async () => {
         const { view } = createTestView();
-        const result = view.detectVisual(-1, -1);
+        const result = await view.detectVisual(-1, -1);
         expect(Array.isArray(result)).toBe(true);
     });
 });
@@ -849,21 +849,21 @@ describe("ThreeView — detectVisual", () => {
 // ============================================================================
 
 describe("ThreeView — detectVisualRect", () => {
-    test("detectVisualRect returns empty array when no intersections", () => {
+    test("detectVisualRect returns empty array when no intersections", async () => {
         const { view } = createTestView();
-        const result = view.detectVisualRect(0, 0, 100, 100);
+        const result = await view.detectVisualRect(0, 0, 100, 100);
         expect(Array.isArray(result)).toBe(true);
         expect(result.length).toBe(0);
     });
 
-    test("detectVisualRect with node filter", () => {
+    test("detectVisualRect with node filter", async () => {
         const { view } = createTestView();
         const filter = { allow: () => true };
-        const result = view.detectVisualRect(10, 10, 90, 90, filter);
+        const result = await view.detectVisualRect(10, 10, 90, 90, filter);
         expect(Array.isArray(result)).toBe(true);
     });
 
-    test("keeps partially clipped nodes selectable without the original-center SelectionBox", () => {
+    test("keeps partially clipped nodes selectable without the original-center SelectionBox", async () => {
         const { view, context } = createTestView();
         const node = createTestGeometryNode({ hasEdges: false, hasVertexs: false });
         node.mesh.faces!.position = new Float32Array([8, 8, 1, -8, -8, -10, -8, 8, -10]);
@@ -874,15 +874,15 @@ describe("ThreeView — detectVisualRect", () => {
         view.sectionPlane = Plane.XY;
         const selectionBox = rs.spyOn(view as any, "initSelectionBox");
 
-        const result = view.detectVisualRect(-1000, -1000, 1000, 1000);
+        const result = await view.detectVisualRect(-1000, -1000, 1000, 1000);
 
         expect(selectionBox).not.toHaveBeenCalled();
         expect(result).toEqual([visual]);
     });
 
-    test("detectVisualRect with inverted coordinates", () => {
+    test("detectVisualRect with inverted coordinates", async () => {
         const { view } = createTestView();
-        const result = view.detectVisualRect(90, 90, 10, 10);
+        const result = await view.detectVisualRect(90, 90, 10, 10);
         expect(Array.isArray(result)).toBe(true);
     });
 });
@@ -892,37 +892,37 @@ describe("ThreeView — detectVisualRect", () => {
 // ============================================================================
 
 describe("ThreeView — detectShapes", () => {
-    test("detectShapes returns empty array for shape type", () => {
+    test("detectShapes returns empty array for shape type", async () => {
         const { view } = createTestView();
-        const result = view.detectShapes(ShapeTypes.edge, 50, 50);
+        const result = await view.detectShapes(ShapeTypes.edge, 50, 50);
         expect(Array.isArray(result)).toBe(true);
     });
 
-    test("detectShapes with whole shape type returns empty array", () => {
+    test("detectShapes with whole shape type returns empty array", async () => {
         const { view } = createTestView();
-        const result = view.detectShapes(ShapeTypes.solid, 50, 50);
+        const result = await view.detectShapes(ShapeTypes.solid, 50, 50);
         expect(Array.isArray(result)).toBe(true);
     });
 
-    test("detectShapes with shape and node filters", () => {
+    test("detectShapes with shape and node filters", async () => {
         const { view } = createTestView();
         const shapeFilter = { allow: () => true };
         const nodeFilter = { allow: () => true };
-        const result = view.detectShapes(ShapeTypes.edge, 50, 50, shapeFilter, nodeFilter);
+        const result = await view.detectShapes(ShapeTypes.edge, 50, 50, shapeFilter, nodeFilter);
         expect(Array.isArray(result)).toBe(true);
     });
 
-    test("detectShapes with wireframe mode", () => {
+    test("detectShapes with wireframe mode", async () => {
         const { view } = createTestView();
         view.mode = "wireframe";
-        const result = view.detectShapes(ShapeTypes.edge, 50, 50);
+        const result = await view.detectShapes(ShapeTypes.edge, 50, 50);
         expect(Array.isArray(result)).toBe(true);
     });
 
-    test("detectShapes with solid mode", () => {
+    test("detectShapes with solid mode", async () => {
         const { view } = createTestView();
         view.mode = "solid";
-        const result = view.detectShapes(ShapeTypes.face, 50, 50);
+        const result = await view.detectShapes(ShapeTypes.face, 50, 50);
         expect(Array.isArray(result)).toBe(true);
     });
 });
@@ -932,30 +932,30 @@ describe("ThreeView — detectShapes", () => {
 // ============================================================================
 
 describe("ThreeView — detectShapesRect", () => {
-    test("detectShapesRect returns empty array for whole shape type", () => {
+    test("detectShapesRect returns empty array for whole shape type", async () => {
         const { view } = createTestView();
-        const result = view.detectShapesRect(ShapeTypes.solid, 0, 0, 100, 100);
+        const result = await view.detectShapesRect(ShapeTypes.solid, 0, 0, 100, 100);
         expect(Array.isArray(result)).toBe(true);
         expect(result.length).toBe(0);
     });
 
-    test("detectShapesRect returns empty array for sub shape type", () => {
+    test("detectShapesRect returns empty array for sub shape type", async () => {
         const { view } = createTestView();
-        const result = view.detectShapesRect(ShapeTypes.edge, 10, 10, 90, 90);
+        const result = await view.detectShapesRect(ShapeTypes.edge, 10, 10, 90, 90);
         expect(Array.isArray(result)).toBe(true);
     });
 
-    test("detectShapesRect with shape and node filters", () => {
+    test("detectShapesRect with shape and node filters", async () => {
         const { view } = createTestView();
         const shapeFilter = { allow: () => true };
         const nodeFilter = { allow: () => true };
-        const result = view.detectShapesRect(ShapeTypes.shape, 0, 0, 100, 100, shapeFilter, nodeFilter);
+        const result = await view.detectShapesRect(ShapeTypes.shape, 0, 0, 100, 100, shapeFilter, nodeFilter);
         expect(Array.isArray(result)).toBe(true);
     });
 
-    test("detectShapesRect with inverted coordinates", () => {
+    test("detectShapesRect with inverted coordinates", async () => {
         const { view } = createTestView();
-        const result = view.detectShapesRect(ShapeTypes.shape, 90, 90, 10, 10);
+        const result = await view.detectShapesRect(ShapeTypes.shape, 90, 90, 10, 10);
         expect(Array.isArray(result)).toBe(true);
     });
 });
@@ -975,7 +975,7 @@ describe("ThreeView — rect detection dedupe", () => {
         return { node, worldTransform: () => Matrix4.identity() } as unknown as ThreeVisualObject;
     }
 
-    test("detectWholeShapesInRect keeps same-id shapes from different visuals", () => {
+    test("detectWholeShapesInRect keeps same-id shapes from different visuals", async () => {
         const { view } = createTestView();
         const visualA = createVisualDuck(createShapeNodeDuck({ id: "shared-id" }));
         const visualB = createVisualDuck(createShapeNodeDuck({ id: "shared-id" }));
@@ -987,7 +987,7 @@ describe("ThreeView — rect detection dedupe", () => {
         expect(result[1].owner).toBe(visualB);
     });
 
-    test("detectWholeShapesInRect still dedupes same-id shapes within one visual", () => {
+    test("detectWholeShapesInRect still dedupes same-id shapes within one visual", async () => {
         const { view } = createTestView();
         const node = Object.create(MultiShapeNode.prototype) as MultiShapeNode;
         (node as any)._shapes = [{ id: "dup-id" }, { id: "dup-id" }];
@@ -998,7 +998,7 @@ describe("ThreeView — rect detection dedupe", () => {
         expect(result).toHaveLength(1);
     });
 
-    test("detectSubShapesInRect keeps same-id sub-shapes from different visuals", () => {
+    test("detectSubShapesInRect keeps same-id sub-shapes from different visuals", async () => {
         const { view, context } = createTestView();
         // createTestGeometryNode always uses face id "f1" — same as two cloned nodes
         const geoA = new ThreeGeometry(createTestGeometryNode(), context);
@@ -1019,7 +1019,7 @@ describe("ThreeView — rect detection dedupe", () => {
 // ============================================================================
 
 describe("ThreeView — close with view switching", () => {
-    test("close switches activeView to another view for same document", () => {
+    test("close switches activeView to another view for same document", async () => {
         const doc = new TestDocument();
         const views = createViewsArray();
         // Patch the views array onto the document's application before creating views
@@ -1040,7 +1040,7 @@ describe("ThreeView — close with view switching", () => {
         expect(view1.isClosed).toBe(true);
     });
 
-    test("close does not switch activeView when no other view for same document", () => {
+    test("close does not switch activeView when no other view for same document", async () => {
         const doc = new TestDocument();
         const views = createViewsArray();
         (doc.application as any).views = views;
@@ -1060,7 +1060,7 @@ describe("ThreeView — close with view switching", () => {
 // ============================================================================
 
 describe("ThreeView — disposeInternal", () => {
-    test("disposeInternal calls gizmo dispose", () => {
+    test("disposeInternal calls gizmo dispose", async () => {
         const context = createThreeMockVisualContext();
         const doc = new TestDocument();
         const view = new TestView(doc, context, { setDom: false });
@@ -1076,7 +1076,7 @@ describe("ThreeView — disposeInternal", () => {
         expect(gizmoDisposed).toBe(true);
     });
 
-    test("dispose without close stops the animation loop", () => {
+    test("dispose without close stops the animation loop", async () => {
         const context = createThreeMockVisualContext();
         const doc = new TestDocument();
         const view = new TestView(doc, context, { setDom: false });
@@ -1099,7 +1099,7 @@ describe("ThreeView — disposeInternal", () => {
 // ============================================================================
 
 describe("ThreeView — htmlText advanced", () => {
-    test("htmlText with hideDelete creates element without delete button", () => {
+    test("htmlText with hideDelete creates element without delete button", async () => {
         const { view, context } = createTestView();
         const result = view.htmlText("No Delete", new XYZ({ x: 0, y: 0, z: 0 }), {
             hideDelete: true,
@@ -1112,7 +1112,7 @@ describe("ThreeView — htmlText advanced", () => {
         result.dispose();
     });
 
-    test("htmlText interactive wires click and dblclick handlers", () => {
+    test("htmlText interactive wires click and dblclick handlers", async () => {
         const { view, context } = createTestView();
         const events: string[] = [];
         const result = view.htmlText("Badge", new XYZ({ x: 0, y: 0, z: 0 }), {
@@ -1131,7 +1131,7 @@ describe("ThreeView — htmlText advanced", () => {
         result.dispose();
     });
 
-    test("htmlText dispose is idempotent", () => {
+    test("htmlText dispose is idempotent", async () => {
         const { view, context } = createTestView();
         const before = context.cssObjects.children.length;
 
@@ -1142,7 +1142,7 @@ describe("ThreeView — htmlText advanced", () => {
         expect(context.cssObjects.children.length).toBe(before);
     });
 
-    test("htmlText with all options combined", () => {
+    test("htmlText with all options combined", async () => {
         const { view, context } = createTestView();
         let disposed = false;
         const result = view.htmlText("All Options", new XYZ({ x: 5, y: 10, z: 15 }), {
@@ -1168,7 +1168,7 @@ describe("ThreeView — htmlText advanced", () => {
 // ============================================================================
 
 describe("ThreeView — mode transitions", () => {
-    test("repeated mode set to same value keeps the value", () => {
+    test("repeated mode set to same value keeps the value", async () => {
         const { view } = createTestView();
         view.mode = "solid";
         view.mode = "solid";
@@ -1181,7 +1181,7 @@ describe("ThreeView — mode transitions", () => {
 // ============================================================================
 
 describe("ThreeView — name property", () => {
-    test("name setter updates property", () => {
+    test("name setter updates property", async () => {
         const { view } = createTestView();
         view.name = "new-name";
         expect(view.name).toBe("new-name");
@@ -1195,7 +1195,7 @@ describe("ThreeView — name property", () => {
 // ============================================================================
 
 describe("ThreeView — resize edge cases", () => {
-    test("resize with very small but positive height below the threshold returns early", () => {
+    test("resize with very small but positive height below the threshold returns early", async () => {
         const { view } = createTestView();
         const cam = view.camera as PerspectiveCamera;
         const aspectBefore = cam.aspect;
@@ -1205,14 +1205,14 @@ describe("ThreeView — resize edge cases", () => {
         expect(cam.aspect).toBe(aspectBefore);
     });
 
-    test("resize with large dimensions", () => {
+    test("resize with large dimensions", async () => {
         const { view } = createTestView();
         view.resize(3840, 2160);
         const cam = view.camera as PerspectiveCamera;
         expect(cam.aspect).toBeCloseTo(3840 / 2160);
     });
 
-    test("multiple resizes update camera correctly", () => {
+    test("multiple resizes update camera correctly", async () => {
         const { view } = createTestView();
         view.resize(800, 600);
         let cam = view.camera as PerspectiveCamera;
@@ -1229,7 +1229,7 @@ describe("ThreeView — resize edge cases", () => {
 // ============================================================================
 
 describe("ThreeView — rayAt advanced", () => {
-    test("rayAt with orthographic camera returns valid ray", () => {
+    test("rayAt with orthographic camera returns valid ray", async () => {
         const { view } = createTestView();
         view.cameraController.cameraType = "orthographic";
         view.resize(800, 600);
@@ -1241,14 +1241,14 @@ describe("ThreeView — rayAt advanced", () => {
         expect(ray.direction.z).toBeLessThan(0);
     });
 
-    test("rayAt from top-left corner", () => {
+    test("rayAt from top-left corner", async () => {
         const { view } = createTestView();
         const ray = view.rayAt(0, 0);
         expect(ray).toBeInstanceOf(Ray);
         expect(ray.direction.z).toBeLessThan(0);
     });
 
-    test("rayAt from bottom-right corner", () => {
+    test("rayAt from bottom-right corner", async () => {
         const { view } = createTestView();
         const ray = view.rayAt(100, 100);
         expect(ray).toBeInstanceOf(Ray);
@@ -1261,7 +1261,7 @@ describe("ThreeView — rayAt advanced", () => {
 // ============================================================================
 
 describe("ThreeView — direction / up detail", () => {
-    test("direction returns normalized-ish vector", () => {
+    test("direction returns normalized-ish vector", async () => {
         const { view } = createTestView();
         view.camera.position.set(0, 0, 100);
         view.camera.lookAt(0, 0, 0);
@@ -1270,7 +1270,7 @@ describe("ThreeView — direction / up detail", () => {
         expect(dir.z).toBeLessThan(0);
     });
 
-    test("up vector points roughly +Y", () => {
+    test("up vector points roughly +Y", async () => {
         const { view } = createTestView();
         const up = view.up();
         expect(Math.abs(up.y)).toBeGreaterThan(0.9);
@@ -1282,14 +1282,14 @@ describe("ThreeView — direction / up detail", () => {
 // ============================================================================
 
 describe("ThreeView — worldToScreen accuracy", () => {
-    test("worldToScreen of origin returns finite values", () => {
+    test("worldToScreen of origin returns finite values", async () => {
         const { view } = createTestView();
         const screen = view.worldToScreen(new XYZ({ x: 0, y: 0, z: 0 }));
         expect(Number.isFinite(screen.x)).toBe(true);
         expect(Number.isFinite(screen.y)).toBe(true);
     });
 
-    test("worldToScreen of point behind camera still returns values", () => {
+    test("worldToScreen of point behind camera still returns values", async () => {
         const { view } = createTestView();
         // Point behind the camera at z=100 looking toward z=0
         const screen = view.worldToScreen(new XYZ({ x: 0, y: 0, z: 200 }));
@@ -1303,7 +1303,7 @@ describe("ThreeView — worldToScreen accuracy", () => {
 // ============================================================================
 
 describe("ThreeView — constructor edge cases", () => {
-    test("constructor with various workplane planes", () => {
+    test("constructor with various workplane planes", async () => {
         const context = createThreeMockVisualContext();
         const doc = new TestDocument();
 
@@ -1334,7 +1334,7 @@ describe("ThreeView — getNodeFromObject", () => {
         createdMeshes.length = 0;
     });
 
-    test("extracts meshNode from ThreeMeshObject", () => {
+    test("extracts meshNode from ThreeMeshObject", async () => {
         const node = createTestMeshNode();
         const mockCtx = createThreeMockVisualContext();
         const obj = new ThreeMeshObject(mockCtx, node);
@@ -1344,7 +1344,7 @@ describe("ThreeView — getNodeFromObject", () => {
         expect(result).toBe(node);
     });
 
-    test("extracts geometryNode from ThreeGeometry", () => {
+    test("extracts geometryNode from ThreeGeometry", async () => {
         const node = createTestGeometryNode();
         const mockCtx = createThreeMockVisualContext();
         const obj = new ThreeGeometry(node, mockCtx);
@@ -1354,7 +1354,7 @@ describe("ThreeView — getNodeFromObject", () => {
         expect(result).toBe(node);
     });
 
-    test("extracts componentNode from ThreeComponentObject", () => {
+    test("extracts componentNode from ThreeComponentObject", async () => {
         const node = createTestComponentNode();
         const mockCtx = createThreeMockVisualContext();
         const obj = new ThreeComponentObject(node, mockCtx);
@@ -1364,7 +1364,7 @@ describe("ThreeView — getNodeFromObject", () => {
         expect(result).toBe(node);
     });
 
-    test("returns undefined for plain Object3D", () => {
+    test("returns undefined for plain Object3D", async () => {
         const obj = new Group();
         const { view } = createTestView();
 
@@ -1378,7 +1378,7 @@ describe("ThreeView — getNodeFromObject", () => {
 // ============================================================================
 
 describe("ThreeView — isBoundingBoxInRect", () => {
-    test("returns false for invalid bounding box", () => {
+    test("returns false for invalid bounding box", async () => {
         const { view } = createTestView();
         const invalidBox = { min: { x: NaN, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 
@@ -1386,7 +1386,7 @@ describe("ThreeView — isBoundingBoxInRect", () => {
         expect(result).toBe(false);
     });
 
-    test("returns false when box is empty (min > max)", () => {
+    test("returns false when box is empty (min > max)", async () => {
         const { view } = createTestView();
         const invalidBox = { min: { x: 2, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 
@@ -1394,7 +1394,7 @@ describe("ThreeView — isBoundingBoxInRect", () => {
         expect(result).toBe(false);
     });
 
-    test("returns true for valid box overlapping full rect", () => {
+    test("returns true for valid box overlapping full rect", async () => {
         const { view } = createTestView();
         // Camera at (0,0,100) looks at (0,0,0), origin projects to ~(50,50)
         // Use actual projected point at origin as a tight test
@@ -1418,7 +1418,7 @@ describe("ThreeView — isBoundingBoxInRect", () => {
 // ============================================================================
 
 describe("ThreeView — isShapeInRect", () => {
-    test("returns false when shape has no bounding box", () => {
+    test("returns false when shape has no bounding box", async () => {
         const { view } = createTestView();
         const shape = {
             boundingBox: () => undefined,
@@ -1444,7 +1444,7 @@ describe("ThreeView — isShapeInRect", () => {
         };
     }
 
-    test("uses the visible portion when a crossing shape's original center is clipped", () => {
+    test("uses the visible portion when a crossing shape's original center is clipped", async () => {
         const { view } = createTestView();
         view.sectionPlane = Plane.XY;
         const visible = view.worldToScreen(new XYZ(8, 8, 1));
@@ -1462,7 +1462,7 @@ describe("ThreeView — isShapeInRect", () => {
         expect(result).toBe(true);
     });
 
-    test("does not select a crossing shape through its clipped center", () => {
+    test("does not select a crossing shape through its clipped center", async () => {
         const { view } = createTestView();
         view.sectionPlane = Plane.XY;
         const hiddenCenter = view.worldToScreen(XYZ.zero);
@@ -1480,7 +1480,7 @@ describe("ThreeView — isShapeInRect", () => {
         expect(result).toBe(false);
     });
 
-    test("returns true when shape center projects inside wide rect", () => {
+    test("returns true when shape center projects inside wide rect", async () => {
         const { view } = createTestView();
         const origin = view.worldToScreen(XYZ.zero);
         const shape = {
@@ -1506,7 +1506,7 @@ describe("ThreeView — isShapeInRect", () => {
 // ============================================================================
 
 describe("ThreeView — initRaycaster", () => {
-    test("wireframe mode enables wireframe layer, disables others", () => {
+    test("wireframe mode enables wireframe layer, disables others", async () => {
         const { view } = createTestView();
         view.mode = "wireframe";
 
@@ -1523,7 +1523,7 @@ describe("ThreeView — initRaycaster", () => {
         expect(raycaster.layers.test(solidLayerWrapper)).toBe(false);
     });
 
-    test("solid mode enables solid layer, disables others", () => {
+    test("solid mode enables solid layer, disables others", async () => {
         const { view } = createTestView();
         view.mode = "solid";
 
@@ -1535,7 +1535,7 @@ describe("ThreeView — initRaycaster", () => {
         expect(raycaster.layers.test(solidLayerWrapper)).toBe(true);
     });
 
-    test("solidAndWireframe mode enables all layers", () => {
+    test("solidAndWireframe mode enables all layers", async () => {
         const { view } = createTestView();
         view.mode = "solidAndWireframe";
 
@@ -1545,7 +1545,7 @@ describe("ThreeView — initRaycaster", () => {
         expect(raycaster.layers.isEnabled(0)).toBe(true);
     });
 
-    test("raycaster has SnapDistance threshold", () => {
+    test("raycaster has SnapDistance threshold", async () => {
         const { view } = createTestView();
         const raycaster = (view as any).initRaycaster(50, 50) as Raycaster;
         expect(raycaster.params.Line2?.threshold).toBe(Config.instance.SnapDistance);
@@ -1559,7 +1559,7 @@ describe("ThreeView — initRaycaster", () => {
 // ============================================================================
 
 describe("ThreeView — resize with orthographic camera", () => {
-    test("resize with orthographic camera updates projection", () => {
+    test("resize with orthographic camera updates projection", async () => {
         const { view } = createTestView();
         view.cameraController.cameraType = "orthographic";
 
@@ -1567,7 +1567,7 @@ describe("ThreeView — resize with orthographic camera", () => {
         expect(view.camera).toBeInstanceOf(OrthographicCamera);
     });
 
-    test("resize with negative height returns early without touching the camera", () => {
+    test("resize with negative height returns early without touching the camera", async () => {
         const { view } = createTestView();
         view.resize(800, 600);
         const cam = view.camera as PerspectiveCamera;
@@ -1583,13 +1583,13 @@ describe("ThreeView — resize with orthographic camera", () => {
 // ============================================================================
 
 describe("ThreeView — findIntersectedNodes with real geometry", () => {
-    test("returns empty when no visual objects in scene", () => {
+    test("returns empty when no visual objects in scene", async () => {
         const { view } = createTestView();
         const result = (view as any).findIntersectedNodes(50, 50);
         expect(Array.isArray(result)).toBe(true);
     });
 
-    test("filters visual objects correctly (ThreeVisualObject vs annotation)", () => {
+    test("filters visual objects correctly (ThreeVisualObject vs annotation)", async () => {
         const { view, context } = createTestView();
 
         const node = createTestGeometryNode();
@@ -1611,14 +1611,14 @@ describe("ThreeView — findIntersectedNodes with real geometry", () => {
 // ============================================================================
 
 describe("ThreeView — detectVisual with real geometry", () => {
-    test("detectVisual returns empty for empty scene", () => {
+    test("detectVisual returns empty for empty scene", async () => {
         const { view } = createTestView();
-        const result = view.detectVisual(50, 50);
+        const result = await view.detectVisual(50, 50);
         expect(Array.isArray(result)).toBe(true);
         expect(result.length).toBe(0);
     });
 
-    test("detectVisual iterates over visual objects without throwing", () => {
+    test("detectVisual iterates over visual objects without throwing", async () => {
         const { view, context } = createTestView();
 
         // Add a ThreeGeometry to the scene so visuals() returns it
@@ -1628,11 +1628,11 @@ describe("ThreeView — detectVisual with real geometry", () => {
         context.visualShapes.add(geo);
 
         // Method should process without throwing
-        const result = view.detectVisual(50, 50);
+        const result = await view.detectVisual(50, 50);
         expect(Array.isArray(result)).toBe(true);
     });
 
-    test("returns empty when nodeFilter rejects the node", () => {
+    test("returns empty when nodeFilter rejects the node", async () => {
         const { view, context } = createTestView();
 
         const node = createTestGeometryNode();
@@ -1641,7 +1641,7 @@ describe("ThreeView — detectVisual with real geometry", () => {
         context.visualShapes.add(geo);
 
         const filter = { allow: () => false };
-        const result = view.detectVisual(50, 50, filter);
+        const result = await view.detectVisual(50, 50, filter);
         expect(result.length).toBe(0);
     });
 });
@@ -1651,7 +1651,7 @@ describe("ThreeView — detectVisual with real geometry", () => {
 // ============================================================================
 
 describe("ThreeView — isolate with real objects", () => {
-    test("isolate sets isolation layer on visual and children", () => {
+    test("isolate sets isolation layer on visual and children", async () => {
         const { view, context } = createTestView();
 
         // Create geometry and register in context
@@ -1675,7 +1675,7 @@ describe("ThreeView — isolate with real objects", () => {
         expect(geo.layers.test(isolationLayer)).toBe(true);
     });
 
-    test("unisolate restores layers to default after isolate", () => {
+    test("unisolate restores layers to default after isolate", async () => {
         const { view, context } = createTestView();
 
         const node = createTestGeometryNode();

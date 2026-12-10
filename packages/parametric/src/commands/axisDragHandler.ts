@@ -13,6 +13,7 @@ import {
     type I18nKeys,
     type IDocument,
     type IView,
+    Logger,
     Precision,
     PubSub,
     projectAxisValue,
@@ -65,6 +66,8 @@ export abstract class AxisDragHandler extends PreviewConfirmHandler {
      */
     private _previewFrame: number | undefined;
     private _previewView: IView | undefined;
+    protected interactionRevision = 0;
+    private interactionTask: Promise<void> = Promise.resolve();
 
     constructor(document: IDocument, controller: AsyncController) {
         super(document, controller);
@@ -153,9 +156,9 @@ export abstract class AxisDragHandler extends PreviewConfirmHandler {
         return this.arrowLength ?? ARROW_LENGTH;
     }
     /** Called on hover while not dragging, when the pointer is off the arrow. */
-    protected onHover(_view: IView, _event: PointerEvent): void {}
+    protected onHover(_view: IView, _event: PointerEvent): void | Promise<void> {}
     /** Called on a click that neither dragged nor hit the arrow. */
-    protected onClick(_view: IView, _event: PointerEvent): void {}
+    protected onClick(_view: IView, _event: PointerEvent): void | Promise<void> {}
     /** Drops subclass-owned hover highlight. */
     protected clearHover(): void {}
     /**
@@ -167,7 +170,7 @@ export abstract class AxisDragHandler extends PreviewConfirmHandler {
 
     // ------------------------------------------------------------------ Pointer events
 
-    override pointerMove(view: IView, event: PointerEvent): void {
+    override pointerMove(view: IView, event: PointerEvent): void | Promise<void> {
         this.arrowHandle.track(view);
         if (this._awaitingClick) {
             this.updateDrag(view, event);
@@ -182,7 +185,12 @@ export abstract class AxisDragHandler extends PreviewConfirmHandler {
             }
             this.updateDrag(view, event);
         } else {
-            this.onHover(view, event);
+            const revision = ++this.interactionRevision;
+            this.interactionTask = (async () => this.onHover(view, event))().catch((error) => {
+                if (revision === this.interactionRevision)
+                    Logger.error("Asynchronous drag picking failed", error);
+            });
+            return this.interactionTask;
         }
     }
 
@@ -199,7 +207,7 @@ export abstract class AxisDragHandler extends PreviewConfirmHandler {
         this._dragging = false;
     }
 
-    override pointerUp(view: IView, event: PointerEvent): void {
+    override async pointerUp(view: IView, event: PointerEvent): Promise<void> {
         if (event.pointerType === "mouse" && event.button !== 0) return;
         if (this._awaitingClick) {
             this.finishMoveMode(view);
@@ -227,10 +235,12 @@ export abstract class AxisDragHandler extends PreviewConfirmHandler {
             this.enterMoveMode(view, event);
             return;
         }
-        this.onClick(view, event);
+        await this.interactionTask;
+        await this.onClick(view, event);
     }
 
     pointerOut(view: IView, _event: PointerEvent): void {
+        this.interactionRevision++;
         this.clearHover();
         if (!this._awaitingClick) this.setArrowHover(view, false);
         view.update();

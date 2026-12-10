@@ -149,10 +149,13 @@ export abstract class PlanePickHandler<TResult> extends ShapeSelectionHandler {
         event: PointerEvent,
     ): TResult | undefined;
 
-    protected override setHighlight(view: IView, event: PointerEvent): void {
+    protected override async setHighlight(view: IView, event: PointerEvent): Promise<void> {
+        const revision = this.detectionRevision;
         const hovered = this.detectDatum(view.rayAt(event.offsetX, event.offsetY));
         if (hovered >= 0) this.cleanHighlights();
-        else super.setHighlight(view, event);
+        else await super.setHighlight(view, event);
+        // A face pick awaited a frame: a newer hover may have replaced this one meanwhile.
+        if (revision !== this.detectionRevision) return;
         this.setHoveredDatum(view, hovered);
     }
 

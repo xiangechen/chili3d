@@ -1,0 +1,85 @@
+{
+    "//": "A sketch editing session must be visible through solids, which relies on setNodeOnTop; the Ginger adapter used to throw \"currently unsupported: onTop/isolate\" directly, making creating/editing a sketch fail entirely. Two parts: (1) a pixel-level A/B/A on-top comparison with nested solids (the inner box is completely hidden by the outer box; after enabling on-top its red face must appear at the sampled pixels, and after undoing it must be restored); (2) the real sketch.create flow, asserting the session is entered with the on-top flag on the sketch visual, and that the flag is cleared on exit.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'on-top setup'); transaction.start(); const factory = document.application.shapeProvider.factory; const outer = new core.EditableShapeNode({ document, name: 'outer', shape: factory.box(core.Plane.XY, 100, 80, 60) }); document.modelManager.addNode(outer); const red = new core.Material({ document, name: 'red', color: 0xff0000 }); document.modelManager.materials.push(red); const inner = new core.EditableShapeNode({ document, name: 'inner', shape: factory.box(core.Plane.XY, 30, 30, 30), materialId: red.id }); inner.transform = core.Matrix4.fromTranslation(35, 25, 15); document.modelManager.addNode(inner); transaction.commit(); globalThis.__onTop = { outer, inner, red }; const view = globalThis.activeView; view.cameraController.fitContent({ duration: 0 }); view.update(); await view.whenReady(); return { shapes: document.visual.context.shapeCount, materials: document.modelManager.materials.length }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(() => { const view = globalThis.activeView; globalThis.__onTop.sample = new globalThis.Chili3dCore.XYZ(50, 40, 30); globalThis.__onTop.probe = async (point) => { const restore = view.beginImageCapture(400, 400); try { view.update(); await view.whenReady(); const at = view.cameraController.worldToScreen(point, 400, 400); const image = new Image(); image.src = view.canvasElement.toDataURL(); await image.decode(); const canvas = new OffscreenCanvas(image.width, image.height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const x = Math.round((at.x * image.width) / 400); const y = Math.round((at.y * image.height) / 400); const half = Math.round((10 * image.width) / 400); const data = context.getImageData(x - half, y - half, half * 2 + 1, half * 2 + 1).data; let redness = 0; let opaque = 0; for (let i = 0; i < data.length; i += 4) { if (data[i + 3] > 0) opaque++; redness = Math.max(redness, data[i] - Math.max(data[i + 1], data[i + 2])); } return { redness, opaque, total: (half * 2 + 1) ** 2, at: [x, y] }; } finally { restore(); view.update(); await view.whenReady(); } }; return { size: [view.width, view.height] }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const { inner, sample, probe } = globalThis.__onTop; const before = await probe(sample); if (before.opaque !== before.total) throw new Error('the sample window did not land on the solid: ' + JSON.stringify(before)); if (before.redness > 8) throw new Error('the inner box is visible while still occluded: ' + JSON.stringify(before)); globalThis.__onTop.before = before; const visual = globalThis.activeDocument.visual.context.getVisual(inner); if ((visual.flags & 64) !== 0) throw new Error('it already carries the on-top flag initially: ' + visual.flags); return { before }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const { inner, sample, probe } = globalThis.__onTop; const view = globalThis.activeView; const context = view.document.visual.context; context.setNodeOnTop([inner], true); view.update(); await view.whenReady(); const flags = context.getVisual(inner).flags; const during = await probe(sample); if ((flags & 64) === 0) throw new Error('the on-top flag was not written into the visual: ' + flags); if (during.redness < 60) throw new Error('the occluded inner box was not drawn on top: ' + JSON.stringify(during)); return { flags, during }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const { inner, sample, probe } = globalThis.__onTop; const view = globalThis.activeView; const context = view.document.visual.context; context.setNodeOnTop([inner], false); view.update(); await view.whenReady(); const flags = context.getVisual(inner).flags; const after = await probe(sample); if ((flags & 64) !== 0) throw new Error('the flag was not cleared after removing on-top: ' + flags); if (after.redness > 8) throw new Error('the image did not return to normal after removing on-top: ' + JSON.stringify(after)); return { flags, after }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(() => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const rect = view.dom.getBoundingClientRect(); globalThis.__sketchClick = { x: rect.left + view.width / 2, y: rect.top + view.height / 2 }; return globalThis.__sketchClick; })()"
+        },
+        {
+            "kind": "runCommand",
+            "name": "sketch.create",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 600,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const rect = view.dom.getBoundingClientRect(); globalThis.__sketchClick = { x: rect.left + view.width / 2, y: rect.top + view.height / 2 }; const hits = await view.detectShapes(core.ShapeTypes.face, view.width / 2, view.height / 2); if (hits.length === 0 || hits[0].shape.shapeType !== core.ShapeTypes.face) throw new Error('the plane pick point did not land on a solid face: ' + JSON.stringify(hits.map((hit) => hit.shape.shapeType))); return { hits: hits.length, point: hits[0].point.toArray() }; })()"
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__sketchClick",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 1500,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const document = globalThis.activeDocument; const context = document.visual.context; const handler = document.visual.eventHandler?.constructor?.name; if (handler !== 'SketchEventHandler') throw new Error('the sketch session was not entered: ' + handler); const sketch = context.visuals().find((visual) => visual.node.constructor.name === 'SketchNode'); if (!sketch) throw new Error('sketch node not found'); if ((sketch.flags & 64) === 0) throw new Error('the sketch is not on top during the session: ' + sketch.flags); return { handler, flags: sketch.flags, shapes: context.shapeCount }; })()"
+        },
+        {
+            "kind": "runCommand",
+            "name": "sketch.exit",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 800,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const document = globalThis.activeDocument; const context = document.visual.context; const sketch = context.visuals().find((visual) => visual.node.constructor.name === 'SketchNode'); if (!sketch) throw new Error('the sketch node disappeared after leaving the session'); if ((sketch.flags & 64) !== 0) throw new Error('on-top was not cleared after leaving the session: ' + sketch.flags); return { flags: sketch.flags, handler: document.visual.eventHandler?.constructor?.name }; })()"
+        }
+    ]
+}

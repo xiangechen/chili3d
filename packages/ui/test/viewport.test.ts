@@ -24,6 +24,20 @@ const pubSubRecorder = rs.hoisted(() => {
     return createPubSubRecorder();
 });
 
+// The mid-initialization core snapshot the mock spreads may not carry `Logger`;
+// give the viewport a recorder it can report async event failures through.
+const loggerRecorder = rs.hoisted(() => {
+    const calls: { message: unknown; error: unknown }[] = [];
+    return {
+        calls,
+        stub: {
+            error: (message: unknown, error: unknown) => {
+                calls.push({ message, error });
+            },
+        },
+    };
+});
+
 // Mock core — the hoisted `actual` snapshots core mid-initialization, so every
 // runtime value the Viewport touches (PubSub, Binding, ViewModes, ...) is stubbed.
 rs.mock("@chili3d/core", () => {
@@ -41,6 +55,7 @@ rs.mock("@chili3d/core", () => {
             translate: (key: string) => key,
         },
         PubSub: pubSubRecorder.stub,
+        Logger: loggerRecorder.stub,
         Result: { ok: (value: unknown) => ({ isOk: true, value }) },
         ViewModes: [],
         ViewModeI18nKeys: {},
@@ -89,10 +104,11 @@ function createMockView(
     return { doc, view };
 }
 
-function dispatchDoubleClick(target: HTMLElement, offsetX: number, offsetY: number) {
+async function dispatchDoubleClick(target: HTMLElement, offsetX: number, offsetY: number) {
     const event = new MouseEvent("dblclick", { bubbles: true });
     Object.defineProperties(event, { offsetX: { value: offsetX }, offsetY: { value: offsetY } });
     target.dispatchEvent(event);
+    await Promise.resolve();
 }
 
 describe("Viewport double-click", () => {
@@ -104,21 +120,21 @@ describe("Viewport double-click", () => {
         pubSubRecorder.reset();
     });
 
-    test("should publish nodeDoubleClicked for the node under the cursor", () => {
+    test("should publish nodeDoubleClicked for the node under the cursor", async () => {
         const visual = { id: "visual-1" };
         const node = { name: "node-1" };
         const { doc, view } = createMockView([visual], node);
         viewport = new Viewport(view as unknown as IView, false);
         document.body.appendChild(viewport);
 
-        dispatchDoubleClick(viewport, 12, 34);
+        await dispatchDoubleClick(viewport, 12, 34);
 
         expect(view.detectVisual).toHaveBeenCalledWith(12, 34);
         expect(doc.visual.context.getNode).toHaveBeenCalledWith(visual);
         expect(pubSubRecorder.pubs).toEqual([{ topic: "nodeDoubleClicked", args: [node] }]);
     });
 
-    test("should let a session's handler take the double-click instead", () => {
+    test("should let a session's handler take the double-click instead", async () => {
         const doubleClick = rs.fn();
         const { doc, view } = createMockView(
             [{ id: "visual-1" }],
@@ -131,7 +147,7 @@ describe("Viewport double-click", () => {
         viewport = new Viewport(view as unknown as IView, false);
         document.body.appendChild(viewport);
 
-        dispatchDoubleClick(viewport, 12, 34);
+        await dispatchDoubleClick(viewport, 12, 34);
 
         // the handler owns the gesture, so the node path stands down — and the node lookup is
         // never even made
@@ -141,28 +157,46 @@ describe("Viewport double-click", () => {
         expect(doc.visual.context.getNode).not.toHaveBeenCalled();
     });
 
-    test("should fall back to the node when the handler is disabled", () => {
+    test("should fall back to the node when the handler is disabled", async () => {
         const doubleClick = rs.fn();
         const node = { name: "node-1" };
         const { doc, view } = createMockView([{ id: "visual-1" }], node, { isEnabled: false, doubleClick });
         viewport = new Viewport(view as unknown as IView, false);
         document.body.appendChild(viewport);
 
-        dispatchDoubleClick(viewport, 12, 34);
+        await dispatchDoubleClick(viewport, 12, 34);
 
         expect(doubleClick).not.toHaveBeenCalled();
         expect(pubSubRecorder.pubs).toEqual([{ topic: "nodeDoubleClicked", args: [node] }]);
         expect(doc.visual.context.getNode).toHaveBeenCalled();
     });
 
-    test("should not publish when double-clicking empty space", () => {
+    test("should not publish when double-clicking empty space", async () => {
         const { view } = createMockView([], undefined);
         viewport = new Viewport(view as unknown as IView, false);
         document.body.appendChild(viewport);
 
-        dispatchDoubleClick(viewport, 5, 6);
+        await dispatchDoubleClick(viewport, 5, 6);
 
         expect(pubSubRecorder.pubs).toEqual([]);
+    });
+
+    test("should report a failed pick instead of leaving the rejection unhandled", async () => {
+        const { view } = createMockView([], undefined);
+        view.detectVisual = rs.fn(() =>
+            Promise.reject(new Error("pick failed")),
+        ) as unknown as typeof view.detectVisual;
+        loggerRecorder.calls.length = 0;
+
+        viewport = new Viewport(view as unknown as IView, false);
+        document.body.appendChild(viewport);
+
+        await dispatchDoubleClick(viewport, 1, 2);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(loggerRecorder.calls).toHaveLength(1);
+        expect(loggerRecorder.calls[0].message).toContain("doubleClick");
+        expect(loggerRecorder.calls[0].error).toMatchObject({ message: "pick failed" });
     });
 });
 
@@ -175,7 +209,7 @@ describe("Viewport pointer offsets", () => {
         pubSubRecorder.reset();
     });
 
-    test("pins the offset onto the viewport when an overlay is the pointer's target", () => {
+    test("pins the offset onto the viewport when an overlay is the pointer's target", async () => {
         const { doc, view } = createMockView([], undefined);
         const handler = {
             isEnabled: true,
@@ -209,7 +243,7 @@ describe("Viewport pointer offsets", () => {
         );
     });
 
-    test("forwards pointer cancellation to the active handlers", () => {
+    test("forwards pointer cancellation to the active handlers", async () => {
         const { doc, view } = createMockView([], undefined);
         const handler = {
             isEnabled: true,
@@ -228,7 +262,7 @@ describe("Viewport pointer offsets", () => {
         );
     });
 
-    test("leaves the offset alone when the pointer is over the viewport itself", () => {
+    test("leaves the offset alone when the pointer is over the viewport itself", async () => {
         const { doc, view } = createMockView([], undefined);
         const handler = {
             isEnabled: true,
@@ -271,7 +305,7 @@ describe("Viewport section action", () => {
         button?._onclick?.(new MouseEvent("click"));
     }
 
-    test("creates a section when none is active", () => {
+    test("creates a section when none is active", async () => {
         const { view } = createMockView([], undefined);
         viewport = new Viewport(view as unknown as IView, true);
 
@@ -280,7 +314,7 @@ describe("Viewport section action", () => {
         expect(pubSubRecorder.pubs).toEqual([{ topic: "executeCommand", args: ["act.sectionView"] }]);
     });
 
-    test("creates another section when one is already active", () => {
+    test("creates another section when one is already active", async () => {
         const { view } = createMockView([], undefined);
         Object.defineProperty(view, "sectionPlanes", { value: [{}] });
         viewport = new Viewport(view as unknown as IView, true);
@@ -292,7 +326,7 @@ describe("Viewport section action", () => {
         expect(button?.getAttribute("title")).toBe("command.act.sectionView");
     });
 
-    test("activates the viewport that owns the section button", () => {
+    test("activates the viewport that owns the section button", async () => {
         const first = createMockView([], undefined);
         const second = { ...first.view } as unknown as IView;
         const application = first.doc.application as { activeView: unknown };

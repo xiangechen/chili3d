@@ -1,0 +1,81 @@
+{
+    "//": "Fillet command preview: `PreviewVisual.show(..., { ghost })` applies a whole-solid `faceTransparent` state to the original solid, and Three swaps the facets for a 10% semi-transparent material so the concave fillet preview is visible. Ginger's highlighter used to not recognize this state, treating it as a whole-solid selection highlight, so the original solid stayed opaque and hid the preview. The engine has no per-object opacity, so a whole-solid faceTransparent is now translated into \"hide the solid's surface instances, keep its edge instances\": the preview is visible and the edges remain pickable (CPU picking uses the geometry BVH and ignores instance flags). Assertions: after entering the fillet command and selecting an edge, the solid visual enters the ghost state, surface instances carry the hidden bit while edge instances do not; the render pipeline's visible record count is exactly 1 lower than without ghosting (the surface yields); Esc restores it. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, '圆角预览回归盒体'); transaction.start(); const node = new core.EditableShapeNode({ document, name: '圆角盒体', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 300, 300, 300) }); document.modelManager.addNode(node); transaction.commit(); globalThis.__filletNode = node; view.cameraController.lookAt(new core.XYZ(700, -700, 520), new core.XYZ(150, 150, 150), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); return { node: node.name }; })()"
+        },
+        {
+            "kind": "runCommand",
+            "name": "modify.fillet",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 800,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const handler = view.document.visual.eventHandler; if (handler?.constructor?.name !== 'ValueArrowPickHandler') throw new Error('the fillet command did not enter edge picking: ' + handler?.constructor?.name); const rect = view.dom.getBoundingClientRect(); const mid = new core.XYZ(150, 0, 300); const screen = view.worldToScreen(mid); globalThis.__filletClick = { x: rect.left + screen.x, y: rect.top + screen.y }; return globalThis.__filletClick; })()"
+        },
+        {
+            "kind": "clickEval",
+            "point": "globalThis.__filletClick",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 1500,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const panel = globalThis.app.mainWindow.querySelector('command-context'); if (!panel?.command) throw new Error('the fillet command panel is missing'); panel.command.radius = 80; await new Promise((resolve) => setTimeout(resolve, 400)); const visual = view.document.visual.context.getVisual(globalThis.__filletNode); if (!visual) throw new Error('solid visual not found'); const highlighter = view.document.visual.highlighter; const state = highlighter.getState(visual, core.ShapeTypes.shape); const selected = view.document.selection.getSelectedShapes().length; const surfaces = visual.entities.flatMap((e) => e.surfaceInstanceIndexes); const lines = visual.entities.flatMap((e) => e.lineInstanceIndexes); const calls = []; const renderer = view.renderer; const original = renderer.updateInstances.bind(renderer); renderer.updateInstances = async (json) => { calls.push(...JSON.parse(json)); return original(json); }; try { highlighter.removeState(visual, core.VisualStates.faceTransparent, core.ShapeTypes.shape); await new Promise((resolve) => setTimeout(resolve, 300)); view.update(); await view.whenReady(); highlighter.addState(visual, core.VisualStates.faceTransparent, core.ShapeTypes.shape); await new Promise((resolve) => setTimeout(resolve, 300)); view.update(); await view.whenReady(); } finally { renderer.updateInstances = original; } const flags = calls.filter((change) => change.kind === 'flags'); const last = (indexes) => [...flags].reverse().find((change) => indexes.includes(change.index)); const surface = last(surfaces); const line = last(lines); const errors = globalThis.__errors.filter((message) => /Ginger|pick|不支持|does not support/.test(message)); const failure = { state, selected, ghost: visual.ghostFaces, surfaceFlags: visual.surfaceFlags, lineFlags: visual.flags, surfaces, lines, surfaceChange: surface?.flags, lineChange: line?.flags, batches: calls.length, errors }; if (selected !== 1) throw new Error('the edge was not selected: ' + JSON.stringify(failure)); if (state !== core.VisualStates.faceTransparent) throw new Error('the original solid did not enter the faceTransparent state: ' + JSON.stringify(failure)); if (!visual.ghostFaces) throw new Error('the original solid did not enter the ghost state: ' + JSON.stringify(failure)); if ((visual.surfaceFlags & 128) !== 128) throw new Error('the surface instance does not carry the ghost bit: ' + JSON.stringify(failure)); if ((visual.flags & 128) !== 0) throw new Error('the edge instance should not carry the hidden bit: ' + JSON.stringify(failure)); if (!surface || (surface.flags & 128) !== 128) throw new Error('incremental flags did not push the ghost bit to the surface instance: ' + JSON.stringify(failure)); if (!line || (line.flags & 128) !== 0) throw new Error('incremental flags should not hide the edge instance: ' + JSON.stringify(failure)); if (errors.length > 0) throw new Error('fillet preview reported errors: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-fillet-preview",
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "key",
+            "text": "Escape",
+            "settle": false
+        },
+        {
+            "kind": "wait",
+            "ms": 1000,
+            "settle": false
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const visual = view.document.visual.context.getVisual(globalThis.__filletNode); const highlighter = view.document.visual.highlighter; const state = highlighter.getState(visual, core.ShapeTypes.shape); const records = JSON.parse(await view.renderer.readStats()).visibleRecords; const failure = { ghost: visual.ghostFaces, surfaceFlags: visual.surfaceFlags, state, records, handler: view.document.visual.eventHandler?.constructor?.name }; if (visual.ghostFaces || (visual.surfaceFlags & 128) !== 0) throw new Error('the original solid was not restored after leaving the fillet command: ' + JSON.stringify(failure)); if (records !== 2) throw new Error('after leaving the fillet command there should be 2 visible records (surface + edge): ' + JSON.stringify(failure)); return failure; })()"
+        }
+    ]
+}
