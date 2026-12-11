@@ -37,6 +37,7 @@ function modelMock() {
         ),
         cadEntityInstances: rs.fn(() => "{}"),
         validateScene: rs.fn(async () => "validated"),
+        pickCandidates: rs.fn(async (_viewId: number, _x: number, _y: number, _radius: number) => "null"),
         recoverDevice: rs.fn(async () => "recovered"),
         statsJson: rs.fn(() => "{}"),
         setSection: rs.fn((_planes: string, _capping: boolean) =>
@@ -95,6 +96,23 @@ function viewMock(width: number) {
 }
 
 describe("GingerSharedContext", () => {
+    test("reads pick candidates with the requesting view's camera and section", async () => {
+        const { model, calls } = modelMock();
+        calls.pickCandidates.mockResolvedValue(JSON.stringify({ entityIds: ["2"] }));
+        const shared = new GingerSharedContext({} as GingerVisualContext, {} as GingerHighlighter);
+        const view = viewMock(100);
+        view.assignRenderer(model, 0);
+        Object.assign(shared as unknown as object, { renderer: model });
+
+        const result = await shared.pickCandidates(view, 12, 34, 6);
+
+        expect([...(result ?? [])]).toEqual(["2"]);
+        expect(calls.prepareView).toHaveBeenCalledWith(0, 100, 100);
+        expect(calls.pickCandidates).toHaveBeenCalledWith(0, 12, 34, 6);
+        expect(view.syncCamera).toHaveBeenCalledOnce();
+        expect(calls.setSection).toHaveBeenCalledOnce();
+    });
+
     test("shares one WebModel and releases it with the last view", async () => {
         const { model, calls } = modelMock();
         const context = {

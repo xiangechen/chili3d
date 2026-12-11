@@ -209,6 +209,10 @@ export class WebModel {
     nextStreamingChunk(view?: number | null): string;
     pan(dx: number, dy: number, css_height: number): void;
     /**
+     * 读取静态视图中光标邻域的稳定实体候选；调用方必须继续做 CPU 精确求交。
+     */
+    pickCandidates(view_id: number, x: number, y: number, radius: number): Promise<string>;
+    /**
      * 按实体、面或边拾取；边容差返回实际命中像素、深度与世界点。
      */
     pickWithMode(x: number, y: number, mode: string): Promise<string>;
@@ -265,6 +269,11 @@ export class WebModel {
      * 当前剖切状态；设备恢复后应重新调用 setSection。
      */
     sectionState(): string;
+    /**
+     * 可选轮廓线/表面分析：none、silhouette、zebra、draft、curvature。
+     * 参数依次表示线宽、条纹频率、拔模角阈值（度）或法线变化率映射系数。
+     */
+    setAnalysis(mode: string, parameter: number, pull_direction: Float32Array, hatch_negative: boolean): void;
     /**
      * 用 JSON 数组替换全部标注，返回摘要。
      */
@@ -452,6 +461,7 @@ export interface InitOutput {
     readonly webmodel_nextStreamingChunk: (a: number, b: number) => [number, number, number, number];
     readonly webmodel_pan: (a: number, b: number, c: number, d: number) => void;
     readonly webmodel_pick: (a: number, b: number, c: number) => any;
+    readonly webmodel_pickCandidates: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly webmodel_pickWithMode: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly webmodel_prepareView: (a: number, b: number, c: number, d: number) => [number, number];
     readonly webmodel_readStats: (a: number) => any;
@@ -472,6 +482,7 @@ export interface InitOutput {
     readonly webmodel_resize: (a: number, b: number, c: number) => any;
     readonly webmodel_sceneInfo: (a: number) => [number, number];
     readonly webmodel_sectionState: (a: number) => [number, number];
+    readonly webmodel_setAnalysis: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly webmodel_setAnnotations: (a: number, b: number, c: number) => [number, number, number, number];
     readonly webmodel_setBackgroundTransparent: (a: number, b: number) => void;
     readonly webmodel_setCadSelections: (a: number, b: number, c: number) => [number, number, number, number];
@@ -498,10 +509,10 @@ export interface InitOutput {
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___js_sys_19083a7a31dfa9ad___Function_fn_wasm_bindgen_dac1bbe17b7ddd8d___JsValue_____wasm_bindgen_dac1bbe17b7ddd8d___sys__Undefined___js_sys_19083a7a31dfa9ad___Function_fn_wasm_bindgen_dac1bbe17b7ddd8d___JsValue_____wasm_bindgen_dac1bbe17b7ddd8d___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___JsValue__core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___sys__JsNullable_wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true_: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___sys__JsNullable_wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true__106: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___sys__JsNullable_wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true__107: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___sys__JsNullable_wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true__108: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___sys__JsNullable_wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true__109: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true__105: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true__107: (a: number, b: number, c: any) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_exn_store: (a: number) => void;

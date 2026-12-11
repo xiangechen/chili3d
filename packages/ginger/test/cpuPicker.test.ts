@@ -140,6 +140,21 @@ describe("GingerCpuPicker", () => {
         expect(faces.map((hit) => hit.point?.z)).toEqual([10, 0]);
     });
 
+    test("uses entity candidates only as a CPU narrow-phase filter", () => {
+        const { far, picker, centerRay, projection } = fixture();
+        const farId = far.visual.metadata?.entityId;
+        if (!farId) throw new Error("fixture entity ID is missing");
+        const hits = picker.pick(centerRay(), 100, 100, ShapeTypes.shape, projection, {
+            candidateEntityIds: new Set([farId]),
+        });
+        expect(hits.map((hit) => hit.owner.node)).toEqual([far.node]);
+        expect(
+            picker.pick(centerRay(), 100, 100, ShapeTypes.shape, projection, {
+                candidateEntityIds: new Set(),
+            }),
+        ).toEqual([]);
+    });
+
     test("continues through rejected shapes and nodes", () => {
         const { near, far, picker, centerRay, projection } = fixture();
         const faces = picker.pick(centerRay(), 100, 100, ShapeTypes.face, projection, {

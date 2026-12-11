@@ -1375,6 +1375,20 @@ export class GingerVisualContext implements IVisualContext {
         return [...this.nodeMap.values()];
     }
 
+    supportsGpuPickCandidates(): boolean {
+        for (const visual of this.nodeMap.values()) {
+            if (
+                visual.isolated ||
+                visual.ghostFaces ||
+                visual.onTop ||
+                (visual.visible && visualHasPoints(visual))
+            ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     displayMesh(datas: ShapeMeshData[], meshOption?: MeshOption): number {
         const id = this.transient.displayMesh(datas, meshOption);
         this.markTransientDirty();

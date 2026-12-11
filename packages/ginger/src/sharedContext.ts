@@ -114,6 +114,27 @@ export class GingerSharedContext {
         });
     }
 
+    pickCandidates(
+        view: GingerView,
+        x: number,
+        y: number,
+        radius: number,
+    ): Promise<ReadonlySet<string> | undefined> {
+        return this.exclusive(async () => {
+            const renderer = this.renderer;
+            const viewId = view.viewId;
+            const canvas = view.canvasElement;
+            if (view.isClosed || !renderer || viewId === undefined || !canvas) return undefined;
+            await renderer.prepareView(viewId, canvas.width, canvas.height);
+            if (this.renderer !== renderer || view.isClosed || view.viewId !== viewId) return undefined;
+            this.applyDisplaySettings();
+            view.syncCamera();
+            this.applySection(view);
+            const result = JSON.parse(await renderer.pickCandidates(viewId, x, y, radius));
+            return result ? new Set<string>(result.entityIds) : undefined;
+        });
+    }
+
     recover(view: GingerView): Promise<string> {
         return this.exclusive(async () => {
             const renderer = this.renderer;

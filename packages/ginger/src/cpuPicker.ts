@@ -30,6 +30,7 @@ export interface CpuPickFilters {
     includeLines?: boolean;
     includeFaces?: boolean;
     clipPlanes?: readonly Plane[];
+    candidateEntityIds?: ReadonlySet<string>;
 }
 
 export class GingerCpuPicker {
@@ -193,6 +194,8 @@ export class GingerCpuPicker {
         return (
             entity.owner.pickable(filters.includeHiddenVisuals) &&
             entity.mesh !== undefined &&
+            (!filters.candidateEntityIds ||
+                filters.candidateEntityIds.has(entity.metadata?.entityId ?? "")) &&
             (!filters.nodeFilter || filters.nodeFilter.allow(entity.owner.node))
         );
     }

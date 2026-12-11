@@ -4,6 +4,7 @@
 import {
     BoundingBox,
     type CameraTransitionOptions,
+    Config,
     type HtmlTextOptions,
     type IDocument,
     type IHtmlText,
@@ -21,6 +22,7 @@ import {
     type Ray,
     SectionPlaneNode,
     type ShapeType,
+    ShapeTypeUtils,
     sectionPlaneNodes,
     type ToImageOptions,
     ViewGizmo,
@@ -561,6 +563,39 @@ export class GingerView extends Observable implements IView {
         };
     }
 
+    private async candidateEntityIds(
+        x: number,
+        y: number,
+        includeHiddenVisuals?: boolean,
+        shapeType?: ShapeType,
+    ): Promise<ReadonlySet<string> | undefined> {
+        if (
+            includeHiddenVisuals ||
+            !this.renderer ||
+            this.viewId === undefined ||
+            (shapeType !== undefined &&
+                (!ShapeTypeUtils.isWhole(shapeType) || ShapeTypeUtils.hasVertex(shapeType))) ||
+            !this.context.supportsGpuPickCandidates()
+        ) {
+            return undefined;
+        }
+        const canvas = this.canvas;
+        if (!canvas) return undefined;
+        const scaleX = canvas.width / Math.max(this.width, 1);
+        const scaleY = canvas.height / Math.max(this.height, 1);
+        const px = Math.floor(x * scaleX);
+        const py = Math.floor(y * scaleY);
+        if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) return undefined;
+        const radius = Math.ceil(Config.instance.SnapDistance * Math.max(scaleX, scaleY));
+        try {
+            const candidates = await this.shared.pickCandidates(this, px, py, radius);
+            return candidates?.size ? candidates : undefined;
+        } catch (error) {
+            Logger.debug("Ginger pick candidate query failed; falling back to CPU picking", error);
+            return undefined;
+        }
+    }
+
     async detectVisual(x: number, y: number, nodeFilter?: INodeFilter) {
         const generation = await this.readyGeneration();
         if (generation !== this.generation) return [];
@@ -612,6 +647,11 @@ export class GingerView extends Observable implements IView {
     ): Promise<VisualShapeData[]> {
         const generation = await this.readyGeneration();
         if (generation !== this.generation) return [];
+        const candidateEntityIds =
+            shapeFilter || nodeFilter
+                ? undefined
+                : await this.candidateEntityIds(x, y, includeHiddenVisuals, shapeType);
+        if (generation !== this.generation) return [];
         return this.cpuPicker.pick(this.rayAt(x, y), x, y, shapeType, this.pickProjection(), {
             shapeFilter,
             nodeFilter,
@@ -620,6 +660,7 @@ export class GingerView extends Observable implements IView {
             includeLines: this.mode !== "solid",
             includeFaces: this.mode !== "wireframe",
             clipPlanes: this.sectionPlanes,
+            candidateEntityIds,
         });
     }
 

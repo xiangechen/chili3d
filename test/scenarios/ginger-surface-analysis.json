@@ -1,0 +1,30 @@
+{
+    "//": "Optional surface display pipelines on a real OCCT cylinder and box: screen-space silhouettes supplement explicit B-rep edges, zebra has dark/bright bands, draft has positive/negative colors plus a negative hatch, and normal-change curvature is only a display-mesh approximation. Restoring none must restore at least 98% of all channels exactly (native is byte-exact); captures clear transient origin axes, while explicit-edge antialiasing can vary slightly. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const factory = document.application.shapeProvider.factory; const transaction = new core.Transaction(document, 'surface analysis'); transaction.start(); const cylinder = factory.cylinder(new core.XYZ(0, 0, 1), core.XYZ.zero, 30, 60).value; const cylinderNode = new core.EditableShapeNode({ document, name: 'analysis cylinder', shape: cylinder }); const boxNode = new core.EditableShapeNode({ document, name: 'analysis box', shape: factory.box(core.Plane.XY, 40, 40, 60) }); boxNode.transform = core.Matrix4.fromTranslation(100, 0, 0); document.modelManager.addNode(cylinderNode, boxNode); transaction.commit(); const view = globalThis.activeView; view.cameraController.lookAt(new core.XYZ(190, -260, 180), new core.XYZ(45, 0, 30), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); const capture = async () => { const restore = view.beginImageCapture(400, 400); try { view.update(); await view.whenReady(); view.renderer.clearTransientScene(); await view.renderer.redrawView(view.viewId); const image = await createImageBitmap(await (await fetch(view.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(400, 400); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); return context.getImageData(0, 0, 400, 400).data; } finally { restore(); } }; const count = (data, predicate) => { let total = 0; for (let i = 0; i < data.length; i += 4) if (predicate(data[i], data[i + 1], data[i + 2], data[i + 3])) total++; return total; }; const baseline = await capture(); globalThis.__surfaceAnalysis = { view, capture, count, baseline }; return { msaa: JSON.parse(view.renderer.statsJson()).msaaSamples, mode: JSON.parse(view.renderer.statsJson()).analysisMode, bytes: baseline.length }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const { view, capture, count, baseline } = globalThis.__surfaceAnalysis; const set = async (mode, parameter, hatch = true) => { view.renderer.setAnalysis(mode, parameter, [1, 0, 0], hatch); view.update(); await view.whenReady(); const stats = JSON.parse(view.renderer.statsJson()); if (stats.analysisMode !== mode) throw new Error('analysis mode was not applied: ' + JSON.stringify(stats)); return capture(); }; const dark = (data) => count(data, (r, g, b, a) => a > 200 && Math.max(r, g, b) < 45); const silhouette = await set('silhouette', 1.5); if (dark(silhouette) <= dark(baseline) + 10) throw new Error('curved silhouette did not add visible pixels: ' + JSON.stringify({ before: dark(baseline), after: dark(silhouette) })); const zebra = await set('zebra', 12); const zebraDark = count(zebra, (r, g, b, a) => a > 200 && Math.max(r, g, b) < 40); const zebraBright = count(zebra, (r, g, b, a) => a > 200 && Math.min(r, g, b) > 220); if (zebraDark < 100 || zebraBright < 100) throw new Error('zebra bands missing: ' + JSON.stringify({ zebraDark, zebraBright })); const draft = await set('draft', 5); const green = count(draft, (r, g, b, a) => a > 200 && g > r + 40 && g > b + 40); const red = count(draft, (r, g, b, a) => a > 200 && r > g + 40 && r > b + 40); if (green < 50 || red < 50) throw new Error('draft sign regions missing: ' + JSON.stringify({ green, red })); const noHatch = await set('draft', 5, false); const noHatchStats = JSON.parse(view.renderer.statsJson()); if (noHatchStats.analysisHatchNegative !== false) throw new Error('hatch boolean did not reach wasm: ' + JSON.stringify(noHatchStats)); let hatchDifference = 0; for (let i = 0; i < draft.length; i++) if (draft[i] !== noHatch[i]) hatchDifference++; if (hatchDifference === 0) throw new Error('negative draft hatch did not change pixels: ' + JSON.stringify({ green, red, hatchDifference })); const curvature = await set('curvature', 50); const curved = count(curvature, (r, g, b, a) => a > 200 && r > g + 40 && r > b + 40); if (curved < 20) throw new Error('cylinder normal-change curvature was not visible: ' + curved); globalThis.__surfaceAnalysis.checked = { silhouetteDark: dark(silhouette), baselineDark: dark(baseline), zebraDark, zebraBright, green, red, hatchDifference, curved }; return globalThis.__surfaceAnalysis.checked; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-curvature"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const { view, capture, baseline, checked } = globalThis.__surfaceAnalysis; view.renderer.setAnalysis('none', 1.5, [0, 0, 1], true); view.update(); await view.whenReady(); const restored = await capture(); let different = 0; for (let i = 0; i < baseline.length; i++) if (baseline[i] !== restored[i]) different++; if (different > baseline.length * 0.02) throw new Error('default pipeline did not restore the baseline: ' + JSON.stringify({ different, total: baseline.length })); if (JSON.parse(view.renderer.statsJson()).analysisMode !== 'none') throw new Error('analysis mode did not reset'); return { ...checked, restoredDifference: different }; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "02-restored"
+        }
+    ]
+}

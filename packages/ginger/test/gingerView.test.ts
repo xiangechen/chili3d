@@ -2,20 +2,26 @@
 // See LICENSE file in the project root for full license information.
 
 import {
+    Config,
     defaultFontService,
     EditableShapeNode,
     type ISubShape,
     type IView,
+    Logger,
     Plane,
     SectionPlaneNode,
     ShapeTypes,
+    type VisualShapeData,
     XYZ,
 } from "@chili3d/core";
 import { MockShape, TestDocument } from "@chili3d/core/test-utils";
+import type { WebModel } from "../lib/ginger_web";
+import type { GingerCpuPicker } from "../src/cpuPicker";
 import type { GingerSharedContext, SelectionRenderResult } from "../src/sharedContext";
 import { GingerView } from "../src/view";
 import style from "../src/view.module.css";
 import { GingerVisualContext } from "../src/visualContext";
+import type { GingerVisualObject } from "../src/visualObject";
 
 async function flushMicrotasks(): Promise<void> {
     for (let index = 0; index < 8; index++) await Promise.resolve();
@@ -30,6 +36,14 @@ function createShared(context: GingerVisualContext) {
         enqueue: rs.fn((_view: GingerView) => Promise.resolve()),
         enqueueSelection: rs.fn(
             (_view: GingerView): Promise<SelectionRenderResult> => Promise.resolve("overlay"),
+        ),
+        pickCandidates: rs.fn(
+            async (
+                _view: GingerView,
+                _x: number,
+                _y: number,
+                _radius: number,
+            ): Promise<ReadonlySet<string> | undefined> => undefined,
         ),
     };
     const shared = {
@@ -94,6 +108,56 @@ function addSolid(context: GingerVisualContext, document: TestDocument) {
     const node = new EditableShapeNode({ document, name: "solid", shape: solid });
     context.addNode([node]);
     return node;
+}
+
+function addPoint(context: GingerVisualContext, document: TestDocument) {
+    const shape = new MockShape({ id: "point", shapeType: ShapeTypes.vertex });
+    const vertex = Object.assign(new MockShape({ id: "point-vertex", shapeType: ShapeTypes.vertex }), {
+        index: 0,
+        parent: shape,
+    }) as unknown as ISubShape;
+    Object.defineProperty(shape, "mesh", {
+        value: {
+            faces: undefined,
+            edges: undefined,
+            vertexs: {
+                position: new Float32Array([5, 5, 0]),
+                range: [{ start: 0, count: 1, shape: vertex }],
+                size: 3,
+            },
+        },
+    });
+    const node = new EditableShapeNode({ document, name: "point", shape });
+    context.addNode([node]);
+    return node;
+}
+
+function candidateScene(pixelRatio = 1) {
+    const scene = createScene();
+    const node = addSolid(scene.context, scene.document);
+    const view = scene.createView();
+    rs.stubGlobal("devicePixelRatio", pixelRatio);
+    rs.stubGlobal("requestAnimationFrame", (_callback: FrameRequestCallback) => 1);
+    const host = document.createElement("div");
+    Object.defineProperty(host, "clientWidth", { value: 200 });
+    Object.defineProperty(host, "clientHeight", { value: 100 });
+    view.setDom(host);
+    view.assignRenderer({} as WebModel, 0);
+    view.preparePicking();
+    const picker = (view as unknown as { cpuPicker: GingerCpuPicker }).cpuPicker;
+    const pick = rs.spyOn(picker, "pick").mockReturnValue([]);
+    return {
+        ...scene,
+        node,
+        view,
+        pick,
+        dispose() {
+            pick.mockRestore();
+            view.close();
+            scene.context.dispose();
+            rs.unstubAllGlobals();
+        },
+    };
 }
 
 describe("GingerView", () => {
@@ -492,5 +556,153 @@ describe("GingerView", () => {
         }
         view.close();
         scene.context.dispose();
+    });
+});
+
+describe("GingerView GPU pick candidates", () => {
+    test("converts CSS coordinates with the canvas ratio instead of the line-width ratio", async () => {
+        const scene = candidateScene(1.5);
+        try {
+            await scene.view.detectShapes(ShapeTypes.shape, 100, 50);
+
+            expect(scene.calls.pickCandidates).toHaveBeenCalledWith(
+                scene.view,
+                150,
+                75,
+                Math.ceil(Config.instance.SnapDistance * 1.5),
+            );
+        } finally {
+            scene.dispose();
+        }
+    });
+
+    test("bypasses candidates for shape and node filters", async () => {
+        const scene = candidateScene();
+        const shapeFilter = { allow: () => true };
+        const nodeFilter = { allow: () => true };
+        scene.calls.pickCandidates.mockResolvedValue(new Set(["solid"]));
+        try {
+            await scene.view.detectShapes(ShapeTypes.shape, 10, 10, shapeFilter, nodeFilter);
+
+            expect(scene.calls.pickCandidates).not.toHaveBeenCalled();
+            const filters = scene.pick.mock.calls[0][5];
+            expect(filters?.candidateEntityIds).toBeUndefined();
+            expect(filters?.shapeFilter).toBe(shapeFilter);
+            expect(filters?.nodeFilter).toBe(nodeFilter);
+        } finally {
+            scene.dispose();
+        }
+    });
+
+    test("falls back to CPU picking when the candidate set is empty", async () => {
+        const scene = candidateScene();
+        const hit = {} as VisualShapeData;
+        scene.calls.pickCandidates.mockResolvedValue(new Set());
+        scene.pick.mockReturnValue([hit]);
+        try {
+            await expect(scene.view.detectShapes(ShapeTypes.shape, 10, 10)).resolves.toEqual([hit]);
+            expect(scene.pick.mock.calls[0][5]?.candidateEntityIds).toBeUndefined();
+        } finally {
+            scene.dispose();
+        }
+    });
+
+    test("falls back to CPU picking when the candidate query fails", async () => {
+        const scene = candidateScene();
+        const hit = {} as VisualShapeData;
+        const error = new Error("Device lost");
+        const debug = rs.spyOn(Logger, "debug").mockImplementation(() => {});
+        scene.calls.pickCandidates.mockRejectedValue(error);
+        scene.pick.mockReturnValue([hit]);
+        try {
+            await expect(scene.view.detectShapes(ShapeTypes.shape, 10, 10)).resolves.toEqual([hit]);
+            expect(scene.pick.mock.calls[0][5]?.candidateEntityIds).toBeUndefined();
+            expect(debug).toHaveBeenCalledWith(
+                "Ginger pick candidate query failed; falling back to CPU picking",
+                error,
+            );
+        } finally {
+            debug.mockRestore();
+            scene.dispose();
+        }
+    });
+
+    test("discards stale candidates after an update instead of returning them", async () => {
+        const scene = candidateScene();
+        const hit = {} as VisualShapeData;
+        let resolveCandidates!: (value: ReadonlySet<string> | undefined) => void;
+        scene.calls.pickCandidates.mockImplementationOnce(
+            async (_view: GingerView, _x: number, _y: number, _radius: number) =>
+                new Promise<ReadonlySet<string> | undefined>((resolve) => {
+                    resolveCandidates = resolve;
+                }),
+        );
+        scene.pick.mockReturnValue([hit]);
+        try {
+            const pending = scene.view.detectShapes(ShapeTypes.shape, 10, 10);
+            await flushMicrotasks();
+            expect(scene.calls.pickCandidates).toHaveBeenCalledOnce();
+
+            scene.view.update();
+            resolveCandidates(new Set(["stale"]));
+
+            await expect(pending).resolves.toEqual([]);
+            expect(scene.pick).not.toHaveBeenCalled();
+        } finally {
+            scene.dispose();
+        }
+    });
+
+    test("bypasses candidates for hidden picking, sub-shape picking and out-of-bounds coordinates", async () => {
+        const scene = candidateScene();
+        try {
+            await scene.view.detectShapes(ShapeTypes.shape, 10, 10, undefined, undefined, true);
+            await scene.view.detectShapes(ShapeTypes.vertex, 10, 10);
+            await scene.view.detectShapes(ShapeTypes.shape, -1, 10);
+            await scene.view.detectShapes(ShapeTypes.shape, 200, 10);
+
+            expect(scene.calls.pickCandidates).not.toHaveBeenCalled();
+            expect(scene.pick).toHaveBeenCalledTimes(4);
+            for (const call of scene.pick.mock.calls) {
+                expect(call[5]?.candidateEntityIds).toBeUndefined();
+            }
+        } finally {
+            scene.dispose();
+        }
+    });
+
+    test.each(["isolated", "ghostFaces", "onTop"] as const)(
+        "bypasses candidates when a visual is %s",
+        async (flag) => {
+            const scene = candidateScene();
+            const visual = scene.context.getVisual(scene.node) as GingerVisualObject | undefined;
+            expect(visual).toBeDefined();
+            if (!visual) throw new Error("The solid visual was not created");
+            visual[flag] = true;
+            try {
+                await scene.view.detectShapes(ShapeTypes.shape, 10, 10);
+
+                expect(scene.calls.pickCandidates).not.toHaveBeenCalled();
+                expect(scene.pick.mock.calls[0][5]?.candidateEntityIds).toBeUndefined();
+            } finally {
+                scene.dispose();
+            }
+        },
+    );
+
+    test("bypasses candidates when point-only visuals coexist with solids", async () => {
+        const scene = candidateScene();
+        const hit = {} as VisualShapeData;
+        addPoint(scene.context, scene.document);
+        scene.view.preparePicking();
+        scene.pick.mockReturnValue([hit]);
+        try {
+            await expect(scene.view.detectShapes(ShapeTypes.shape, 10, 10)).resolves.toEqual([hit]);
+
+            expect(scene.calls.pickCandidates).not.toHaveBeenCalled();
+            expect(scene.pick.mock.calls[0][5]?.candidateEntityIds).toBeUndefined();
+        } finally {
+            scene.dispose();
+        }
     });
 });

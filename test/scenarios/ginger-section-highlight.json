@@ -1,0 +1,31 @@
+{
+    "//": "Section caps must survive repeated selection-only frames. The 1x Overlay path restores both pre-cap color and pre-cap depth/stencil; restoring color alone makes the next cap fail the strict Greater depth comparison until the camera forces a full redraw. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const transaction = new core.Transaction(document, 'section highlight'); transaction.start(); const node = new core.EditableShapeNode({ document, name: 'section highlight box', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 40, 30, 20) }); document.modelManager.addNode(node); let folder = document.modelManager.findNode((candidate) => candidate.constructor.name === 'FolderNode' && candidate.name === 'Views'); if (!folder) { folder = new core.FolderNode({ document, name: 'Views' }); document.modelManager.addNode(folder); } const plane = new core.SectionPlaneNode({ document, name: 'Highlight section', plane: new core.Plane({ origin: new core.XYZ(20, 0, 0), normal: new core.XYZ(1, 0, 0), xvec: new core.XYZ(0, 1, 0) }) }); folder.add(plane); transaction.commit(); view.cameraController.lookAt(new core.XYZ(-90, -75, 65), new core.XYZ(20, 15, 10), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); const visual = document.visual.context.visuals().find((candidate) => candidate.node === node); if (!visual) throw new Error('visual not found'); const capture = async () => { const restore = view.beginImageCapture(400, 400); try { view.update(); await view.whenReady(); const image = await createImageBitmap(await (await fetch(view.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(400, 400); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const at = view.cameraController.worldToScreen(new core.XYZ(20, 15, 10), 400, 400); return context.getImageData(Math.round(at.x) - 10, Math.round(at.y) - 10, 21, 21).data; } finally { restore(); } }; const capLike = (data) => { let total = 0; for (let i = 0; i < data.length; i += 4) if (data[i + 2] > data[i] + 15 && data[i + 1] > data[i] + 10) total++; return total; }; const baseline = await capture(); if (capLike(baseline) < 20) throw new Error('section cap sample is missing: ' + capLike(baseline)); globalThis.__sectionHighlight = { core, view, visual, capture, capLike, baseline }; return { capLike: capLike(baseline), pixels: baseline.length / 4 }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const { core, view, visual, capture, baseline } = globalThis.__sectionHighlight; const before = JSON.parse(view.renderer.statsJson()); view.document.visual.highlighter.addState(visual, core.VisualStates.faceSelected, core.ShapeTypes.solid); view.update(); await new Promise((resolve) => requestAnimationFrame(() => resolve())); await (view.pendingSelectionRender?.promise ?? view.pendingRender?.promise); const after = JSON.parse(view.renderer.statsJson()); if (after.selectionFrames <= before.selectionFrames || after.displayFrames !== before.displayFrames) throw new Error('selection did not use the lightweight Overlay path: ' + JSON.stringify({ before, after })); const highlighted = await capture(); let different = 0; for (let i = 0; i < baseline.length; i++) if (baseline[i] !== highlighted[i]) different++; if (different !== 0) throw new Error('the first highlight removed the section cap: ' + different); globalThis.__sectionHighlight.highlighted = highlighted; return { selectionFrames: after.selectionFrames, displayFrames: after.displayFrames, different }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const { core, view, visual, capture, baseline } = globalThis.__sectionHighlight; const highlighter = view.document.visual.highlighter; highlighter.clear(); view.update(); await new Promise((resolve) => requestAnimationFrame(() => resolve())); await (view.pendingSelectionRender?.promise ?? view.pendingRender?.promise); const cleared = await capture(); let clearedDifference = 0; for (let i = 0; i < baseline.length; i++) if (baseline[i] !== cleared[i]) clearedDifference++; if (clearedDifference !== 0) throw new Error('clearing highlight did not restore the cap: ' + clearedDifference); highlighter.addState(visual, core.VisualStates.faceSelected, core.ShapeTypes.solid); view.update(); await new Promise((resolve) => requestAnimationFrame(() => resolve())); await (view.pendingSelectionRender?.promise ?? view.pendingRender?.promise); const again = await capture(); let againDifference = 0; for (let i = 0; i < baseline.length; i++) if (baseline[i] !== again[i]) againDifference++; if (againDifference !== 0) throw new Error('the second highlight removed the section cap: ' + againDifference); return { clearedDifference, againDifference, state: JSON.parse(view.renderer.sectionState()) }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const { core, view, visual } = globalThis.__sectionHighlight; const at = view.worldToScreen(new core.XYZ(20, 15, 10)); const hits = await view.detectShapes(core.ShapeTypes.shape, at.x, at.y); if (hits.length !== 1 || hits[0].owner.node !== visual.node) throw new Error('section-cap pick did not fall back to the full CPU query: ' + JSON.stringify(hits)); return { hits: hits.length, entity: visual.node.name }; })()"
+        },
+        {
+            "kind": "screenshot",
+            "name": "01-section-highlight-repeated"
+        }
+    ]
+}
