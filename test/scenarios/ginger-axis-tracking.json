@@ -11,7 +11,7 @@
         {
             "kind": "eval",
             "log": true,
-            "expression": "(() => { const view = globalThis.activeView; const renderer = view.renderer; const context = view.document.visual.context; const rect = view.dom.getBoundingClientRect(); const frames = []; const originalRedraw = renderer.redrawView; renderer.redrawView = function (...args) { frames.push(context.transient.count); return originalRedraw.apply(this, args); }; globalThis.__axisTracking = { view, renderer, context, frames }; globalThis.__axisFirst = { x: rect.left + view.width / 2, y: rect.top + view.height / 2 }; return globalThis.__axisFirst; })()"
+            "expression": "(() => { const view = globalThis.activeView; const renderer = view.renderer; const context = view.document.visual.context; const rect = view.dom.getBoundingClientRect(); const frames = []; function record(original, ...args) { frames.push(context.transient.count); return original.apply(this, args); }; const originalRedraw = renderer.redrawView; renderer.redrawView = function (...args) { return record.call(this, originalRedraw, ...args); }; const originalSelection = renderer.redrawSelectionView; renderer.redrawSelectionView = function (...args) { return record.call(this, originalSelection, ...args); }; globalThis.__axisTracking = { view, renderer, context, frames }; globalThis.__axisFirst = { x: rect.left + view.width / 2, y: rect.top + view.height / 2 }; return globalThis.__axisFirst; })()"
         },
         {
             "kind": "runCommand",

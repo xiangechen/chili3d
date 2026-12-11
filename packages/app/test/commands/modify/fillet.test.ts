@@ -224,7 +224,8 @@ describe("FilletCommand", () => {
                 owner: { node: solidNode },
                 transform: Matrix4.identity(),
             });
-            (doc.selection as any).getSelectedShapes = () => [edge(0), edge(1)];
+            const picked = [edge(0), edge(1)];
+            (doc.selection as any).getSelectedShapes = () => picked;
             (solidNode as any).shape = { value: mockShape(), isOk: true };
             (cmd as any).applyToBody = applyToBody;
             (cmd as any).previewActive = true;
@@ -252,6 +253,21 @@ describe("FilletCommand", () => {
             expect(doc.visual.context.displayMesh).toHaveBeenCalled();
             expect(doc.visual.highlighter.addState).toHaveBeenCalledWith(
                 expect.anything(),
+                VisualStates.faceTransparent,
+                ShapeTypes.shape,
+            );
+
+            (cmd as any).updatePreview();
+
+            expect(doc.visual.context.displayMesh).toHaveBeenCalledTimes(2);
+            expect(doc.visual.highlighter.addState).toHaveBeenCalledTimes(1);
+            expect(doc.visual.highlighter.removeState).not.toHaveBeenCalled();
+
+            const owner = (doc.visual.highlighter.addState as unknown as { mock: { calls: unknown[][] } })
+                .mock.calls[0][0];
+            (cmd as any).preview.show(doc, [], { ghost: [owner] });
+            expect(doc.visual.highlighter.removeState).toHaveBeenCalledWith(
+                owner,
                 VisualStates.faceTransparent,
                 ShapeTypes.shape,
             );
@@ -366,41 +382,41 @@ describe("FilletCommand", () => {
             expect(edgeFilterOf(cmd).allow(edgeOn(parent, 2), Matrix4.identity())).toBe(true);
         });
 
-        test.each([
-            ShapeTypes.face,
-            ShapeTypes.wire,
-            ShapeTypes.edge,
-        ])("should allow at most two edges on parent type %s", (shapeType) => {
-            const { cmd, doc } = buildFilletCommand([1]);
-            const parent = typedParent(shapeType);
-            const e1 = edgeOn(parent, 0);
-            const e2 = edgeOn(parent, 1);
-            (doc.selection as any).getSelectedShapes = () => [{ shape: e1 }, { shape: e2 }];
+        test.each([ShapeTypes.face, ShapeTypes.wire, ShapeTypes.edge])(
+            "should allow at most two edges on parent type %s",
+            (shapeType) => {
+                const { cmd, doc } = buildFilletCommand([1]);
+                const parent = typedParent(shapeType);
+                const e1 = edgeOn(parent, 0);
+                const e2 = edgeOn(parent, 1);
+                (doc.selection as any).getSelectedShapes = () => [{ shape: e1 }, { shape: e2 }];
 
-            const filter = edgeFilterOf(cmd);
-            // a third, different edge is rejected
-            const thirdParent = shapeType === ShapeTypes.edge ? typedParent(shapeType) : parent;
-            expect(filter.allow(edgeOn(thirdParent, 2), Matrix4.identity())).toBe(false);
-            // re-picking an already selected edge stays allowed so it can be toggled off
-            const repick = edgeOn(parent, 0);
-            (e1 as any).isEqual = (other: unknown) => other === repick;
-            expect(filter.allow(repick, Matrix4.identity())).toBe(true);
-        });
+                const filter = edgeFilterOf(cmd);
+                // a third, different edge is rejected
+                const thirdParent = shapeType === ShapeTypes.edge ? typedParent(shapeType) : parent;
+                expect(filter.allow(edgeOn(thirdParent, 2), Matrix4.identity())).toBe(false);
+                // re-picking an already selected edge stays allowed so it can be toggled off
+                const repick = edgeOn(parent, 0);
+                (e1 as any).isEqual = (other: unknown) => other === repick;
+                expect(filter.allow(repick, Matrix4.identity())).toBe(true);
+            },
+        );
     });
 
     describe("canFinish", () => {
         const canFinishOf = (cmd: FilletCommand) => (cmd as any).getSteps()[0].options.canFinish;
 
-        test.each([
-            ShapeTypes.face,
-            ShapeTypes.wire,
-            ShapeTypes.edge,
-        ])("should finish after two edges are selected on parent type %s", (shapeType) => {
-            const { cmd } = buildFilletCommand([0, 1]);
-            const parent = typedParent(shapeType);
+        test.each([ShapeTypes.face, ShapeTypes.wire, ShapeTypes.edge])(
+            "should finish after two edges are selected on parent type %s",
+            (shapeType) => {
+                const { cmd } = buildFilletCommand([0, 1]);
+                const parent = typedParent(shapeType);
 
-            expect(canFinishOf(cmd)([{ shape: edgeOn(parent, 0) }, { shape: edgeOn(parent, 1) }])).toBe(true);
-        });
+                expect(canFinishOf(cmd)([{ shape: edgeOn(parent, 0) }, { shape: edgeOn(parent, 1) }])).toBe(
+                    true,
+                );
+            },
+        );
 
         test("should not finish with a single edge on a face", () => {
             const { cmd } = buildFilletCommand([0]);

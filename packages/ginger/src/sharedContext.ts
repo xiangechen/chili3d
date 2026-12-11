@@ -46,12 +46,17 @@ function edgeColorDisplay(): [number, number, number] {
     return [((value >> 16) & 0xff) / 255, ((value >> 8) & 0xff) / 255, (value & 0xff) / 255];
 }
 
+export type SelectionRenderResult = "overlay" | "full" | "unchanged" | "closed";
+
 export class GingerSharedContext {
     private readonly views = new Set<GingerView>();
     private primary?: GingerView;
     private renderer?: WebModel;
     private streamDirectory?: AssemblyStreamDirectory;
     private renderedRevision = 0;
+    private renderedTransientRevision = 0;
+    private renderedPickRevision = 0;
+    private renderedBaseView?: GingerView;
     private renderedPixelRatio?: number;
     private renderTask: Promise<void> = Promise.resolve();
     /// Section state is shared at the device level; the sent signature is recorded and re-applied only on change or renderer swap.
@@ -76,8 +81,29 @@ export class GingerSharedContext {
         }
     }
 
+    get highlightRevision(): number {
+        return this.highlighter.revision;
+    }
+
+    get displaySettingsSignature(): string {
+        return this.currentDisplaySettingsSignature();
+    }
+
+    get flushedTransientRevision(): number {
+        return this.renderedTransientRevision;
+    }
+
+    private currentDisplaySettingsSignature(): string {
+        const [red, green, blue] = edgeColorDisplay();
+        return `${displayModeEnabled()}|${msaaSamples()}|${red},${green},${blue}`;
+    }
+
     enqueue(view: GingerView): Promise<void> {
         return this.exclusive(() => this.render(view));
+    }
+
+    enqueueSelection(view: GingerView): Promise<SelectionRenderResult> {
+        return this.exclusive(() => this.renderSelection(view));
     }
 
     validate(view: GingerView): Promise<string> {
@@ -140,7 +166,7 @@ export class GingerSharedContext {
         const [red, green, blue] = edgeColorDisplay();
         const useDisplayMode = displayModeEnabled();
         const samples = msaaSamples();
-        const signature = `${useDisplayMode}|${samples}|${red},${green},${blue}`;
+        const signature = this.currentDisplaySettingsSignature();
         if (this.displayRenderer === renderer && this.displaySignature === signature) return;
         renderer.setDisplayMode(useDisplayMode);
         renderer.setMsaa(samples);
@@ -172,6 +198,7 @@ export class GingerSharedContext {
             this.primary = undefined;
             this.context.deactivateAssemblyStream();
             this.renderedRevision = 0;
+            this.renderedBaseView = undefined;
             this.renderedPixelRatio = undefined;
             void this.renderTask.then(() => renderer?.free());
         }
@@ -179,6 +206,50 @@ export class GingerSharedContext {
 
     dispose(): void {
         for (const view of [...this.views]) view.close();
+    }
+
+    private async renderSelection(view: GingerView): Promise<SelectionRenderResult> {
+        const renderer = this.renderer;
+        const viewId = view.viewId;
+        if (view.isClosed || !view.canvasElement || !renderer || viewId === undefined) return "closed";
+        if (view.renderer !== renderer) {
+            await this.render(view);
+            return "full";
+        }
+        if (this.renderedBaseView !== view || !this.selectionBaseCurrent()) {
+            await this.render(view);
+            return "full";
+        }
+        const selectionChanged = this.highlighter.apply(renderer);
+        const transientChanged = this.renderedTransientRevision !== this.context.transientRevision;
+        if (transientChanged) {
+            this.context.flushTransient(
+                renderer,
+                annotationCamera(view),
+                renderPixelRatio(view.pixelRatio()),
+            );
+        }
+        if (!selectionChanged && !transientChanged) return "unchanged";
+        this.applyDisplaySettings();
+        view.syncCamera();
+        this.applySection(view);
+        const drawn = await renderer.redrawSelectionView(viewId);
+        if (!drawn) {
+            await this.render(view);
+            return "full";
+        }
+        if (transientChanged) this.renderedTransientRevision = this.context.transientRevision;
+        view.layoutLabels();
+        return "overlay";
+    }
+
+    private selectionBaseCurrent(): boolean {
+        return (
+            this.renderedRevision === this.context.sceneRevision &&
+            this.renderedPickRevision === this.context.pickRevision &&
+            this.displaySignature === this.currentDisplaySettingsSignature() &&
+            !this.context.hasPendingDisplayChanges
+        );
     }
 
     private async render(view: GingerView): Promise<void> {
@@ -215,10 +286,14 @@ export class GingerSharedContext {
         this.highlighter.apply(this.renderer);
         // Transient visuals go through the engine's transient layer: previews/snaps/translucent source geometry don't enter the scene record stream.
         this.context.flushTransient(this.renderer, annotationCamera(view), pixelRatio);
+        this.renderedTransientRevision = this.context.transientRevision;
         await this.pumpAssemblyStream(viewId);
         if (!this.renderer || view.isClosed) return;
+        view.preparePicking();
+        this.renderedPickRevision = this.context.pickRevision;
         this.applySection(view);
         await this.renderer.redrawView(viewId);
+        this.renderedBaseView = view;
         view.layoutLabels();
     }
 

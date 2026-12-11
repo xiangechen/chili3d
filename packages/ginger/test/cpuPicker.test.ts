@@ -83,11 +83,8 @@ function fixture() {
     new SceneAdapter(document, new GingerIdMap()).build(visuals);
     let revision = 1;
     const mapper = new PickMapper(() => visuals);
-    const picker = new GingerCpuPicker(
-        () => visuals,
-        () => revision,
-        mapper,
-    );
+    const readVisuals = rs.fn(() => visuals);
+    const picker = new GingerCpuPicker(readVisuals, () => revision, mapper);
     const camera = new GingerCameraController(
         () => {},
         () => undefined,
@@ -106,6 +103,7 @@ function fixture() {
         far,
         visuals,
         picker,
+        readVisuals,
         camera,
         projection,
         centerRay,
@@ -118,6 +116,20 @@ function rectAround(x: number, y: number, radius = 10) {
 }
 
 describe("GingerCpuPicker", () => {
+    test("does not reread the visual array until the pick revision changes", () => {
+        const { picker, readVisuals, projection, centerRay, invalidate } = fixture();
+        picker.prepare();
+        expect(readVisuals).toHaveBeenCalledTimes(1);
+
+        picker.pickVisuals(centerRay(), 100, 100, projection);
+        picker.rectVisuals(rectAround(100, 100), projection);
+        expect(readVisuals).toHaveBeenCalledTimes(1);
+
+        invalidate();
+        picker.rectVisuals(rectAround(100, 100), projection);
+        expect(readVisuals).toHaveBeenCalledTimes(2);
+    });
+
     test("returns whole and face hits near-to-far without duplicate triangle results", () => {
         const { near, far, picker, centerRay, projection } = fixture();
         const whole = picker.pick(centerRay(), 100, 100, ShapeTypes.shape, projection);

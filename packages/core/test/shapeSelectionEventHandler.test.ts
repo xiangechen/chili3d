@@ -437,12 +437,12 @@ describe("SubshapeSelectionHandler", () => {
             .mockImplementationOnce(
                 () => new Promise<VisualShapeData[]>((resolve) => (resolveFirst = resolve)),
             )
-            .mockResolvedValueOnce([latest]);
+            .mockResolvedValue([latest]);
 
         const earlier = handler.pointerMove(view, createPointerEvent({ offsetX: 10, offsetY: 10 }));
-        await handler.pointerMove(view, createPointerEvent({ offsetX: 20, offsetY: 20 }));
+        const latestTask = handler.pointerMove(view, createPointerEvent({ offsetX: 20, offsetY: 20 }));
         resolveFirst([first]);
-        await earlier;
+        await Promise.all([earlier, latestTask]);
 
         expect(addCalls).toHaveLength(1);
         expect(addCalls[0].indexes).toEqual([2]);
@@ -450,6 +450,84 @@ describe("SubshapeSelectionHandler", () => {
         await handler.pointerDown(view, createPointerEvent({ offsetX: 20, offsetY: 20 }));
         await handler.pointerUp(view, createPointerEvent({ offsetX: 20, offsetY: 20 }));
         expect(selected).toHaveBeenCalledWith([latest], VisualStates.edgeSelected, false);
+    });
+
+    test("coalesces pending moves into the active pick and the latest position", async () => {
+        const { handler, view, addCalls } = setupSubshapeSelectionHandler();
+        const first = createVisualShapeData({ indexes: [1] });
+        const latest = createVisualShapeData({ indexes: [2] });
+        let resolveFirst!: (shapes: VisualShapeData[]) => void;
+        const detect = rs
+            .fn()
+            .mockImplementationOnce(
+                () => new Promise<VisualShapeData[]>((resolve) => (resolveFirst = resolve)),
+            )
+            .mockResolvedValue([latest]);
+        view.detectShapes = detect;
+
+        const firstTask = handler.pointerMove(view, createPointerEvent({ offsetX: 10, offsetY: 10 }));
+        const secondTask = handler.pointerMove(view, createPointerEvent({ offsetX: 20, offsetY: 20 }));
+        const latestTask = handler.pointerMove(view, createPointerEvent({ offsetX: 30, offsetY: 30 }));
+
+        expect(detect).toHaveBeenCalledTimes(1);
+        resolveFirst([first]);
+        await Promise.all([firstTask, secondTask, latestTask]);
+        expect(detect).toHaveBeenCalledTimes(2);
+        expect(detect.mock.calls[1][1]).toBe(30);
+        expect(addCalls).toHaveLength(1);
+        expect(addCalls[0].indexes).toEqual([2]);
+    });
+
+    test("drops a queued hover after pointerOut instead of applying it with a newer revision", async () => {
+        const { handler, view, addCalls } = setupSubshapeSelectionHandler();
+        let resolveFirst!: (shapes: VisualShapeData[]) => void;
+        view.detectShapes = rs
+            .fn()
+            .mockImplementationOnce(
+                () => new Promise<VisualShapeData[]>((resolve) => (resolveFirst = resolve)),
+            )
+            .mockResolvedValue([createVisualShapeData()]);
+        const seen: unknown[] = [];
+        handler.onDetect = (detected) => seen.push(detected);
+
+        const active = handler.pointerMove(view, createPointerEvent({ offsetX: 10, offsetY: 10 }));
+        const queued = handler.pointerMove(view, createPointerEvent({ offsetX: 20, offsetY: 20 }));
+        handler.pointerOut(view, createPointerEvent({ isPrimary: true, pointerId: 1 }));
+        resolveFirst([createVisualShapeData()]);
+        await Promise.all([active, queued]);
+
+        expect(view.detectShapes).toHaveBeenCalledTimes(1);
+        expect(addCalls).toHaveLength(0);
+        expect(seen).toEqual([undefined]);
+    });
+
+    test("repicks the release point after pointerDown clears a queued hover", async () => {
+        const { handler, view, selection } = setupSubshapeSelectionHandler();
+        const first = createVisualShapeData({ indexes: [1] });
+        const second = createVisualShapeData({ indexes: [2] });
+        const latest = createVisualShapeData({ indexes: [3] });
+        let resolveSecond!: (shapes: VisualShapeData[]) => void;
+        const detect = rs
+            .fn()
+            .mockResolvedValueOnce([first])
+            .mockImplementationOnce(
+                () => new Promise<VisualShapeData[]>((resolve) => (resolveSecond = resolve)),
+            )
+            .mockResolvedValue([latest]);
+        view.detectShapes = detect;
+        const selected = rs.spyOn(selection, "setSelectedShapes");
+
+        await handler.pointerMove(view, createPointerEvent({ offsetX: 10, offsetY: 10 }));
+        const secondTask = handler.pointerMove(view, createPointerEvent({ offsetX: 20, offsetY: 20 }));
+        const queuedTask = handler.pointerMove(view, createPointerEvent({ offsetX: 30, offsetY: 30 }));
+        await handler.pointerDown(view, createPointerEvent({ offsetX: 30, offsetY: 30 }));
+        const release = handler.pointerUp(view, createPointerEvent({ offsetX: 30, offsetY: 30 }));
+        resolveSecond([second]);
+        await Promise.all([secondTask, queuedTask, release]);
+
+        expect(detect).toHaveBeenCalledTimes(3);
+        expect(detect.mock.calls[2][1]).toBe(30);
+        expect(selected).toHaveBeenLastCalledWith([latest], VisualStates.edgeSelected, false);
     });
 
     describe("pointerUp", () => {
@@ -475,9 +553,12 @@ describe("SubshapeSelectionHandler", () => {
                 createPointerEvent({ pointerId: 1, offsetX: 10, offsetY: 10 }),
             );
             // a pointer move arrives while the release's own pick is still in the air
-            await handler.pointerMove(view, createPointerEvent({ pointerId: 1, offsetX: 20, offsetY: 20 }));
+            const moveTask = handler.pointerMove(
+                view,
+                createPointerEvent({ pointerId: 1, offsetX: 20, offsetY: 20 }),
+            );
             resolveRelease([release]);
-            await up;
+            await Promise.all([up, moveTask]);
 
             expect(selected).toHaveBeenLastCalledWith([release], VisualStates.edgeSelected, false);
         });
@@ -539,15 +620,16 @@ describe("SubshapeSelectionHandler", () => {
                 createPointerEvent({ pointerId: 1, offsetX: 10, offsetY: 10 }),
             );
             await handler.pointerDown(view, createPointerEvent({ pointerId: 1, offsetX: 30, offsetY: 30 }));
-            await handler.pointerUp(view, createPointerEvent({ pointerId: 1, offsetX: 30, offsetY: 30 }));
-
-            expect(selected).toHaveBeenCalledTimes(1);
-            expect(selected).toHaveBeenLastCalledWith([pressed], VisualStates.edgeSelected, true);
+            const newerRelease = handler.pointerUp(
+                view,
+                createPointerEvent({ pointerId: 1, offsetX: 30, offsetY: 30 }),
+            );
 
             // the earlier release's pick lands later; it must not commit a second time
             resolveRelease([released]);
-            await release;
+            await Promise.all([release, newerRelease]);
             expect(selected).toHaveBeenCalledTimes(1);
+            expect(selected).toHaveBeenLastCalledWith([pressed], VisualStates.edgeSelected, true);
         });
 
         test("does not commit a release whose gesture was cancelled while its pick was pending", async () => {
@@ -842,7 +924,8 @@ describe("SubshapeSelectionHandler", () => {
             const { handler, view, addCalls } = setupSubshapeSelectionHandler({ multiMode: true });
 
             const shapeData = createVisualShapeData();
-            view.detectShapesRect = async () => [shapeData];
+            const detectRect = rs.fn(async () => [shapeData]);
+            view.detectShapesRect = detectRect;
 
             // pointerDown at (100, 100)
             await handler.pointerDown(
@@ -863,8 +946,56 @@ describe("SubshapeSelectionHandler", () => {
                 }),
             );
 
+            expect(detectRect).not.toHaveBeenCalled();
+            expect(addCalls).toHaveLength(0);
+            expect((handler as any).rect.element.style.display).toBe("block");
+
+            await handler.pointerUp(
+                view,
+                createPointerEvent({
+                    pointerId: 1,
+                    offsetX: 200,
+                    offsetY: 200,
+                    clientX: 250,
+                    clientY: 250,
+                    buttons: 0,
+                }),
+            );
+
+            expect(detectRect).toHaveBeenCalledTimes(1);
             expect(addCalls).toHaveLength(1);
             expect(addCalls[0].shape).toBe(shapeData.owner);
+        });
+
+        test("previews the latest rectangle after a debounce without waiting for release", async () => {
+            rs.useFakeTimers();
+            const { handler, view, addCalls } = setupSubshapeSelectionHandler({ multiMode: true });
+            const shapeData = createVisualShapeData();
+            const detectRect = rs.fn(async () => [shapeData]);
+            view.detectShapesRect = detectRect;
+            const event = (x: number, y: number, buttons = 1) =>
+                createPointerEvent({ pointerId: 1, offsetX: x, offsetY: y, clientX: x, clientY: y, buttons });
+            try {
+                await handler.pointerDown(view, event(100, 100, 0));
+                await handler.pointerMove(view, event(200, 200));
+                await handler.pointerMove(view, event(220, 210));
+                expect(detectRect).not.toHaveBeenCalled();
+
+                await rs.advanceTimersByTimeAsync(99);
+                expect(detectRect).not.toHaveBeenCalled();
+                await rs.advanceTimersByTimeAsync(1);
+
+                expect(detectRect).toHaveBeenCalledTimes(1);
+                expect(detectRect.mock.calls[0].slice(3, 5)).toEqual([220, 210]);
+                expect(addCalls).toHaveLength(1);
+                expect((handler as any).rect.element.style.display).toBe("block");
+
+                await handler.pointerUp(view, event(220, 210, 0));
+                expect(detectRect).toHaveBeenCalledTimes(1);
+            } finally {
+                handler.dispose();
+                rs.useRealTimers();
+            }
         });
     });
 

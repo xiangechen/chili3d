@@ -66,9 +66,9 @@ function targetHit(
         ) {
             continue;
         }
-        const distance = screenSegmentDistance(segments, index, mx, my, project);
-        if (distance > LINE_TOLERANCE_PX) continue;
-        best = nearer(best, { visual: target.visual, distance: rayDistance(ray, middle) });
+        const nearest = screenSegmentDistance(segments, index, mx, my, ray, project);
+        if (nearest.distance > LINE_TOLERANCE_PX) continue;
+        best = nearer(best, { visual: target.visual, distance: rayDistance(ray, nearest.point) });
     }
     const triangles = target.triangles;
     for (let index = 0; index + 8 < triangles.length; index += 9) {
@@ -92,16 +92,26 @@ function screenSegmentDistance(
     offset: number,
     mx: number,
     my: number,
+    ray: Ray,
     project: (point: XYZ) => XY,
-): number {
-    const a = project(new XYZ(segments[offset], segments[offset + 1], segments[offset + 2]));
-    const b = project(new XYZ(segments[offset + 3], segments[offset + 4], segments[offset + 5]));
+): { distance: number; point: XYZ } {
+    const start = new XYZ(segments[offset], segments[offset + 1], segments[offset + 2]);
+    const end = new XYZ(segments[offset + 3], segments[offset + 4], segments[offset + 5]);
+    const a = project(start);
+    const b = project(end);
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const lengthSquared = dx * dx + dy * dy;
-    if (lengthSquared === 0) return Math.hypot(mx - a.x, my - a.y);
-    const t = Math.min(1, Math.max(0, ((mx - a.x) * dx + (my - a.y) * dy) / lengthSquared));
-    return Math.hypot(mx - (a.x + dx * t), my - (a.y + dy * t));
+    const t =
+        lengthSquared === 0
+            ? rayDistance(ray, start) <= rayDistance(ray, end)
+                ? 0
+                : 1
+            : Math.min(1, Math.max(0, ((mx - a.x) * dx + (my - a.y) * dy) / lengthSquared));
+    return {
+        distance: Math.hypot(mx - (a.x + dx * t), my - (a.y + dy * t)),
+        point: start.add(end.sub(start).multiply(t)),
+    };
 }
 
 function rayTriangleDistance(ray: Ray, positions: readonly number[], offset: number): number | undefined {

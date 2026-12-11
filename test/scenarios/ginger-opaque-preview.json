@@ -1,0 +1,23 @@
+{
+    "//": "Replacing an opaque scene's preview keeps an unchanged ghost out of display flags and redraws only the 4x transient layer and selection overlay. The independent frame must match a forced full frame byte-for-byte.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'opaque preview'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 40, 40, 40); const node = new core.EditableShapeNode({ document, name: 'opaque preview box', shape }); document.modelManager.addNode(node); transaction.commit(); const view = globalThis.activeView; view.cameraController.lookAt(new core.XYZ(20, 20, 200), new core.XYZ(20, 20, 0), new core.XYZ(0, 1, 0)); view.update(); await view.whenReady(); const visual = document.visual.context.visuals().find((candidate) => candidate.node === node); if (!visual) throw new Error('visual not found'); const preview = new core.PreviewVisual(); preview.show(document, [node.mesh.faces], { ghost: [visual], opacity: 1 }); await view.whenReady(); const read = async () => { const image = await createImageBitmap(await (await fetch(view.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(view.canvasElement.width, view.canvasElement.height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); return context.getImageData(0, 0, canvas.width, canvas.height).data; }; const before = JSON.parse(view.renderer.statsJson()); if (before.msaaSamples !== 4) throw new Error('the opaque preview must exercise the 4x path: ' + before.msaaSamples); globalThis.__opaquePreview = { document, view, visual, preview, faces: node.mesh.faces, read, before }; return { msaa: before.msaaSamples }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const { document, view, visual, preview, faces, read, before } = globalThis.__opaquePreview; preview.show(document, [faces], { ghost: [visual], opacity: 1 }); const pendingFlags = view.context.hasPendingDisplayChanges; await new Promise((resolve) => requestAnimationFrame(() => resolve())); const result = await view.enqueueSelectionRender(); const overlay = await read(); const selectionStats = JSON.parse(view.renderer.statsJson()); await view.whenReady(); const full = await read(); let difference = -1; if (overlay.length !== full.length) difference = 0; else for (let index = 0; index < overlay.length; index++) if (overlay[index] !== full[index]) { difference = index; break; } if (pendingFlags || result !== 'overlay' || difference >= 0 || selectionStats.selectionFrames !== before.selectionFrames + 1 || selectionStats.displayFrames !== before.displayFrames) throw new Error('opaque preview did not stay on the transient channel: ' + JSON.stringify({ pendingFlags, result, difference, before: { selection: before.selectionFrames, display: before.displayFrames }, after: { selection: selectionStats.selectionFrames, display: selectionStats.displayFrames } })); globalThis.__opaquePreview.result = { pendingFlags, result, difference, selectionFrames: selectionStats.selectionFrames }; return globalThis.__opaquePreview.result; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const { document, preview } = globalThis.__opaquePreview; preview.hide(document); document.visual.update(); await globalThis.activeView.whenReady(); return true; })()"
+        }
+    ]
+}

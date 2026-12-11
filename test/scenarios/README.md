@@ -91,22 +91,22 @@ evidence still carry the old names; the reporting and acceptance tooling lives i
 external Ginger repository, which reads those old `target/` directories and expects the
 new `ok <new name>` lines. Regenerate that log instead of mixing an old one in.
 
-| Old | New |
-| --- | --- |
-| `ginger-m1a` | `ginger-solid-pick-undo-recover` |
-| `ginger-m1b` | `ginger-solid-transient-and-texture` |
-| `ginger-m2a` | `ginger-shared-geometry-instances` |
-| `ginger-m2b` | `ginger-layered-picking` |
-| `ginger-m2c` | `ginger-shared-views` |
-| `ginger-m2d` / `three-m2d` | `ginger-incremental-edit` / `three-incremental-edit` |
+| Old                        | New                                                        |
+| -------------------------- | ---------------------------------------------------------- |
+| `ginger-m1a`               | `ginger-solid-pick-undo-recover`                           |
+| `ginger-m1b`               | `ginger-solid-transient-and-texture`                       |
+| `ginger-m2a`               | `ginger-shared-geometry-instances`                         |
+| `ginger-m2b`               | `ginger-layered-picking`                                   |
+| `ginger-m2c`               | `ginger-shared-views`                                      |
+| `ginger-m2d` / `three-m2d` | `ginger-incremental-edit` / `three-incremental-edit`       |
 | `ginger-m2e` / `three-m2e` | `ginger-incremental-reclaim` / `three-incremental-reclaim` |
-| `ginger-m3b` | `ginger-assembly-residency-lru` |
-| `ginger-m3c` | `ginger-assembly-native-streaming` |
-| `ginger-m3-real-step` | `ginger-assembly-real-step` |
-| `ginger-m3p0` | `ginger-assembly-large-scale` |
-| `ginger-m3p1b` | `ginger-assembly-directory-writer` |
-| `ginger-m3p1-edit` | `ginger-assembly-topology-edit` |
-| `ginger-m4-section` | `ginger-section-planes` |
+| `ginger-m3b`               | `ginger-assembly-residency-lru`                            |
+| `ginger-m3c`               | `ginger-assembly-native-streaming`                         |
+| `ginger-m3-real-step`      | `ginger-assembly-real-step`                                |
+| `ginger-m3p0`              | `ginger-assembly-large-scale`                              |
+| `ginger-m3p1b`             | `ginger-assembly-directory-writer`                         |
+| `ginger-m3p1-edit`         | `ginger-assembly-topology-edit`                            |
+| `ginger-m4-section`        | `ginger-section-planes`                                    |
 
 ## Running `ginger-assembly-residency-lru` (application residency LRU)
 
@@ -132,8 +132,8 @@ node scripts/scenario.mjs ginger-assembly-residency-lru > target/m3b/run.log 2>&
 
 `ginger-msaa-capacity` checks that the 4× display targets are part of the shared capacity
 plan rather than only the allocation ledger: `setMsaa(4)` must report
-`capacity.config.msaaSamples === 4` and add exactly 36 B per pixel (4× color 16 + 4× depth
-16 + 1× resolve 4), and `setMsaa(1)` must fall back to the 1× plan. Run it with the
+`capacity.config.msaaSamples === 4` and add exactly 68 B per pixel (4× color/depth 32 +
+1× resolve 4 + 4× Overlay base color/depth 32), and `setMsaa(1)` must fall back to the 1× plan. Run it with the
 Ginger renderer:
 
 ```sh
@@ -143,16 +143,14 @@ SCENARIO_OUT=target/msaa-capacity/results \
 node scripts/scenario.mjs ginger-msaa-capacity
 ```
 
-## Running `ginger-pick-coalesce` (pick render coalescing)
+## Running `ginger-pick-coalesce` (CPU pick readiness and render coalescing)
 
-`ginger-pick-coalesce` guards the cost of hover picking. Every `detectVisual` /
-`detectShapes` waits for the current frame through `GingerSharedContext.enqueue`, and
-that queue does not merge by itself: without coalescing, each pointermove queues its own
-full redraw and the pick latency grows with the backlog. The scenario instruments the
-shared queue, runs two picks concurrently on the same generation, and asserts they share
-exactly one queued render, that both return a hit (an empty array would mean the result
-was misjudged as stale), and that a pick after that frame queues a new one. Run it with
-the Ginger renderer:
+`ginger-pick-coalesce` guards the cost of hover picking. A completed render prepares the
+CPU picking BVH, so stable `detectVisual` / `detectShapes` calls do not enqueue another GPU
+frame. Geometry changes invalidate that preparation; concurrent picks while it is stale
+must still share exactly one queued render rather than backing up the shared queue. The
+scenario checks both paths and verifies every pick returns a hit. Run it with the Ginger
+renderer:
 
 ```sh
 CHILI3D_WEBGPU=1 \
@@ -598,6 +596,20 @@ CHILI3D_WEBGPU=1 \
 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger' \
 SCENARIO_OUT=target/fillet-preview/results \
 node scripts/scenario.mjs ginger-fillet-preview
+```
+
+## Running `ginger-opaque-preview` and `ginger-transparent-preview` (transient-only frames)
+
+Both scenarios replace a preview while keeping the same ghost owner. The second update must
+not queue display flags or redraw the document scene: the opaque case exercises the 4× color/depth
+base path, and the transparent case exercises the 1× path. Each independent frame must match a
+forced full frame byte-for-byte.
+
+```sh
+CHILI3D_WEBGPU=1 \
+CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger' \
+SCENARIO_OUT=target/transient-preview/results \
+node scripts/scenario.mjs ginger-opaque-preview ginger-transparent-preview
 ```
 
 ## Running `ginger-on-top-depth` (on-top surfaces keep their own depth)

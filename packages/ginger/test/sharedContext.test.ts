@@ -1,7 +1,7 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { MeshDataUtils, XYZ } from "@chili3d/core";
+import { type BoundingBox, MeshDataUtils, XYZ } from "@chili3d/core";
 import { TestDocument } from "@chili3d/core/test-utils";
 import type { WebModel } from "../lib/ginger_web";
 import type { GingerHighlighter } from "../src/highlighter";
@@ -24,6 +24,7 @@ function modelMock() {
         removeView: rs.fn((_id: number) => {}),
         prepareView: rs.fn((_id: number, _width: number, _height: number) => {}),
         redrawView: rs.fn(async (_id: number) => {}),
+        redrawSelectionView: rs.fn(async (_id: number) => true),
         applyCadPatch: rs.fn((_json: string, _redraw?: boolean) => JSON.stringify({ operations: [] })),
         replaceCadBinarySceneWithTextures: rs.fn(
             (
@@ -83,6 +84,7 @@ function viewMock(width: number) {
         worldPerPixel: rs.fn(() => 1),
         pixelRatio: rs.fn(() => 2),
         syncCamera: rs.fn(() => {}),
+        preparePicking: rs.fn(() => {}),
         layoutLabels: rs.fn(() => {}),
         assignRenderer(renderer: WebModel | undefined, id: number | undefined) {
             this.renderer = renderer;
@@ -127,6 +129,8 @@ describe("GingerSharedContext", () => {
             [1, 200, 100],
         ]);
         expect(calls.redrawView.mock.calls).toEqual([[0], [1]]);
+        expect(primary.preparePicking).toHaveBeenCalledTimes(1);
+        expect(secondary.preparePicking).toHaveBeenCalledTimes(1);
 
         let finishValidation!: (value: string) => void;
         calls.validateScene.mockImplementationOnce(
@@ -153,6 +157,79 @@ describe("GingerSharedContext", () => {
         // The release is deferred until after renderTask so it cannot race the draw in progress.
         await Promise.resolve();
         expect(calls.free).toHaveBeenCalledTimes(1);
+    });
+
+    test("draws selection independently and falls back to a full frame when the base is stale", async () => {
+        const { model, calls } = modelMock();
+        const updateAssembly = rs.fn(async (_view: { isBoundsVisible(bounds: BoundingBox): boolean }) => {});
+        const context = {
+            sceneRevision: 1,
+            pickRevision: 1,
+            transientRevision: 1,
+            hasPendingDisplayChanges: false,
+            updateAssembly,
+            flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
+            usesNativeAssemblyStreaming: rs.fn(() => false),
+            deactivateAssemblyStream: rs.fn(() => {}),
+            syncIncremental: rs.fn(async (_renderer: WebModel) => {}),
+        } as unknown as GingerVisualContext;
+        const apply = rs.fn((_renderer: WebModel) => true);
+        const highlighter = { apply } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const view = viewMock(100);
+        Object.assign(shared as unknown as object, { renderer: model, primary: view, renderedRevision: 1 });
+        shared.register(view);
+        shared.attach(view);
+        await shared.enqueue(view);
+        calls.redrawView.mockClear();
+        updateAssembly.mockClear();
+        apply.mockClear();
+
+        await expect(shared.enqueueSelection(view)).resolves.toBe("overlay");
+
+        expect(calls.redrawSelectionView).toHaveBeenCalledWith(0);
+        expect(calls.setSection).toHaveBeenCalledWith("[]", true);
+        expect(calls.redrawView).not.toHaveBeenCalled();
+        expect(context.updateAssembly).not.toHaveBeenCalled();
+
+        apply.mockReturnValue(false);
+        await expect(shared.enqueueSelection(view)).resolves.toBe("unchanged");
+        expect(calls.redrawSelectionView).toHaveBeenCalledTimes(1);
+        expect(calls.redrawView).not.toHaveBeenCalled();
+        expect(context.updateAssembly).not.toHaveBeenCalled();
+        apply.mockReturnValue(true);
+
+        calls.redrawSelectionView.mockResolvedValue(false);
+        await expect(shared.enqueueSelection(view)).resolves.toBe("full");
+
+        expect(calls.redrawView).toHaveBeenCalledWith(0);
+        expect(context.updateAssembly).toHaveBeenCalledTimes(1);
+        expect(highlighter.apply).toHaveBeenCalledTimes(4);
+
+        Object.assign(context, { transientRevision: 1 });
+        calls.redrawSelectionView.mockResolvedValue(true);
+        apply.mockImplementationOnce(() => {
+            Object.assign(context, { transientRevision: 2 });
+            return true;
+        });
+        await expect(shared.enqueueSelection(view)).resolves.toBe("overlay");
+        expect(calls.redrawSelectionView).toHaveBeenCalledTimes(3);
+        expect(calls.redrawSelectionView).toHaveBeenLastCalledWith(0);
+        expect(context.flushTransient).toHaveBeenCalledTimes(3);
+
+        Object.assign(context, { transientRevision: 3 });
+        await expect(shared.enqueueSelection(view)).resolves.toBe("overlay");
+        expect(calls.redrawSelectionView).toHaveBeenCalledTimes(4);
+        expect(context.flushTransient).toHaveBeenCalledTimes(4);
+
+        const other = viewMock(100);
+        shared.register(other);
+        shared.attach(other);
+        await shared.enqueue(other);
+        await expect(shared.enqueueSelection(view)).resolves.toBe("full");
+        expect(calls.redrawView).toHaveBeenLastCalledWith(0);
+        shared.close(other);
+        shared.close(view);
     });
 
     test("applies a structural patch without replacing the scene", async () => {

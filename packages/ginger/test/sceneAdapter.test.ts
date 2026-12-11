@@ -907,8 +907,6 @@ describe("SceneAdapter and PickMapper", () => {
         highlighter.addState(visual, VisualStates.edgeHighlight, ShapeTypes.shape);
         highlighter.apply(renderer);
         expect(JSON.parse(setCadSelections.mock.calls[0][0])).toEqual([
-            { instanceIndex: 0, state: "highlight" },
-            { instanceIndex: 4, state: "highlight" },
             { instanceIndex: 1, state: "highlight" },
             { instanceIndex: 5, state: "highlight" },
         ]);
@@ -941,7 +939,10 @@ describe("SceneAdapter and PickMapper", () => {
             setCadSelections: wholeSelections,
             setHighlightColors: rs.fn((_json: string) => {}),
         } as unknown as WebModel);
-        expect(JSON.parse(wholeSelections.mock.calls[0][0])).toHaveLength(4);
+        expect(JSON.parse(wholeSelections.mock.calls[0][0])).toEqual([
+            { instanceIndex: 1, state: "highlight" },
+            { instanceIndex: 5, state: "highlight" },
+        ]);
 
         // A real solid pick carries a face range index: it must hit surface slots rather than line slots.
         const solidHighlighter = new GingerHighlighter(

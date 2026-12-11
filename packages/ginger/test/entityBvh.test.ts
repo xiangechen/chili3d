@@ -79,6 +79,36 @@ describe("EntityBvh rectangle picking", () => {
         bvh.rect(rect, view);
         expect(view.project.mock.calls.length).toBeGreaterThan(calls);
     });
+
+    test("keeps original entity order for large hit sets without sorting them", () => {
+        const bvh = new EntityBvh();
+        bvh.sync(visuals(80), 1);
+        const hits = bvh.rect({ minX: -100, minY: -100, maxX: 1000, maxY: 1000 }, projection("camera-1"));
+
+        expect(hits.map((hit) => (hit.owner.node as unknown as { index: number }).index)).toEqual(
+            Array.from({ length: 80 }, (_, index) => index),
+        );
+    });
+
+    test("uses world-space frustum planes without projecting every bounding-box corner", () => {
+        const bvh = new EntityBvh();
+        bvh.sync(visuals(6), 1);
+        const view = {
+            ...projection("camera-1"),
+            frustum: rs.fn(() => [
+                { normal: XYZ.unitX, constant: 5 },
+                { normal: XYZ.unitX.reverse(), constant: 11 },
+            ]),
+        };
+        const rect = { minX: -5, minY: -5, maxX: 11, maxY: 5 };
+
+        const hits = bvh.rect(rect, view);
+
+        expect(hits.map((hit) => (hit.owner.node as unknown as { index: number }).index)).toEqual([0, 1]);
+        expect(view.frustum).toHaveBeenCalledWith(rect);
+        expect(view.project).not.toHaveBeenCalled();
+        expect(view.depth).not.toHaveBeenCalled();
+    });
 });
 
 describe("EntityBvh ray picking", () => {

@@ -11,6 +11,16 @@
         { "kind": "screenshot", "name": "01-section-planes-two-planes" },
         {
             "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const state = globalThis.__sectionPlanes; const view = state.view; const context = view.document.visual.context; const target = context.sectionFrameTargets().find((candidate) => context.getNode(candidate.visual) === state.sectionA); if (!target) throw new Error('section frame has no pick target'); const [ax, ay, az, bx, by, bz] = target.segments; const at = view.worldToScreen(new core.XYZ((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2)); const rect = view.dom.getBoundingClientRect(); view.dom.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: rect.left + at.x, clientY: rect.top + at.y })); const deadline = Date.now() + 5000; while (!globalThis.app.executingCommand && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50)); if (!globalThis.app.executingCommand) throw new Error('double-clicking the section frame did not open its editor'); if (view.document.visual.eventHandler === view.document.visual.defaultEventHandler) throw new Error('double-clicking the section frame did not install its edit handles'); return true; })().catch((error) => { throw new Error('Section frame double-click: ' + String(error)); })"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const view = globalThis.__sectionPlanes.view; if (!globalThis.app.executingCommand) throw new Error('the section editor closed before its move was tested'); await globalThis.app.executingCommand.cancel(); if (view.document.visual.eventHandler !== view.document.visual.defaultEventHandler) throw new Error('the section editor did not restore the default handler after cancel'); return true; })()"
+        },
+        {
+            "kind": "eval",
             "log": true,
             "expression": "(async () => { const core = globalThis.Chili3dCore; const state = globalThis.__sectionPlanes; const view = state.view; state.sectionA.plane = new core.Plane({ origin: new core.XYZ(25, 0, 0), normal: new core.XYZ(1, 0, 0), xvec: new core.XYZ(0, 1, 0) }); view.update(); await view.whenReady(); view.update(); await view.whenReady(); const stats = view.sectionStats(); const engine = JSON.parse(view.renderer.sectionState()); if (view.sectionPlanes.length !== 2) throw new Error('moving a plane changed the plane count'); if (engine.active !== 2) throw new Error('moving a plane left engine active=' + engine.active); if (stats.edgeChecksum === state.initial.edgeChecksum) throw new Error('cut-edge positions did not change after moving the plane'); if (stats.edgeSegments <= 0) throw new Error('cut edges disappeared after moving the plane'); state.moved = stats; return { edgeSegments: stats.edgeSegments, edgeChecksum: stats.edgeChecksum, previousChecksum: state.initial.edgeChecksum, edgeRebuildMs: stats.edgeRebuildMs, edgeBuilds: stats.edgeBuilds }; })().catch((error) => { throw new Error('Section planes move: ' + String(error)); })"
         },

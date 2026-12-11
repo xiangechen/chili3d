@@ -146,6 +146,7 @@ export class ValueArrowPickHandler extends SubshapeSelectionHandler {
         this.trackCamera(view);
         if (event.button === 0 && event.isPrimary && this.isOverArrow(view, event)) {
             // Skip super: no selection rect, no pick on release.
+            this.cancelPendingHighlight();
             this._dragging = true;
             this._grabOffset = this.projectValue(view, event) - (this.callbacks.arrowData()?.value ?? 0);
             this.pointerEventMap.set(event.pointerId, event);

@@ -11,6 +11,11 @@ export interface ScreenRect {
     maxY: number;
 }
 
+export interface RectPlane {
+    normal: XYZ;
+    constant: number;
+}
+
 export interface BvhProjection {
     project(point: XYZ): XY;
     depth(point: XYZ): number;
@@ -18,16 +23,22 @@ export interface BvhProjection {
     /// it — during a rubber-band drag the camera is static and only the rectangle changes, so there's no need
     /// to re-project every corner on each pointer move.
     version?: string;
+    frustum?(rect: ScreenRect): readonly RectPlane[];
 }
 
-interface BvhItem {
-    entity: GingerVisualEntity;
+interface BvhVolume {
     bounds: BoundingBox;
+    center: XYZ;
+    half: XYZ;
+    diagonal: number;
+}
+
+interface BvhItem extends BvhVolume {
+    entity: GingerVisualEntity;
     order: number;
 }
 
-interface BvhNode {
-    bounds: BoundingBox;
+interface BvhNode extends BvhVolume {
     items?: BvhItem[];
     left?: BvhNode;
     right?: BvhNode;
@@ -42,9 +53,14 @@ interface ScreenBounds {
 
 export class EntityBvh {
     private root?: BvhNode;
+    private items: BvhItem[] = [];
     private revision = -1;
     /// Screen bounding boxes cached by camera signature; invalidated wholesale when the camera changes or the BVH rebuilds.
     private screenCache?: { version: string; bounds: Map<BoundingBox, ScreenBounds> };
+
+    isCurrent(revision: number): boolean {
+        return this.revision === revision;
+    }
 
     sync(visuals: readonly GingerVisualObject[], revision: number): void {
         if (this.revision === revision) return;
@@ -53,20 +69,34 @@ export class EntityBvh {
         const items = visuals.flatMap((visual) =>
             visual.entities.flatMap((entity) => {
                 const bounds = entity.worldBoundingBox();
-                return bounds ? [{ entity, bounds, order: order++ }] : [];
+                return bounds ? [{ ...this.volume(bounds), entity, order: order++ }] : [];
             }),
         );
+        this.items = items;
         this.root = items.length ? this.build(items) : undefined;
         this.revision = revision;
+    }
+
+    private volume(bounds: BoundingBox): BvhVolume {
+        return {
+            bounds,
+            center: BoundingBox.center(bounds),
+            half: new XYZ({
+                x: (bounds.max.x - bounds.min.x) / 2,
+                y: (bounds.max.y - bounds.min.y) / 2,
+                z: (bounds.max.z - bounds.min.z) / 2,
+            }),
+            diagonal: BoundingBox.diagonal(bounds),
+        };
     }
 
     ray(ray: Ray, snapDistance: number, worldPerPixel: (distance: number) => number): GingerVisualEntity[] {
         const hits: { item: BvhItem; distance: number }[] = [];
         const visit = (node: BvhNode) => {
-            if (this.rayBounds(node.bounds, ray, snapDistance, worldPerPixel) === undefined) return;
+            if (this.rayBounds(node, ray, snapDistance, worldPerPixel) === undefined) return;
             if (node.items) {
                 for (const item of node.items) {
-                    const distance = this.rayBounds(item.bounds, ray, snapDistance, worldPerPixel);
+                    const distance = this.rayBounds(item, ray, snapDistance, worldPerPixel);
                     if (distance !== undefined) hits.push({ item, distance });
                 }
                 return;
@@ -82,20 +112,39 @@ export class EntityBvh {
 
     rect(rect: ScreenRect, projection: BvhProjection): GingerVisualEntity[] {
         const result: BvhItem[] = [];
-        const cache = this.screenCacheFor(projection);
+        const frustum = projection.frustum?.(rect);
+        const cache = frustum ? undefined : this.screenCacheFor(projection);
+        const intersects = (volume: BvhVolume) =>
+            frustum
+                ? this.boundsInFrustum(volume, frustum)
+                : this.boundsInRect(volume.bounds, rect, projection, cache);
         const visit = (node: BvhNode) => {
             if (node.items) {
-                result.push(
-                    ...node.items.filter((item) => this.boundsInRect(item.bounds, rect, projection, cache)),
-                );
+                for (const item of node.items) {
+                    if (intersects(item)) result.push(item);
+                }
                 return;
             }
-            if (node.left && this.boundsInRect(node.left.bounds, rect, projection, cache)) visit(node.left);
-            if (node.right && this.boundsInRect(node.right.bounds, rect, projection, cache))
-                visit(node.right);
+            if (node.left && intersects(node.left)) visit(node.left);
+            if (node.right && intersects(node.right)) visit(node.right);
         };
-        if (this.root && this.boundsInRect(this.root.bounds, rect, projection, cache)) visit(this.root);
+        if (this.root && intersects(this.root)) visit(this.root);
+        if (result.length > 64) {
+            const hits = new Set(result);
+            return this.items.filter((item) => hits.has(item)).map((item) => item.entity);
+        }
         return result.sort((a, b) => a.order - b.order).map((item) => item.entity);
+    }
+
+    private boundsInFrustum(volume: BvhVolume, planes: readonly RectPlane[]): boolean {
+        for (const { normal, constant } of planes) {
+            const radius =
+                Math.abs(normal.x) * volume.half.x +
+                Math.abs(normal.y) * volume.half.y +
+                Math.abs(normal.z) * volume.half.z;
+            if (normal.dot(volume.center) + constant + radius < 0) return false;
+        }
+        return true;
     }
 
     private screenCacheFor(projection: BvhProjection): Map<BoundingBox, ScreenBounds> | undefined {
@@ -112,15 +161,12 @@ export class EntityBvh {
                 (combined, item) => BoundingBox.combine(combined, item.bounds),
                 undefined,
             ) ?? items[0].bounds;
-        if (items.length <= 4) return { bounds, items };
+        if (items.length <= 4) return { ...this.volume(bounds), items };
         const axis = this.longestAxis(bounds);
-        const ordered = [...items].sort(
-            (a, b) =>
-                BoundingBox.center(a.bounds)[axis] - BoundingBox.center(b.bounds)[axis] || a.order - b.order,
-        );
+        const ordered = [...items].sort((a, b) => a.center[axis] - b.center[axis] || a.order - b.order);
         const middle = Math.floor(ordered.length / 2);
         return {
-            bounds,
+            ...this.volume(bounds),
             left: this.build(ordered.slice(0, middle)),
             right: this.build(ordered.slice(middle)),
         };
@@ -137,14 +183,14 @@ export class EntityBvh {
     }
 
     private rayBounds(
-        bounds: BoundingBox,
+        volume: BvhVolume,
         ray: Ray,
         snapDistance: number,
         worldPerPixel: (distance: number) => number,
     ): number | undefined {
-        const center = BoundingBox.center(bounds);
         const padding =
-            worldPerPixel(center.distanceTo(ray.point) + BoundingBox.diagonal(bounds) / 2) * snapDistance;
+            worldPerPixel(volume.center.distanceTo(ray.point) + volume.diagonal / 2) * snapDistance;
+        const bounds = volume.bounds;
         let near = 0;
         let far = Number.POSITIVE_INFINITY;
         for (const axis of ["x", "y", "z"] as const) {

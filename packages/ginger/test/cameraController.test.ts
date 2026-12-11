@@ -298,6 +298,30 @@ describe("GingerCameraController", () => {
         expect(requestFrame).toHaveBeenCalledTimes(3);
     });
 
+    test.each(["perspective", "orthographic"] as const)(
+        "%s rectangle frustum keeps its center and rejects side and behind-camera points",
+        (cameraType) => {
+            const camera = new GingerCameraController(
+                () => {},
+                () => undefined,
+            );
+            camera.lookAt({ x: 10, y: -20, z: 30 }, XYZ.zero, XYZ.unitZ);
+            camera.cameraType = cameraType;
+            camera.setAspect(2);
+            const rect = { minX: 40, minY: 20, maxX: 160, maxY: 80 };
+            const planes = camera.rectFrustum(rect, 200, 100);
+            const at = (x: number, y: number, depth: number) => {
+                const ray = camera.rayAt(x, y, 200, 100);
+                return ray.point.add(ray.direction.multiply(depth));
+            };
+            const distances = (point: XYZ) => planes.map((plane) => plane.normal.dot(point) + plane.constant);
+
+            expect(Math.min(...distances(at(100, 50, 20)))).toBeGreaterThanOrEqual(0);
+            expect(distances(at(190, 90, 20)).some((distance) => distance < 0)).toBe(true);
+            expect(distances(at(100, 50, -1))[0]).toBeLessThan(0);
+        },
+    );
+
     test("worldToScreen mirrors a point behind the camera, as Three's projection does", () => {
         const camera = new GingerCameraController(
             () => {},

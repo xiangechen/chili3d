@@ -25,7 +25,7 @@ import {
     type NodeRecord,
     NodeUtils,
     type Plane,
-    type SectionPlaneNode,
+    SectionPlaneNode,
     type ShapeMeshData,
     ShapeNode,
     type VertexMeshData,
@@ -101,6 +101,7 @@ export class GingerVisualContext implements IVisualContext {
     /// Section plane reference frames/labels: reference geometry does not enter the document
     /// record stream and, like annotations, is drawn by the transient layer.
     private sectionFrameValues: SectionFrameDraw[] = [];
+    private readonly sectionFrameVisuals = new Map<SectionPlaneNode, GingerVisualObject>();
     private sectionFrameSignature = "";
     /// Inputs of the frame build that do not require the scene bounding box (geometry revision, plane
     /// pose, name, visibility). Unchanged means the O(scene) bounds scan and per-glyph layout can be
@@ -141,6 +142,7 @@ export class GingerVisualContext implements IVisualContext {
     /// transient (preview/snap/temporary highlight) changes are applied only in a full rebuild and
     /// cannot go through a geometry patch.
     private transientDirty = false;
+    private transientRevisionValue = 1;
     /// The geometry version only increments with structure/transform/visibility changes; transient
     /// changes do not count, so unrelated temporary highlights do not repeatedly trigger section edge
     /// rebuilds.
@@ -206,6 +208,14 @@ export class GingerVisualContext implements IVisualContext {
 
     get pickRevision(): number {
         return this.pickRevisionValue;
+    }
+
+    get transientRevision(): number {
+        return this.transientRevisionValue;
+    }
+
+    get hasPendingDisplayChanges(): boolean {
+        return this.flagChanges.size > 0;
     }
 
     /// The transient layer always has content: the world-origin axes go through the transient layer
@@ -335,6 +345,7 @@ export class GingerVisualContext implements IVisualContext {
         // 8000 boxes degrades to O(N²) (measured 30 s, vs 3.8 s in Three).
         if (nodes.length === 0) {
             this.sectionFrameStateKey = "";
+            this.syncSectionFrameVisuals(nodes);
             if (this.sectionFrameSignature === "") return;
             this.sectionFrameSignature = "";
             this.sectionFrameValues = [];
@@ -353,6 +364,7 @@ export class GingerVisualContext implements IVisualContext {
         this.listenFont();
         const bounds = this.sceneBounds();
         const draws = sectionFrameDraws(nodes, bounds);
+        this.syncSectionFrameVisuals(draws.map((draw) => draw.node));
         const signature = draws.map((draw) => draw.viewKey).join("|");
         if (signature === this.sectionFrameSignature) return;
         this.sectionFrameSignature = signature;
@@ -366,6 +378,27 @@ export class GingerVisualContext implements IVisualContext {
             segments: this.sectionFrameValues.reduce((total, draw) => total + draw.segments.length / 6, 0),
             triangles: this.sectionFrameValues.reduce((total, draw) => total + draw.triangles.length / 9, 0),
         };
+    }
+
+    sectionFrameTargets(): AnnotationPickTarget[] {
+        const targets: AnnotationPickTarget[] = [];
+        for (const draw of this.sectionFrameValues) {
+            const visual = this.sectionFrameVisuals.get(draw.node);
+            if (visual) targets.push({ visual, segments: draw.segments, triangles: draw.triangles });
+        }
+        return targets;
+    }
+
+    private syncSectionFrameVisuals(nodes: readonly SectionPlaneNode[]): void {
+        const live = new Set(nodes);
+        for (const node of this.sectionFrameVisuals.keys()) {
+            if (!live.has(node)) this.sectionFrameVisuals.delete(node);
+        }
+        for (const node of live) {
+            if (!this.sectionFrameVisuals.has(node)) {
+                this.sectionFrameVisuals.set(node, new GingerVisualObject(node, () => {}));
+            }
+        }
     }
 
     private sceneBounds(): BoundingBox | undefined {
@@ -1091,7 +1124,7 @@ export class GingerVisualContext implements IVisualContext {
                 this.flagChanges.add(visual);
                 // Visibility/on-top/ghost changes affect the semi-transparent original geometry in the
                 // transient layer.
-                this.transientDirty = true;
+                this.markTransientDirty();
             });
             // Nodes added during isolation are hidden by default (in Three they are not on the
             // Isolation layer).
@@ -1256,7 +1289,8 @@ export class GingerVisualContext implements IVisualContext {
     };
 
     getVisual(node: INode): IVisualObject | undefined {
-        return this.nodeMap.get(node) ?? this.annotationVisuals.get(node);
+        const section = node instanceof SectionPlaneNode ? this.sectionFrameVisuals.get(node) : undefined;
+        return this.nodeMap.get(node) ?? this.annotationVisuals.get(node) ?? section;
     }
 
     getNode(visual: IVisualObject): INode | undefined {
@@ -1264,6 +1298,9 @@ export class GingerVisualContext implements IVisualContext {
         if (node !== undefined) return node;
         for (const [annotation, candidate] of this.annotationVisuals) {
             if (candidate === visual) return annotation;
+        }
+        for (const [section, candidate] of this.sectionFrameVisuals) {
+            if (candidate === visual) return section;
         }
         return undefined;
     }
@@ -1392,6 +1429,7 @@ export class GingerVisualContext implements IVisualContext {
         for (const [node, listener] of this.annotationListeners) node.removePropertyChanged(listener);
         this.annotationListeners.clear();
         this.annotationMap.clear();
+        this.sectionFrameVisuals.clear();
         if (this.listeningFont) {
             this.listeningFont = false;
             defaultFontService.removeLoaded(this.handleFontLoaded);
@@ -1423,6 +1461,7 @@ export class GingerVisualContext implements IVisualContext {
         // Transient visuals go through the engine's transient layer, so the scene need not be rebuilt
         // and neither the scene nor geometry version is incremented.
         this.transientDirty = true;
+        this.transientRevisionValue++;
     };
 
     private watchAncestors(node: INode): void {

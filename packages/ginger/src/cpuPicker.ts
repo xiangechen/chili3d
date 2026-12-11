@@ -14,7 +14,7 @@ import {
     type XYZ,
 } from "@chili3d/core";
 import { type AnnotationPickTarget, pickAnnotation, rectAnnotations } from "./annotationPick";
-import { EntityBvh, type ScreenRect } from "./entityBvh";
+import { type BvhProjection, EntityBvh, type ScreenRect } from "./entityBvh";
 import { EntityMeshIntersector, type MeshIntersection, type MeshProjection } from "./meshIntersection";
 import type { PickMapper } from "./pickMapper";
 import type { GingerVisualEntity, GingerVisualObject } from "./visualObject";
@@ -34,6 +34,7 @@ export interface CpuPickFilters {
 
 export class GingerCpuPicker {
     private readonly bvh = new EntityBvh();
+    private preparedRevision = -1;
 
     constructor(
         private readonly visuals: () => GingerVisualObject[],
@@ -43,6 +44,21 @@ export class GingerCpuPicker {
         /// part in visual picking and rectangle selection separately.
         private readonly annotations?: () => AnnotationPickTarget[],
     ) {}
+
+    get isReady(): boolean {
+        return this.preparedRevision === this.revision();
+    }
+
+    prepare(): void {
+        this.syncBvh();
+        this.preparedRevision = this.revision();
+    }
+
+    private syncBvh(): void {
+        const revision = this.revision();
+        if (this.bvh.isCurrent(revision)) return;
+        this.bvh.sync(this.visuals(), revision);
+    }
 
     pick(
         ray: Ray,
@@ -109,7 +125,7 @@ export class GingerCpuPicker {
         projection: CpuPickProjection,
         filters: CpuPickFilters,
     ): MeshIntersection[] {
-        this.bvh.sync(this.visuals(), this.revision());
+        this.syncBvh();
         const snapDistance = Config.instance.SnapDistance;
         const entities = this.bvh.ray(ray, snapDistance, projection.worldPerPixel);
         return this.intersections(entities, filters, (entity) =>
@@ -129,10 +145,10 @@ export class GingerCpuPicker {
     rect(
         rect: ScreenRect,
         shapeType: ShapeType,
-        projection: MeshProjection,
+        projection: BvhProjection,
         filters: CpuPickFilters = {},
     ): VisualShapeData[] {
-        this.bvh.sync(this.visuals(), this.revision());
+        this.syncBvh();
         const entities = this.bvh.rect(rect, projection);
         const hits = this.intersections(entities, filters, (entity) =>
             new EntityMeshIntersector(entity).rect(
@@ -146,12 +162,8 @@ export class GingerCpuPicker {
         return this.map(hits, shapeType, filters);
     }
 
-    rectVisuals(
-        rect: ScreenRect,
-        projection: MeshProjection & { version?: string },
-        nodeFilter?: INodeFilter,
-    ): GingerVisualObject[] {
-        this.bvh.sync(this.visuals(), this.revision());
+    rectVisuals(rect: ScreenRect, projection: BvhProjection, nodeFilter?: INodeFilter): GingerVisualObject[] {
+        this.syncBvh();
         const entities = this.bvh.rect(rect, projection);
         const visuals = unique(
             entities.filter((entity) => this.eligible(entity, { nodeFilter })).map((entity) => entity.owner),

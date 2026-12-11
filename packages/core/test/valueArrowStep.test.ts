@@ -86,7 +86,14 @@ describe("ValueArrowPickHandler", () => {
     }
 
     const pointer = (offsetX: number, offsetY: number) =>
-        ({ button: 0, isPrimary: true, pointerId: 1, offsetX, offsetY }) as unknown as PointerEvent;
+        ({
+            button: 0,
+            isPrimary: true,
+            pointerId: 1,
+            offsetX,
+            offsetY,
+            preventDefault() {},
+        }) as unknown as PointerEvent;
 
     test("dragging the arrow reports the value projected onto its axis", () => {
         const { handler, view, values } = scene();
@@ -110,6 +117,25 @@ describe("ValueArrowPickHandler", () => {
         handler.pointerMove(view, pointer(0, 300));
 
         expect(values).toEqual([0.1]);
+    });
+
+    test("starting an arrow drag cancels the previously queued highlight", () => {
+        const { handler, view } = scene();
+        rs.useFakeTimers();
+        try {
+            view.detectShapes = rs.fn();
+            handler.refreshArrow(view);
+            handler.pointerDown(view, pointer(0, 0));
+            handler.pointerMove(view, pointer(0, 0));
+            handler.pointerDown(view, pointer(450, 300));
+
+            rs.advanceTimersByTime(200);
+
+            expect(view.detectShapes).not.toHaveBeenCalled();
+        } finally {
+            rs.useRealTimers();
+            handler.dispose();
+        }
     });
 
     test("disposing releases the arrow meshes and the camera listener", () => {

@@ -7,6 +7,7 @@ import {
     ShapeTypes,
     VisualConfig,
     type VisualNode,
+    type VisualState,
     VisualStates,
 } from "@chili3d/core";
 import type { WebModel } from "../lib/ginger_web";
@@ -80,23 +81,28 @@ describe("GingerHighlighter.apply", () => {
         const renderer = rendererMock();
 
         highlighter.addState(first, VisualStates.edgeSelected, ShapeTypes.shape);
-        highlighter.apply(renderer);
+        expect(highlighter.apply(renderer)).toBe(true);
         expect(renderer.setCadSelections).toHaveBeenCalledTimes(1);
         expect(JSON.parse(renderer.setCadSelections.mock.calls[0][0])).toEqual([
-            { instanceIndex: 0, state: "selected" },
             { instanceIndex: 1, state: "selected" },
         ]);
 
-        // Unrelated frames such as camera moves: the content is the same, so
-        // nothing is serialized/republished.
-        highlighter.apply(renderer);
+        // Unrelated frames and a remove/add of the same effective state: the content is the same,
+        // so nothing is serialized/republished and the caller need not draw again.
+        expect(highlighter.apply(renderer)).toBe(false);
+        highlighter.removeState(first, VisualStates.edgeSelected, ShapeTypes.shape);
+        highlighter.addState(first, VisualStates.edgeSelected, ShapeTypes.shape);
+        expect(highlighter.apply(renderer)).toBe(false);
         expect(renderer.setCadSelections).toHaveBeenCalledTimes(1);
 
         // A selection state change must be republished.
         highlighter.addState(second, VisualStates.edgeSelected, ShapeTypes.shape);
         highlighter.apply(renderer);
         expect(renderer.setCadSelections).toHaveBeenCalledTimes(2);
-        expect(JSON.parse(renderer.setCadSelections.mock.calls[1][0])).toHaveLength(4);
+        expect(JSON.parse(renderer.setCadSelections.mock.calls[1][0])).toEqual([
+            { instanceIndex: 1, state: "selected" },
+            { instanceIndex: 3, state: "selected" },
+        ]);
     });
 
     test("republishes when instance slots change (after a scene rebuild remaps them)", () => {
@@ -112,7 +118,6 @@ describe("GingerHighlighter.apply", () => {
         highlighter.addState(first, VisualStates.edgeSelected, ShapeTypes.shape);
         highlighter.apply(renderer);
         expect(JSON.parse(renderer.setCadSelections.mock.calls[0][0])).toEqual([
-            { instanceIndex: 0, state: "selected" },
             { instanceIndex: 1, state: "selected" },
         ]);
 
@@ -123,9 +128,42 @@ describe("GingerHighlighter.apply", () => {
         highlighter.apply(renderer);
         expect(renderer.setCadSelections).toHaveBeenCalledTimes(2);
         expect(JSON.parse(renderer.setCadSelections.mock.calls[1][0])).toEqual([
-            { instanceIndex: 7, state: "selected" },
             { instanceIndex: 8, state: "selected" },
         ]);
+    });
+
+    test.each([
+        {
+            name: "edge-only hover",
+            state: VisualStates.edgeHighlight,
+            expected: [{ instanceIndex: 1, state: "highlight" }],
+        },
+        {
+            name: "face-only hover",
+            state: VisualStates.faceHighlight,
+            expected: [{ instanceIndex: 0, state: "highlight" }],
+        },
+        {
+            name: "combined selection",
+            state: (VisualStates.edgeSelected | VisualStates.faceSelected) as VisualState,
+            expected: [
+                { instanceIndex: 0, state: "selected" },
+                { instanceIndex: 1, state: "selected" },
+            ],
+        },
+    ])("maps a whole $name only to the requested geometry", ({ state, expected }) => {
+        const body = visual({ name: "body" } as unknown as VisualNode, [0], [1]);
+        const highlighter = new GingerHighlighter(
+            undefined,
+            () => {},
+            () => [body],
+        );
+        const renderer = rendererMock();
+
+        highlighter.addState(body, state, ShapeTypes.shape);
+        highlighter.apply(renderer);
+
+        expect(JSON.parse(renderer.setCadSelections.mock.calls[0][0])).toEqual(expected);
     });
 });
 

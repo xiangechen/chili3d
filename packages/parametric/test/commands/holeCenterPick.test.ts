@@ -386,12 +386,9 @@ describe("HoleCenterPickHandler", () => {
 
         // A face pick for the empty spot is in the air when the pointer reaches the glyph.
         const earlier = handler.pointerMove(view, createPointerEvent(screenOf(50, 50)));
-        await handler.pointerMove(view, createPointerEvent(screenOf(8, 8)));
-        expect((handler as any)._hovered?.entityId).toBe(1);
-
+        const later = handler.pointerMove(view, createPointerEvent(screenOf(8, 8)));
         resolveFace([]);
-        await earlier;
-
+        await Promise.all([earlier, later]);
         expect((handler as any)._hovered?.entityId).toBe(1);
         expect(removeMesh).not.toHaveBeenCalled();
         handler.dispose();

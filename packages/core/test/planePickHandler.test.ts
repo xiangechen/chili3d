@@ -56,13 +56,12 @@ describe("PlanePickHandler", () => {
 
         // The face pick for the empty spot is in the air when the pointer reaches the datum.
         const earlier = handler.pointerMove(view, createPointerEvent({ offsetX: 300, offsetY: 100 }));
-        await handler.pointerMove(view, createPointerEvent({ offsetX: 100, offsetY: 100 }));
+        const later = handler.pointerMove(view, createPointerEvent({ offsetX: 100, offsetY: 100 }));
+        resolveFace([]);
+        await Promise.all([earlier, later]);
         expect(colorCalls.filter((call) => call.id === xyMeshId).at(-1)?.color).toBe(
             DATUM_HIGHLIGHT_COLORS.XY,
         );
-
-        resolveFace([]);
-        await earlier;
 
         expect(colorCalls.filter((call) => call.id === xyMeshId).at(-1)?.color).toBe(
             DATUM_HIGHLIGHT_COLORS.XY,

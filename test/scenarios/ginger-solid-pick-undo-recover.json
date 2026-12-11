@@ -17,7 +17,7 @@
         },
         {
             "kind": "eval",
-            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const point = view.worldToScreen(new core.XYZ(20, 15, 20)); const hits = await view.detectShapes(core.ShapeTypes.face, point.x, point.y); if (hits.length === 0) throw new Error('face missing before selection'); view.document.selection.setSelectedShapes(hits.slice(0, 1), core.VisualStates.faceSelected, false); view.update(); await view.detectShapes(core.ShapeTypes.face, point.x, point.y); const stats = JSON.parse(view.renderer.cadSelectionStats()); if (!(stats.chunks > 0 && stats.triangles > 0)) throw new Error('selection overlay missing: ' + JSON.stringify(stats)); return true; })()"
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const point = view.worldToScreen(new core.XYZ(20, 15, 20)); const hits = await view.detectShapes(core.ShapeTypes.face, point.x, point.y); if (hits.length === 0) throw new Error('face missing before selection'); view.document.selection.setSelectedShapes(hits.slice(0, 1), core.VisualStates.faceSelected, false); view.update(); await view.whenReady(); await view.detectShapes(core.ShapeTypes.face, point.x, point.y); const stats = JSON.parse(view.renderer.cadSelectionStats()); if (!(stats.chunks > 0 && stats.triangles > 0)) throw new Error('selection overlay missing: ' + JSON.stringify(stats)); return true; })()"
         },
         {
             "kind": "screenshot",

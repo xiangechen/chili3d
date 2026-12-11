@@ -1,0 +1,30 @@
+{
+    "//": "Transparent scenes use the 1x selection channel too. A real selection change must match a full frame pixel-for-pixel without redrawing the document; removing and re-adding the same effective state must return unchanged and submit no frame.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const material = document.modelManager.materials.at(0); material.opacity = 0.35; const transaction = new core.Transaction(document, 'transparent hover'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 40, 40, 40); const node = new core.EditableShapeNode({ document, name: 'transparent hover box', shape, materialId: material.id }); document.modelManager.addNode(node); transaction.commit(); const view = globalThis.activeView; view.cameraController.lookAt(new core.XYZ(20, 20, 200), new core.XYZ(20, 20, 0), new core.XYZ(0, 1, 0)); view.update(); await view.whenReady(); const visual = document.visual.context.visuals().find((candidate) => candidate.node === node); if (!visual) throw new Error('visual not found'); if (!JSON.parse(view.renderer.statsJson()).memory.capacity.config.transparent) throw new Error('transparent pass not enabled'); const read = async () => { const image = await createImageBitmap(await (await fetch(view.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(view.canvasElement.width, view.canvasElement.height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); return context.getImageData(0, 0, canvas.width, canvas.height).data; }; const compare = (left, right) => { if (left.length !== right.length) return 0; for (let index = 0; index < left.length; index++) if (left[index] !== right[index]) return index; return -1; }; globalThis.__transparentHover = { core, view, visual, read, compare }; return { transparent: true }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const { core, view, visual, read, compare } = globalThis.__transparentHover; const highlighter = view.document.visual.highlighter; const before = JSON.parse(view.renderer.statsJson()); highlighter.addState(visual, core.VisualStates.faceHighlight, core.ShapeTypes.face, 0); view.update(); await new Promise((resolve) => requestAnimationFrame(() => resolve())); const result = await view.enqueueSelectionRender(); const overlay = await read(); await view.whenReady(); const full = await read(); const after = JSON.parse(view.renderer.statsJson()); const difference = compare(overlay, full); if (result !== 'overlay' || difference >= 0) throw new Error('1x Overlay differs from full frame: ' + JSON.stringify({ result, difference })); if (after.selectionFrames !== before.selectionFrames + 1) throw new Error('selection did not use the independent channel'); globalThis.__transparentHover.stable = { pixels: overlay, selectionFrames: after.selectionFrames, displayFrames: after.displayFrames }; return { result, difference, selectionFrames: after.selectionFrames, displayFrames: after.displayFrames }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const { core, view, visual, read, compare, stable } = globalThis.__transparentHover; const highlighter = view.document.visual.highlighter; highlighter.removeState(visual, core.VisualStates.faceHighlight, core.ShapeTypes.face, 0); highlighter.addState(visual, core.VisualStates.faceHighlight, core.ShapeTypes.face, 0); view.update(); await new Promise((resolve) => requestAnimationFrame(() => resolve())); const result = await view.enqueueSelectionRender(); const stats = JSON.parse(view.renderer.statsJson()); const difference = compare(stable.pixels, await read()); if (result !== 'unchanged' || difference >= 0 || stats.selectionFrames !== stable.selectionFrames || stats.displayFrames !== stable.displayFrames) throw new Error('unchanged selection caused a redraw: ' + JSON.stringify({ result, difference, before: { selectionFrames: stable.selectionFrames, displayFrames: stable.displayFrames }, after: { selectionFrames: stats.selectionFrames, displayFrames: stats.displayFrames } })); return { result, difference, selectionFrames: stats.selectionFrames, displayFrames: stats.displayFrames }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const { core, view, visual, read, compare } = globalThis.__transparentHover; const highlighter = view.document.visual.highlighter; highlighter.removeState(visual, core.VisualStates.faceHighlight, core.ShapeTypes.face, 0); highlighter.addState(visual, core.VisualStates.faceHighlight, core.ShapeTypes.face, 1); view.update(); await new Promise((resolve) => requestAnimationFrame(() => resolve())); const result = await view.enqueueSelectionRender(); const overlay = await read(); await view.whenReady(); const full = await read(); const difference = compare(overlay, full); if (result !== 'overlay' || difference >= 0) throw new Error('changed 1x Overlay differs from full frame: ' + JSON.stringify({ result, difference })); return { result, difference }; })()"
+        }
+    ]
+}

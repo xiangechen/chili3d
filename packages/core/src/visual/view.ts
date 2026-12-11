@@ -73,6 +73,8 @@ export interface IView extends IPropertyChanged, IDisposable {
     /** Active clipping planes; geometry on any plane's negative side is hidden. */
     readonly sectionPlanes: readonly Plane[];
     update(): void;
+    /** Wait for the currently requested render to finish before reading renderer state or capturing pixels. */
+    whenReady(): Promise<void>;
     up(): XYZ;
     toImage(options?: ToImageOptions): Promise<string>;
     /**
@@ -91,6 +93,7 @@ export interface IView extends IPropertyChanged, IDisposable {
     setDom(element: HTMLElement): void;
     htmlText(text: string, point: XYZLike, options?: HtmlTextOptions): IHtmlText;
     close(): void;
+    /** Picking guarantees CPU geometry availability, not submission of a GPU frame; use whenReady for that. */
     detectVisual(x: number, y: number, nodeFilter?: INodeFilter): Promise<IVisualObject[]>;
     detectVisualRect(
         x1: number,

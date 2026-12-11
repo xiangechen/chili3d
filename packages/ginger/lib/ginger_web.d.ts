@@ -230,6 +230,10 @@ export class WebModel {
      * 重做最近撤销的编辑；同样强制整树重建后再上传。
      */
     redoEdit(): Promise<string>;
+    /**
+     * 只重画临时层和选择 Overlay；基准失效时返回 false，由调用方回退 `redrawView`。
+     */
+    redrawSelectionView(id: number): Promise<boolean>;
     redrawView(id: number): Promise<void>;
     redraw(): Promise<void>;
     removeAnnotation(index: number, generation: number): string;
@@ -274,7 +278,8 @@ export class WebModel {
     /**
      * 用实体、局部面和局部边组成的稀疏集合替换当前选择 Overlay。
      *
-     * 本方法只上传 Overlay，不主动绘制；调用方必须随后 `redrawView`。
+     * 本方法只上传 Overlay，不主动绘制；调用方随后使用 `redrawView`，或在基准显示帧有效时
+     * 使用只重画 Overlay 的 `redrawSelectionView`。
      */
     setCadSelections(json: string): string;
     /**
@@ -297,7 +302,7 @@ export class WebModel {
     setEdgeWidth(width_px: number): void;
     /**
      * 悬停/选中颜色：JSON 数组 `[悬停面, 悬停边, 选中面, 选中边]`，值为 `0xRRGGBB`
-     * （显示空间）。写入相机 uniform 并让下一帧重画；调用方随后 `redrawView`。
+     * （显示空间）。写入相机 uniform；调用方随后 `redrawView` 或 `redrawSelectionView`。
      */
     setHighlightColors(json: string): void;
     /**
@@ -454,6 +459,7 @@ export interface InitOutput {
     readonly webmodel_recoverDevice: (a: number) => any;
     readonly webmodel_redoEdit: (a: number) => any;
     readonly webmodel_redraw: (a: number) => any;
+    readonly webmodel_redrawSelectionView: (a: number, b: number) => any;
     readonly webmodel_redrawView: (a: number, b: number) => any;
     readonly webmodel_removeAnnotation: (a: number, b: number, c: number) => [number, number, number, number];
     readonly webmodel_removeInstance: (a: number, b: number) => any;
@@ -492,10 +498,10 @@ export interface InitOutput {
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___js_sys_19083a7a31dfa9ad___Function_fn_wasm_bindgen_dac1bbe17b7ddd8d___JsValue_____wasm_bindgen_dac1bbe17b7ddd8d___sys__Undefined___js_sys_19083a7a31dfa9ad___Function_fn_wasm_bindgen_dac1bbe17b7ddd8d___JsValue_____wasm_bindgen_dac1bbe17b7ddd8d___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___JsValue__core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___sys__JsNullable_wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true_: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___sys__JsNullable_wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true__105: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___sys__JsNullable_wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true__106: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___sys__JsNullable_wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true__107: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true__104: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true__105: (a: number, b: number, c: any) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_exn_store: (a: number) => void;

@@ -12,6 +12,7 @@ import {
     XYZ,
     type XYZLike,
 } from "@chili3d/core";
+import type { RectPlane, ScreenRect } from "./entityBvh";
 import { unsupported } from "./types";
 
 const ZOOM_SPEED_FACTOR = 0.1;
@@ -114,6 +115,10 @@ export class GingerCameraController extends Observable implements ICameraControl
 
     get cameraUp(): XYZ {
         return this.up;
+    }
+
+    get isTransitioning(): boolean {
+        return this.transition !== undefined;
     }
 
     fitContent(options?: CameraTransitionOptions): void {
@@ -321,6 +326,41 @@ export class GingerCameraController extends Observable implements ICameraControl
         const y = (1 - (my / height) * 2) * this.tanHalfFov();
         const direction = forward.add(right.multiply(x)).add(up.multiply(y));
         return new Ray({ point: this.position, direction });
+    }
+
+    rectFrustum(rect: ScreenRect, width: number, height: number): RectPlane[] {
+        const { forward, right, up } = this.basis();
+        const planes: RectPlane[] = [{ normal: forward, constant: -forward.dot(this.position) }];
+        if (this.cameraType === "orthographic") {
+            const halfHeight = this.orthographicHeight * 0.5;
+            const halfWidth = this.aspect * halfHeight;
+            const left = ((rect.minX / width) * 2 - 1) * halfWidth;
+            const rightEdge = ((rect.maxX / width) * 2 - 1) * halfWidth;
+            const top = (1 - (rect.minY / height) * 2) * halfHeight;
+            const bottom = (1 - (rect.maxY / height) * 2) * halfHeight;
+            planes.push(
+                { normal: right, constant: -right.dot(this.position) - left },
+                { normal: right.reverse(), constant: right.dot(this.position) + rightEdge },
+                { normal: up, constant: -up.dot(this.position) - bottom },
+                { normal: up.reverse(), constant: up.dot(this.position) + top },
+            );
+            return planes;
+        }
+        const horizontal = this.aspect * this.tanHalfFov();
+        const vertical = this.tanHalfFov();
+        const left = ((rect.minX / width) * 2 - 1) * horizontal;
+        const rightEdge = ((rect.maxX / width) * 2 - 1) * horizontal;
+        const top = (1 - (rect.minY / height) * 2) * vertical;
+        const bottom = (1 - (rect.maxY / height) * 2) * vertical;
+        for (const normal of [
+            right.sub(forward.multiply(left)),
+            forward.multiply(rightEdge).sub(right),
+            up.sub(forward.multiply(bottom)),
+            forward.multiply(top).sub(up),
+        ]) {
+            planes.push({ normal, constant: -normal.dot(this.position) });
+        }
+        return planes;
     }
 
     worldToScreen(point: XYZ, width: number, height: number): XY {

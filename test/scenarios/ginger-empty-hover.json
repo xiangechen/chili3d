@@ -1,0 +1,46 @@
+{
+    "//": "Hovering empty space must not redraw the document scene: the highlight state is unchanged, so the existing display base can be reused while CPU picking continues. Also compares the final pixels with the initial frame to catch flicker/blank frames. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'empty hover box'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 40, 30, 20); const node = new core.EditableShapeNode({ document, name: 'empty hover box', shape }); document.modelManager.addNode(node); transaction.commit(); const view = globalThis.activeView; view.cameraController.fitContent({ duration: 0 }); view.update(); await view.whenReady(); const gizmo = Array.from(view.dom.children).find((child) => child.tagName === 'DIV' && child.style.zIndex === '999'); if (gizmo) gizmo.style.pointerEvents = 'none'; const pixels = async () => { const image = await createImageBitmap(await (await fetch(view.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(view.canvasElement.width, view.canvasElement.height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); const data = context.getImageData(0, 0, canvas.width, canvas.height).data; let hash = 0; for (const value of data) hash = (hash * 31 + value) >>> 0; return hash; }; const initialHash = await pixels(); const check = async () => { const current = await pixels(); if (current !== initialHash) throw new Error('empty hover produced a different frame: ' + JSON.stringify({ before: initialHash, after: current })); return current; }; globalThis.__emptyHover = { view, before: JSON.parse(view.renderer.statsJson()), hash: initialHash, pixels, check }; return { displayFrames: globalThis.__emptyHover.before.displayFrames, selectionFrames: globalThis.__emptyHover.before.selectionFrames }; })()"
+        },
+        {
+            "kind": "moveEval",
+            "point": "(() => { const view = globalThis.__emptyHover.view; const box = view.dom.getBoundingClientRect(); return { x: box.left + 8, y: box.top + 8 }; })()",
+            "settle": false
+        },
+        { "kind": "eval", "expression": "globalThis.__emptyHover.check()" },
+        {
+            "kind": "moveEval",
+            "point": "(() => { const view = globalThis.__emptyHover.view; const box = view.dom.getBoundingClientRect(); return { x: box.left + 20, y: box.top + 12 }; })()",
+            "settle": false
+        },
+        { "kind": "eval", "expression": "globalThis.__emptyHover.check()" },
+        {
+            "kind": "moveEval",
+            "point": "(() => { const view = globalThis.__emptyHover.view; const box = view.dom.getBoundingClientRect(); return { x: box.left + 35, y: box.top + 18 }; })()",
+            "settle": false
+        },
+        { "kind": "eval", "expression": "globalThis.__emptyHover.check()" },
+        {
+            "kind": "moveEval",
+            "point": "(() => { const view = globalThis.__emptyHover.view; const box = view.dom.getBoundingClientRect(); return { x: box.left + 50, y: box.top + 24 }; })()",
+            "settle": false
+        },
+        { "kind": "eval", "expression": "globalThis.__emptyHover.check()" },
+        {
+            "kind": "wait",
+            "ms": 500
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const { view, before, hash, pixels } = globalThis.__emptyHover; const after = JSON.parse(view.renderer.statsJson()); const currentHash = await pixels(); if (after.displayFrames !== before.displayFrames) throw new Error('empty hover redrew the document scene: ' + JSON.stringify({ before: before.displayFrames, after: after.displayFrames })); if (after.selectionFrames !== before.selectionFrames) throw new Error('empty hover submitted an unnecessary Overlay frame: ' + JSON.stringify({ before: before.selectionFrames, after: after.selectionFrames })); if (currentHash !== hash) throw new Error('the static frame changed during empty hover: ' + JSON.stringify({ before: hash, after: currentHash })); return { displayFrames: after.displayFrames, selectionFrames: after.selectionFrames, pixelHash: currentHash }; })()"
+        }
+    ]
+}

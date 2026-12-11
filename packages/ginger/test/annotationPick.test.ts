@@ -39,6 +39,22 @@ describe("annotation picking", () => {
         expect(pickAnnotation([far, near], ray, 5, 0, project)?.visual).toBe(near.visual);
     });
 
+    test("uses the nearest point on a long segment instead of its midpoint for depth ordering", () => {
+        const far = target([0, 0, 0, 10, 0, 0]);
+        const near = target([5, 0, 8, 5, 0, 100]);
+        const ray = new Ray({ point: new XYZ(5, 0, 10), direction: new XYZ(0, 0, -1) });
+
+        expect(pickAnnotation([far, near], ray, 5, 0, project)?.visual).toBe(near.visual);
+    });
+
+    test("uses the nearer endpoint when a segment projects to a point", () => {
+        const farStart = target([0, 0, 100, 0, 0, 1]);
+        const middle = target([0, 0, 10, 0, 0, 10]);
+        const ray = new Ray({ point: XYZ.zero, direction: new XYZ(0, 0, 1) });
+
+        expect(pickAnnotation([middle, farStart], ray, 0, 0, project)?.visual).toBe(farStart.visual);
+    });
+
     test("rectangle selection uses the projected bounds", () => {
         const line = target([0, 0, 0, 10, 0, 0]);
         expect(rectAnnotations([line], { minX: 4, minY: -1, maxX: 6, maxY: 1 }, project)).toHaveLength(1);

@@ -1,0 +1,39 @@
+{
+    "//": "Default node hover is edge-only: it must not promote a selected face to whole-surface highlighting. Once the edge Overlay is shown, moving within the same object and forcing a full frame must leave every pixel unchanged.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'hover stability'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 40, 40, 40); const node = new core.EditableShapeNode({ document, name: 'hover stability box', shape }); document.modelManager.addNode(node); transaction.commit(); const view = globalThis.activeView; view.cameraController.lookAt(new core.XYZ(20, 20, 200), new core.XYZ(20, 20, 0), new core.XYZ(0, 1, 0)); view.update(); await view.whenReady(); const point = view.worldToScreen(new core.XYZ(20, 20, 40)); const hits = await view.detectShapes(core.ShapeTypes.face, point.x, point.y); if (!hits.length) throw new Error('top face missing'); document.selection.setSelectedShapes(hits.slice(0, 1), core.VisualStates.faceSelected, false); view.update(); await view.whenReady(); const read = async () => { const image = await createImageBitmap(await (await fetch(view.canvasElement.toDataURL())).blob()); const canvas = new OffscreenCanvas(view.canvasElement.width, view.canvasElement.height); const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); return context.getImageData(0, 0, canvas.width, canvas.height).data; }; let baseline; let overlayFrames; const check = async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve())); await (view.pendingSelectionRender?.promise ?? view.pendingRender?.promise); const data = await read(); baseline ??= data; let changed = 0; let minX = 1e9; let minY = 1e9; let maxX = -1; let maxY = -1; const samples = []; for (let index = 0; index < baseline.length; index += 4) { if (data[index] === baseline[index] && data[index + 1] === baseline[index + 1] && data[index + 2] === baseline[index + 2] && data[index + 3] === baseline[index + 3]) continue; changed++; const pixel = index / 4; const x = pixel % view.canvasElement.width; const y = Math.floor(pixel / view.canvasElement.width); minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); if (samples.length < 8) samples.push({ x, y, before: Array.from(baseline.slice(index, index + 4)), after: Array.from(data.slice(index, index + 4)) }); } const stats = JSON.parse(view.renderer.statsJson()); overlayFrames ??= stats.selectionFrames; if (stats.selectionFrames !== overlayFrames) throw new Error('an unchanged effective selection submitted another frame: ' + JSON.stringify({ before: overlayFrames, after: stats.selectionFrames })); const selections = JSON.parse(view.renderer.cadSelections()); const selectionStats = JSON.parse(view.renderer.cadSelectionStats()); const result = { changed, bounds: [minX, minY, maxX, maxY], samples, selections, selectionStats, selectionFrames: stats.selectionFrames, displayFrames: stats.displayFrames }; if (selections.entries['0']?.all || selectionStats.triangles !== 26) throw new Error('edge-only hover promoted the surface to a whole-entity highlight: ' + JSON.stringify(result)); if (changed !== 0) throw new Error('hover pixels changed within the same object: ' + JSON.stringify(result)); return result; }; globalThis.__hoverStability = { view, check }; return { selections: JSON.parse(view.renderer.cadSelections()), selectionStats: JSON.parse(view.renderer.cadSelectionStats()) }; })()",
+            "log": true
+        },
+        { "kind": "screenshot", "name": "selected-full-frame" },
+        {
+            "kind": "moveEval",
+            "point": "(() => { const view = globalThis.__hoverStability.view; const point = view.worldToScreen(new globalThis.Chili3dCore.XYZ(10, 20, 40)); const rect = view.dom.getBoundingClientRect(); return { x: rect.left + point.x, y: rect.top + point.y }; })()",
+            "settle": false
+        },
+        { "kind": "eval", "log": true, "expression": "globalThis.__hoverStability.check()" },
+        {
+            "kind": "moveEval",
+            "point": "(() => { const view = globalThis.__hoverStability.view; const point = view.worldToScreen(new globalThis.Chili3dCore.XYZ(20, 20, 40)); const rect = view.dom.getBoundingClientRect(); return { x: rect.left + point.x, y: rect.top + point.y }; })()",
+            "settle": false
+        },
+        { "kind": "eval", "log": true, "expression": "globalThis.__hoverStability.check()" },
+        { "kind": "screenshot", "name": "hover-frame" },
+        {
+            "kind": "moveEval",
+            "point": "(() => { const view = globalThis.__hoverStability.view; const point = view.worldToScreen(new globalThis.Chili3dCore.XYZ(30, 20, 40)); const rect = view.dom.getBoundingClientRect(); return { x: rect.left + point.x, y: rect.top + point.y }; })()",
+            "settle": false
+        },
+        { "kind": "eval", "log": true, "expression": "globalThis.__hoverStability.check()" },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { await globalThis.__hoverStability.view.whenReady(); return globalThis.__hoverStability.check(); })()"
+        },
+        { "kind": "screenshot", "name": "full-after-hover" }
+    ]
+}

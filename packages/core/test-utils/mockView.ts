@@ -26,6 +26,7 @@ export function createMockView(overrides?: Partial<IView>): IView {
         workplane: Plane.XY,
         sectionPlanes: [],
         update: () => {},
+        whenReady: () => Promise.resolve(),
         up: () => XYZ.unitZ,
         toImage: () => "",
         direction: () => XYZ.unitY.reverse(),

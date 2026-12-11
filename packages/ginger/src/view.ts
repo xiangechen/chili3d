@@ -31,12 +31,13 @@ import {
     type XYZLike,
 } from "@chili3d/core";
 import type { WebModel } from "../lib/ginger_web";
+import { pickAnnotation } from "./annotationPick";
 import { GingerCameraController, type GingerCameraProbe } from "./cameraController";
 import { GingerCpuPicker } from "./cpuPicker";
 import type { ScreenRect } from "./entityBvh";
 import { PickMapper } from "./pickMapper";
 import { sectionPlaneTuples } from "./sectionEdges";
-import type { GingerSharedContext } from "./sharedContext";
+import type { GingerSharedContext, SelectionRenderResult } from "./sharedContext";
 import style from "./view.module.css";
 import type { GingerVisualContext } from "./visualContext";
 
@@ -54,6 +55,10 @@ export class GingerView extends Observable implements IView {
     /// Camera-pose version: the screen bounding box cache for rectangle picking invalidates by it (the viewport size is counted separately in the signature).
     private cameraVersion = 0;
     private needsUpdate = false;
+    private selectionUpdate = false;
+    private lastFullSignature?: string;
+    private lastHighlightRevision = -1;
+    private lastTransientRevision = -1;
     private frameRequested = false;
     /// Timestamp of the previous frame, used by the camera flight animation to advance by frame interval.
     private lastFrameTime?: number;
@@ -312,14 +317,18 @@ export class GingerView extends Observable implements IView {
         this.shared.attach(this);
     }
 
-    update(): void {
+    update(forceFull = false): void {
         // Section edges are rebuilt only when planes/geometry change; dedup here by signature so normal frames don't re-intersect.
         this.context.updateSectionEdges(this.sectionPlanes);
         // The section plane's reference frame and name label (Three's `ThreeSectionPlaneObject`) also go through the transient layer.
         this.context.updateSectionFrames(this.sectionNodes);
+        const kind = forceFull ? "full" : this.updateKind();
+        if (kind !== "none") {
+            this.selectionUpdate = kind === "selection";
+            this.needsUpdate = true;
+        }
         this.generation++;
-        this.needsUpdate = true;
-        if (this.frameRequested || this.closed || !this.canvas) return;
+        if (!this.needsUpdate || this.frameRequested || this.closed || !this.canvas) return;
         this.frameRequested = true;
         requestAnimationFrame(() => {
             this.frameRequested = false;
@@ -332,22 +341,47 @@ export class GingerView extends Observable implements IView {
             this.needsUpdate = false;
             // The orientation gizmo follows the camera pose and updates in the same frame as the viewport redraw.
             this.gizmo.update();
-            void this.enqueueRender().catch((error) => {
+            const render = this.selectionUpdate ? this.enqueueSelectionRender() : this.enqueueRender();
+            void render.catch((error) => {
                 Logger.error("Ginger render failed", error);
                 // A transient failure (a lost device, a rebuild that raced the frame) must not leave the
                 // frame dropped until some unrelated edit schedules the next one. Retry once; a
                 // persistent failure stops here instead of spinning the render loop.
                 if (this.closed || this.renderRetried) return;
                 this.renderRetried = true;
-                this.update();
+                this.update(true);
             });
         });
+    }
+
+    private updateKind(): "full" | "selection" | "none" {
+        if (
+            this.cameraController.isTransitioning ||
+            this.context.hasPendingDisplayChanges ||
+            this.lastFullSignature !== this.fullSignature()
+        )
+            return "full";
+        if (this.lastTransientRevision !== this.context.transientRevision) return "selection";
+        return this.lastHighlightRevision === this.shared.highlightRevision ? "none" : "selection";
+    }
+
+    private fullSignature(): string {
+        return [
+            this.context.sceneRevision,
+            this.context.pickRevision,
+            this.context.hasPendingDisplayChanges,
+            this.shared.displaySettingsSignature,
+            this.cameraVersion,
+            this.width,
+            this.height,
+            this.sectionPlaneJson(),
+        ].join("|");
     }
 
     /// Whether the last failed render has already had its automatic retry.
     private renderRetried = false;
 
-    private whenReady(): Promise<void> {
+    whenReady(): Promise<void> {
         return this.enqueueRender();
     }
 
@@ -406,6 +440,10 @@ export class GingerView extends Observable implements IView {
 
     assemblyStats() {
         return this.context.assemblyStats();
+    }
+
+    preparePicking(): void {
+        this.cpuPicker.prepare();
     }
 
     /// Geometry counts of the annotations most recently uploaded to the transient layer (world-space segments/triangles).
@@ -526,12 +564,25 @@ export class GingerView extends Observable implements IView {
     async detectVisual(x: number, y: number, nodeFilter?: INodeFilter) {
         const generation = await this.readyGeneration();
         if (generation !== this.generation) return [];
-        return this.cpuPicker.pickVisuals(this.rayAt(x, y), x, y, this.pickProjection(), nodeFilter, {
+        const ray = this.rayAt(x, y);
+        const projection = this.pickProjection();
+        const visuals = this.cpuPicker.pickVisuals(ray, x, y, projection, nodeFilter, {
             includeLines: this.mode !== "solid",
             includeFaces: this.mode !== "wireframe",
             // Parts cut away by section planes are not pickable (Three's `unclippedIntersections`).
             clipPlanes: this.sectionPlanes,
         });
+        const frame = pickAnnotation(
+            this.context.sectionFrameTargets(),
+            ray,
+            x,
+            y,
+            projection.project,
+            projection.depth,
+        )?.visual;
+        const node = frame ? this.context.getNode(frame) : undefined;
+        if (!frame || !node || (nodeFilter && !nodeFilter.allow(node))) return visuals;
+        return [frame, ...visuals];
     }
 
     async detectVisualRect(x1: number, y1: number, x2: number, y2: number, nodeFilter?: INodeFilter) {
@@ -652,19 +703,22 @@ export class GingerView extends Observable implements IView {
         super.disposeInternal();
     }
 
-    /// Every pick on pointermove calls `whenReady()`. If each request queued its own full redraw, then while hovering the
-    /// shared mutex queue would back up with the event rate and pick latency would grow linearly with frame time.
-    /// Requests in the same generation share one task; `update()` increments generation, so after a camera or scene
-    /// change a new frame is naturally scheduled.
+    /// Unprepared picks can arrive together on the first frame or while assembly geometry is hydrating. If each
+    /// queued its own full redraw, the shared mutex queue would back up with the event rate. Requests in the same
+    /// generation share one task; `update()` increments generation, so a later change naturally schedules a new frame.
     private pendingRender?: { generation: number; promise: Promise<void> };
 
     private enqueueRender(): Promise<void> {
         const pending = this.pendingRender;
         if (pending && pending.generation === this.generation) return pending.promise;
+        const highlightRevision = this.shared.highlightRevision;
         const promise = this.shared.enqueue(this);
         this.pendingRender = { generation: this.generation, promise };
         void promise.then(
             () => {
+                this.lastFullSignature = this.fullSignature();
+                this.lastHighlightRevision = highlightRevision;
+                this.lastTransientRevision = this.shared.flushedTransientRevision;
                 // Any successful render clears the retry latch, including one a pick started: otherwise a
                 // later failure begun from `update()` would be denied its single retry.
                 this.renderRetried = false;
@@ -677,6 +731,31 @@ export class GingerView extends Observable implements IView {
 
     private settleRender(promise: Promise<void>): void {
         if (this.pendingRender?.promise === promise) this.pendingRender = undefined;
+    }
+
+    private pendingSelectionRender?: { generation: number; promise: Promise<SelectionRenderResult> };
+
+    private enqueueSelectionRender(): Promise<SelectionRenderResult> {
+        const pending = this.pendingSelectionRender;
+        if (pending && pending.generation === this.generation) return pending.promise;
+        const highlightRevision = this.shared.highlightRevision;
+        const promise = this.shared.enqueueSelection(this);
+        this.pendingSelectionRender = { generation: this.generation, promise };
+        void promise.then(
+            (result) => {
+                if (result === "full") this.lastFullSignature = this.fullSignature();
+                if (result !== "closed") {
+                    this.lastHighlightRevision = highlightRevision;
+                    this.lastTransientRevision = this.shared.flushedTransientRevision;
+                }
+                this.renderRetried = false;
+                if (this.pendingSelectionRender?.promise === promise) this.pendingSelectionRender = undefined;
+            },
+            () => {
+                if (this.pendingSelectionRender?.promise === promise) this.pendingSelectionRender = undefined;
+            },
+        );
+        return promise;
     }
 
     layoutLabels(): void {
@@ -709,7 +788,7 @@ export class GingerView extends Observable implements IView {
         }
     };
 
-    /// Picking only waits one frame and doesn't require a renderer to exist.
+    /// Picking waits only until its CPU geometry is prepared and doesn't require a renderer to exist.
     ///
     /// Ginger's picking is the CPU picker intersecting the same geometry, independent of the GPU renderer; after the
     /// last object is deleted the renderer is released (the engine doesn't accept an empty scene), so if picking still
@@ -718,10 +797,9 @@ export class GingerView extends Observable implements IView {
     private async readyGeneration(): Promise<number> {
         const generation = this.generation;
         // An empty document with only a preview has nothing to pick; don't block snapping and clicks on a frame render.
-        if (this.context.visuals().length === 0) return generation;
-        // Picking is the CPU picker intersecting the same geometry and does not need the GPU at all. A
-        // failed frame (device loss, a rejected rebuild) must not make the viewport unclickable; the
-        // generation check below still discards a stale result.
+        if (this.context.visuals().length === 0 || this.cpuPicker.isReady) return generation;
+        // The first render expands ordinary nodes and hydrates assembly meshes. Once that CPU geometry is
+        // prepared, later picks need no GPU frame; a failed readiness render still must not reject the pick.
         await this.whenReady().catch((error) => Logger.error("Ginger picking readiness wait failed", error));
         return generation;
     }
@@ -730,8 +808,9 @@ export class GingerView extends Observable implements IView {
         return {
             project: (point: XYZ) => this.worldToScreen(point),
             depth: (point: XYZ) => point.sub(this.cameraController.cameraPosition).dot(this.direction()),
-            // While the camera is static, the rectangle query during a rubber-band drag reuses the screen bounding box cache; a viewport size change invalidates it too.
+            // Projections without a frustum fall back to camera-versioned screen bounds.
             version: `${this.cameraVersion}:${this.width}x${this.height}`,
+            frustum: (rect: ScreenRect) => this.cameraController.rectFrustum(rect, this.width, this.height),
             worldPerPixel: (distance: number) => this.worldPerPixel(distance),
         };
     }

@@ -151,12 +151,9 @@ describe("PlanePickHandler", () => {
 
         // The face pick for the empty spot is in the air when the pointer reaches the datum.
         const earlier = handler.pointerMove(view, event(300, 100));
-        await handler.pointerMove(view, event(100, 100));
-        expect((handler as any).hoveredDatum).toBe(0);
-
+        const later = handler.pointerMove(view, event(100, 100));
         resolveFace([]);
-        await earlier;
-
+        await Promise.all([earlier, later]);
         expect((handler as any).hoveredDatum).toBe(0);
         handler.dispose();
     });

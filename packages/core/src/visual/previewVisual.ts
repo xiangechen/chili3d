@@ -41,6 +41,12 @@ export class PreviewVisual {
      * like.
      */
     show(document: IDocument, meshes: ShapeMeshData[], options: PreviewVisualOptions = {}): void {
+        const nextGhost = new Set<INodeVisual>(meshes.length > 0 ? (options.ghost ?? []) : []);
+        const nextStanding = new Set<INode>(meshes.length > 0 ? (options.standsInFor ?? []) : []);
+        const retainedGhost = this.ghosted.filter((owner) => nextGhost.has(owner));
+        const retainedStanding = this.standingInFor.filter((node) => nextStanding.has(node));
+        this.ghosted = this.ghosted.filter((owner) => !nextGhost.has(owner));
+        this.standingInFor = this.standingInFor.filter((node) => !nextStanding.has(node));
         this.hide(document);
         if (meshes.length === 0) return;
 
@@ -48,11 +54,15 @@ export class PreviewVisual {
             meshOpacity: options.opacity ?? 0.5,
             onTop: options.onTop,
         });
+        this.ghosted = retainedGhost;
+        this.standingInFor = retainedStanding;
         for (const node of options.standsInFor ?? []) {
+            if (this.standingInFor.includes(node)) continue;
             document.visual.context.setVisible(node, false);
             this.standingInFor.push(node);
         }
         for (const owner of options.ghost ?? []) {
+            if (this.ghosted.includes(owner)) continue;
             document.visual.highlighter.addState(owner, VisualStates.faceTransparent, ShapeTypes.shape);
             this.ghosted.push(owner);
         }

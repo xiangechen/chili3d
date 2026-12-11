@@ -39,6 +39,7 @@ const VERTEX_MARKER_SIZE = 5;
 
 export class GingerHighlighter implements IHighlighter {
     private readonly stateMap = new Map<VisualNode, VisualStatesEntry>();
+    private revisionValue = 0;
     private applied?: {
         renderer: WebModel;
         selections: GingerSelectionInput[];
@@ -54,6 +55,10 @@ export class GingerHighlighter implements IHighlighter {
         private readonly onAnnotationState: (node: Annotation, state: VisualState) => void = () => {},
     ) {}
 
+    get revision(): number {
+        return this.revisionValue;
+    }
+
     getState(shape: GingerVisualObject, type: ShapeType, index?: number): VisualState | undefined {
         return this.stateMap.get(shape.node)?.states.get(this.key(type, index));
     }
@@ -65,6 +70,7 @@ export class GingerHighlighter implements IHighlighter {
             this.removeVertexMarkers(node);
         }
         this.stateMap.clear();
+        this.revisionValue++;
     }
 
     resetState(shape: GingerVisualObject): void {
@@ -72,6 +78,7 @@ export class GingerHighlighter implements IHighlighter {
         this.stateMap.delete(shape.node);
         this.removeVertexMarkers(shape.node);
         shape.ghostFaces = false;
+        this.revisionValue++;
     }
 
     addState(shape: GingerVisualObject, state: VisualState, type: ShapeType, ...index: number[]): void {
@@ -94,7 +101,7 @@ export class GingerHighlighter implements IHighlighter {
         this.onTransientChanged();
     }
 
-    apply(renderer: WebModel): void {
+    apply(renderer: WebModel): boolean {
         const byNode = this.visuals
             ? new Map(this.visuals().map((visual) => [visual.node, visual]))
             : undefined;
@@ -117,8 +124,7 @@ export class GingerHighlighter implements IHighlighter {
                 const type = Number(typeText) as ShapeType;
                 if (this.isGhostState(type, indexText, state)) continue;
                 const indexes = indexText ? indexText.split(",").map(Number) : [];
-                const selected = (state & (VisualStates.edgeSelected | VisualStates.faceSelected)) !== 0;
-                selections.push(...this.selection(visual, type, indexes, selected));
+                selections.push(...this.selection(visual, type, indexes, state));
             }
         }
         const colors = [
@@ -133,13 +139,14 @@ export class GingerHighlighter implements IHighlighter {
             sameColors &&
             this.sameSelections(this.applied.selections, selections)
         ) {
-            return;
+            return false;
         }
         if (this.applied?.renderer !== renderer || !sameColors) {
             renderer.setHighlightColors(JSON.stringify(colors));
         }
         renderer.setCadSelections(JSON.stringify(selections));
         this.applied = { renderer, selections, colors };
+        return true;
     }
 
     /// Unchanged only if both the instance index and the local face/edge ID are identical; after an entity is rebuilt or the instance mapping changes, they must be re-sent.
@@ -258,6 +265,7 @@ export class GingerHighlighter implements IHighlighter {
             entry.states.set(key, next);
         }
         this.refreshGhost(entry);
+        this.revisionValue++;
     }
 
     private refreshGhost(entry: VisualStatesEntry): void {
@@ -280,18 +288,26 @@ export class GingerHighlighter implements IHighlighter {
         visual: GingerVisualObject,
         type: ShapeType,
         indexes: number[],
-        selected: boolean,
+        visualState: VisualState,
     ): GingerSelectionInput[] {
+        const selected = (visualState & (VisualStates.edgeSelected | VisualStates.faceSelected)) !== 0;
         const state = selected ? ("selected" as const) : ("highlight" as const);
         // The Overlay has no vertex selection; naming one here used to tint every surface instance of
         // the body. Vertex feedback is the transient marker in `syncVertexMarkers`.
         if (ShapeTypeUtils.hasVertex(type)) return [];
         if (indexes.length === 0 || ShapeTypeUtils.isWhole(type)) {
+            const faces =
+                (visualState &
+                    (VisualStates.faceTransparent |
+                        VisualStates.faceHighlight |
+                        VisualStates.faceSelected)) !==
+                0;
+            const edges = (visualState & (VisualStates.edgeHighlight | VisualStates.edgeSelected)) !== 0;
             return visual.entities.flatMap((entity) =>
-                [...entity.surfaceInstanceIndexes, ...entity.lineInstanceIndexes].map((instanceIndex) => ({
-                    instanceIndex,
-                    state,
-                })),
+                [
+                    ...(faces ? entity.surfaceInstanceIndexes : []),
+                    ...(edges ? entity.lineInstanceIndexes : []),
+                ].map((instanceIndex) => ({ instanceIndex, state })),
             );
         }
         const preferFace =

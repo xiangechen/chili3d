@@ -1,0 +1,13 @@
+{
+    "//": "Theme/display settings are baked into the saved display base, so changing defaultEdgeColor must force a full frame instead of an Overlay-only redraw. Verifies the full-frame counter and the actual setEdgeColor payload. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const transaction = new core.Transaction(document, 'theme edge color'); transaction.start(); const shape = document.application.shapeProvider.factory.box(core.Plane.XY, 40, 30, 20); const node = new core.EditableShapeNode({ document, name: 'theme edge box', shape }); document.modelManager.addNode(node); transaction.commit(); const view = globalThis.activeView; view.cameraController.fitContent({ duration: 0 }); view.update(); await view.whenReady(); const renderer = view.renderer; const before = JSON.parse(renderer.statsJson()); const original = core.VisualConfig.defaultEdgeColor; const colors = []; const setEdgeColor = renderer.setEdgeColor.bind(renderer); renderer.setEdgeColor = (r, g, b) => { colors.push([r, g, b]); return setEdgeColor(r, g, b); }; try { core.VisualConfig.defaultEdgeColor = 0xff0000; view.update(); await new Promise((resolve) => requestAnimationFrame(() => resolve())); await (view.pendingSelectionRender?.promise ?? view.pendingRender?.promise); const after = JSON.parse(renderer.statsJson()); if (after.displayFrames <= before.displayFrames) throw new Error('theme change reused the old display base: ' + JSON.stringify({ before: before.displayFrames, after: after.displayFrames })); const latest = colors.at(-1); if (!latest || latest[0] !== 1 || latest[1] !== 0 || latest[2] !== 0) throw new Error('the new edge color was not applied: ' + JSON.stringify(colors)); return { before: before.displayFrames, after: after.displayFrames, latest }; } finally { core.VisualConfig.defaultEdgeColor = original; renderer.setEdgeColor = setEdgeColor; view.update(); await view.whenReady(); } })()"
+        }
+    ]
+}

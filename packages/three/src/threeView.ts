@@ -468,21 +468,20 @@ export class ThreeView extends Observable implements IView {
     }
 
     async toImage(options?: ToImageOptions): Promise<string> {
+        await this.whenReady();
         const { width, height } = options ?? {};
-        if (width === undefined || height === undefined) {
-            this.syncCameraDependentState();
-            return this.capture(options);
-        }
+        if (width === undefined || height === undefined) return this.capture(options);
 
         // A fixed output size is what makes two captures comparable: the viewport's size and
         // device pixel ratio belong to the window, not to the model. Everything changed here is
         // restored before returning, so the user's viewport is untouched.
         const restore = this.beginImageCapture(width, height);
         try {
-            this.syncCameraDependentState();
+            await this.whenReady();
             return this.capture(options);
         } finally {
             restore();
+            await this.whenReady();
         }
     }
 
@@ -560,12 +559,19 @@ export class ThreeView extends Observable implements IView {
         }
 
         if (!this._needsUpdate) return;
+        this.renderFrame();
+    }
 
+    whenReady(): Promise<void> {
+        if (!this._isClosed && !this._isDisposed && this._needsUpdate) this.renderFrame();
+        return Promise.resolve();
+    }
+
+    private renderFrame(): void {
         this.syncCameraDependentState();
         this.renderScene();
         this._cssRenderer.render(this._scene, this.camera);
         this._gizmo?.update();
-
         this._needsUpdate = false;
     }
 

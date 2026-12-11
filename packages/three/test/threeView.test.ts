@@ -532,6 +532,18 @@ describe("ThreeView — update", () => {
         view.update();
         expect((view as any)._needsUpdate).toBe(true);
     });
+
+    test("whenReady flushes a pending frame once", async () => {
+        const { view } = createTestView();
+        const renderScene = rs.spyOn(view as any, "renderScene");
+        view.update();
+
+        await view.whenReady();
+        await view.whenReady();
+
+        expect(renderScene).toHaveBeenCalledTimes(1);
+        expect((view as any)._needsUpdate).toBe(false);
+    });
 });
 
 // ============================================================================
