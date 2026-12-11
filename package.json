@@ -44,7 +44,7 @@
         "@rstest/core": "^0.12.6",
         "@rstest/coverage-istanbul": "^0.12.6",
         "clang-format": "^1.8.0",
-        "happy-dom": "^20.9.0",
+        "happy-dom": "^21.0.4",
         "lint-staged": "^17.6.1",
         "simple-git-hooks": "2.14.0",
         "ts-checker-rspack-plugin": "^1.8.0",
@@ -54,5 +54,11 @@
     "dependencies": {
         "@types/jszip": "^3.4.1",
         "jszip": "^3.10.2"
+    },
+    "overrides": {
+        "ws": "^8.23.0",
+        "@rstest/core": {
+            "happy-dom": "$happy-dom"
+        }
     }
 }
