@@ -85,7 +85,7 @@ export class AssemblyWorkerClient {
         return this.poolSize;
     }
 
-    async mesh(part: AssemblyPart): Promise<AssemblyMeshPayload> {
+    async mesh(part: Pick<AssemblyPart, "id" | "revision" | "brep">): Promise<AssemblyMeshPayload> {
         if (this.disposed) throw new Error("Assembly Worker is closed");
         const requestId = this.nextRequestId++;
         const slot = this.selectSlot();
@@ -245,7 +245,7 @@ export class AssemblyMeshLoader implements IAssemblyMeshLoader {
 
 /// An option takes effect only when it is a positive integer; a larger value is clamped to the pool
 /// cap, and anything else falls back to the engine default (not the integer part of a fraction).
-function workerSizeOption(value: number | undefined): number | undefined {
+export function workerSizeOption(value: number | undefined): number | undefined {
     if (value === undefined || !Number.isInteger(value) || value <= 0) return undefined;
     return Math.min(MAX_WORKER_POOL, value);
 }

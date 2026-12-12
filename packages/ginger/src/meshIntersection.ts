@@ -118,22 +118,47 @@ export class EntityMeshIntersector {
     }
 
     private triangleHit(ray: Ray, positions: Float32Array, ia: number, ib: number, ic: number) {
-        const a = pointAt(positions, ia);
-        const edge1 = pointAt(positions, ib).sub(a);
-        const edge2 = pointAt(positions, ic).sub(a);
-        const p = ray.direction.cross(edge2);
-        const determinant = edge1.dot(p);
+        const ai = ia * 3;
+        const bi = ib * 3;
+        const ci = ic * 3;
+        const ax = positions[ai];
+        const ay = positions[ai + 1];
+        const az = positions[ai + 2];
+        const e1x = positions[bi] - ax;
+        const e1y = positions[bi + 1] - ay;
+        const e1z = positions[bi + 2] - az;
+        const e2x = positions[ci] - ax;
+        const e2y = positions[ci + 1] - ay;
+        const e2z = positions[ci + 2] - az;
+        const dx = ray.direction.x;
+        const dy = ray.direction.y;
+        const dz = ray.direction.z;
+        const px = dy * e2z - dz * e2y;
+        const py = dz * e2x - dx * e2z;
+        const pz = dx * e2y - dy * e2x;
+        const determinant = e1x * px + e1y * py + e1z * pz;
         if (Math.abs(determinant) < 1e-10) return undefined;
         const inverse = 1 / determinant;
-        const fromA = ray.point.sub(a);
-        const u = fromA.dot(p) * inverse;
+        const tx = ray.point.x - ax;
+        const ty = ray.point.y - ay;
+        const tz = ray.point.z - az;
+        const u = (tx * px + ty * py + tz * pz) * inverse;
         if (u < -1e-8 || u > 1 + 1e-8) return undefined;
-        const q = fromA.cross(edge1);
-        const v = ray.direction.dot(q) * inverse;
+        const qx = ty * e1z - tz * e1y;
+        const qy = tz * e1x - tx * e1z;
+        const qz = tx * e1y - ty * e1x;
+        const v = (dx * qx + dy * qy + dz * qz) * inverse;
         if (v < -1e-8 || u + v > 1 + 1e-8) return undefined;
-        const distance = edge2.dot(q) * inverse;
+        const distance = (e2x * qx + e2y * qy + e2z * qz) * inverse;
         if (distance <= 1e-6) return undefined;
-        return { point: ray.point.add(ray.direction.multiply(distance)), distance };
+        return {
+            point: new XYZ({
+                x: ray.point.x + dx * distance,
+                y: ray.point.y + dy * distance,
+                z: ray.point.z + dz * distance,
+            }),
+            distance,
+        };
     }
 
     private edgeHits(
@@ -277,13 +302,17 @@ function rangeIndexAt(ranges: ShapeMeshRange[], start: number, count: number): n
 }
 
 function raySegment(ray: Ray, start: XYZ, end: XYZ): { point: XYZ; distance: number } | undefined {
-    const segment = end.sub(start);
-    const fromStart = ray.point.sub(start);
-    const b = ray.direction.dot(segment);
-    const c = segment.dot(segment);
+    const sx = end.x - start.x;
+    const sy = end.y - start.y;
+    const sz = end.z - start.z;
+    const rx = ray.point.x - start.x;
+    const ry = ray.point.y - start.y;
+    const rz = ray.point.z - start.z;
+    const b = ray.direction.x * sx + ray.direction.y * sy + ray.direction.z * sz;
+    const c = sx * sx + sy * sy + sz * sz;
     if (c < 1e-20) return undefined;
-    const d = ray.direction.dot(fromStart);
-    const e = segment.dot(fromStart);
+    const d = ray.direction.x * rx + ray.direction.y * ry + ray.direction.z * rz;
+    const e = sx * rx + sy * ry + sz * rz;
     const denominator = c - b * b;
     let segmentRatio = Math.abs(denominator) < 1e-12 ? 0 : (e - b * d) / denominator;
     segmentRatio = Math.max(0, Math.min(1, segmentRatio));
@@ -292,6 +321,12 @@ function raySegment(ray: Ray, start: XYZ, end: XYZ): { point: XYZ; distance: num
         distance = 0;
         segmentRatio = Math.max(0, Math.min(1, e / c));
     }
-    const onSegment = start.add(segment.multiply(segmentRatio));
-    return { point: onSegment, distance };
+    return {
+        point: new XYZ({
+            x: start.x + sx * segmentRatio,
+            y: start.y + sy * segmentRatio,
+            z: start.z + sz * segmentRatio,
+        }),
+        distance,
+    };
 }

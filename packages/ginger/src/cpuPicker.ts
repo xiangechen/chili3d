@@ -23,6 +23,8 @@ export interface CpuPickProjection extends MeshProjection {
     worldPerPixel(distance: number): number;
 }
 
+const MAX_CACHED_INTERSECTORS = 512;
+
 export interface CpuPickFilters {
     shapeFilter?: IShapeFilter;
     nodeFilter?: INodeFilter;
@@ -31,10 +33,12 @@ export interface CpuPickFilters {
     includeFaces?: boolean;
     clipPlanes?: readonly Plane[];
     candidateEntityIds?: ReadonlySet<string>;
+    candidateEntities?: readonly GingerVisualEntity[];
 }
 
 export class GingerCpuPicker {
     private readonly bvh = new EntityBvh();
+    private readonly intersectors = new Map<GingerVisualEntity, EntityMeshIntersector>();
     private preparedRevision = -1;
 
     constructor(
@@ -55,9 +59,19 @@ export class GingerCpuPicker {
         this.preparedRevision = this.revision();
     }
 
+    rayCandidates(
+        ray: Ray,
+        snapDistance: number,
+        worldPerPixel: (distance: number) => number,
+    ): readonly GingerVisualEntity[] {
+        this.syncBvh();
+        return this.bvh.ray(ray, snapDistance, worldPerPixel);
+    }
+
     private syncBvh(): void {
         const revision = this.revision();
         if (this.bvh.isCurrent(revision)) return;
+        this.intersectors.clear();
         this.bvh.sync(this.visuals(), revision);
     }
 
@@ -83,7 +97,11 @@ export class GingerCpuPicker {
         nodeFilter?: INodeFilter,
         filters: CpuPickFilters = {},
     ): GingerVisualObject[] {
-        const hits = this.hits(ray, mx, my, ShapeTypes.shape, projection, { ...filters, nodeFilter });
+        const hits = nearestEntityHits(
+            this.hits(ray, mx, my, ShapeTypes.shape, projection, { ...filters, nodeFilter }),
+        );
+        // A component/assembly visual owns one entity per member, so the nearest hit per entity can still
+        // repeat an owner; callers expect each visual once, nearest first.
         const visuals = unique(hits.map((hit) => hit.entity.owner));
         const annotation = this.annotationVisual(ray, mx, my, projection, nodeFilter, hits[0]?.distance);
         return annotation ? [annotation, ...visuals] : visuals;
@@ -115,7 +133,9 @@ export class GingerCpuPicker {
         projection: CpuPickProjection,
         filters: CpuPickFilters,
     ): VisualShapeData[] {
-        return this.map(this.hits(ray, mx, my, shapeType, projection, filters), shapeType, filters);
+        const whole = ShapeTypeUtils.isWhole(shapeType) && shapeType !== ShapeTypes.vertex;
+        const hits = this.hits(ray, mx, my, shapeType, projection, filters);
+        return this.map(whole ? nearestEntityHits(hits) : hits, shapeType, filters);
     }
 
     private hits(
@@ -128,9 +148,10 @@ export class GingerCpuPicker {
     ): MeshIntersection[] {
         this.syncBvh();
         const snapDistance = Config.instance.SnapDistance;
-        const entities = this.bvh.ray(ray, snapDistance, projection.worldPerPixel);
+        const entities =
+            filters.candidateEntities ?? this.bvh.ray(ray, snapDistance, projection.worldPerPixel);
         return this.intersections(entities, filters, (entity) =>
-            new EntityMeshIntersector(entity).ray(
+            this.intersector(entity).ray(
                 ray,
                 shapeType,
                 mx,
@@ -151,6 +172,8 @@ export class GingerCpuPicker {
     ): VisualShapeData[] {
         this.syncBvh();
         const entities = this.bvh.rect(rect, projection);
+        // A rectangle visits each entity once, so caching its world positions here would only keep a
+        // copy of the whole scene around until the next revision change.
         const hits = this.intersections(entities, filters, (entity) =>
             new EntityMeshIntersector(entity).rect(
                 shapeType,
@@ -179,15 +202,30 @@ export class GingerCpuPicker {
     }
 
     private intersections(
-        entities: GingerVisualEntity[],
+        entities: readonly GingerVisualEntity[],
         filters: CpuPickFilters,
         intersect: (entity: GingerVisualEntity) => MeshIntersection[],
     ): MeshIntersection[] {
-        return entities
-            .filter((entity) => this.eligible(entity, filters))
-            .flatMap((entity) => intersect(entity))
-            .filter((hit) => !clipped(hit.point, filters.clipPlanes))
-            .sort(compareHits);
+        const hits: MeshIntersection[] = [];
+        for (const entity of entities) {
+            if (!this.eligible(entity, filters)) continue;
+            for (const hit of intersect(entity)) {
+                if (!clipped(hit.point, filters.clipPlanes)) hits.push(hit);
+            }
+        }
+        return hits.sort(compareHits);
+    }
+
+    private intersector(entity: GingerVisualEntity): EntityMeshIntersector {
+        let intersector = this.intersectors.get(entity);
+        if (!intersector) {
+            // Hovering across a large scene would otherwise retain a world-position copy per entity
+            // until the next revision change; drop the oldest batch instead of growing without bound.
+            if (this.intersectors.size >= MAX_CACHED_INTERSECTORS) this.intersectors.clear();
+            intersector = new EntityMeshIntersector(entity);
+            this.intersectors.set(entity, intersector);
+        }
+        return intersector;
     }
 
     private eligible(entity: GingerVisualEntity, filters: CpuPickFilters): boolean {
@@ -227,6 +265,15 @@ function compareHits(a: MeshIntersection, b: MeshIntersection): number {
         return difference;
     const priority = { vertex: 0, edge: 1, face: 2 };
     return priority[a.kind] - priority[b.kind];
+}
+
+function nearestEntityHits(hits: MeshIntersection[]): MeshIntersection[] {
+    const nearest = new Map<GingerVisualEntity, MeshIntersection>();
+    for (const hit of hits) {
+        const previous = nearest.get(hit.entity);
+        if (!previous || compareHits(hit, previous) < 0) nearest.set(hit.entity, hit);
+    }
+    return [...nearest.values()].sort(compareHits);
 }
 
 function unique<T>(items: T[]): T[] {

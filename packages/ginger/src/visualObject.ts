@@ -30,8 +30,13 @@ export interface GingerEntityMetadata {
     entityId: string;
     geometryKey: string;
     lineGeometryKey?: string;
-    faceRanges: Map<string, number[]>;
-    edgeRanges: Map<string, number[]>;
+    /// The engine ID of each face range, in range order (empty when the range has no triangle), and of
+    /// each edge range the same way. The two arrays are the pick mapping: an ID names one sub-shape,
+    /// and its position among the distinct IDs is the engine's local face/edge ID. They replace the
+    /// former `Map<engine ID, range indexes>` — a document holds one per face and edge (900k for 50k
+    /// bodies), where a map costs a key, an array and a table slot for every one of them.
+    faceSources: readonly string[];
+    edgeSources: readonly string[];
     faceRangeOffset: number;
     edgeRangeOffset: number;
     vertexRangeOffset?: number;

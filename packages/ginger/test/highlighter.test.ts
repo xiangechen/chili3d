@@ -165,6 +165,73 @@ describe("GingerHighlighter.apply", () => {
 
         expect(JSON.parse(renderer.setCadSelections.mock.calls[0][0])).toEqual(expected);
     });
+
+    test("enumerates once per revision and republishes only when the selection changes", () => {
+        const body = visual({ name: "body" } as unknown as VisualNode, [0], [1]);
+        let reads = 0;
+        const highlighter = new GingerHighlighter(
+            undefined,
+            () => {},
+            () => {
+                reads++;
+                return [body];
+            },
+        );
+        const renderer = rendererMock();
+        highlighter.addState(body, VisualStates.edgeSelected, ShapeTypes.shape);
+        expect(highlighter.apply(renderer, 1, 1)).toBe(true);
+        expect(reads).toBe(1);
+
+        expect(highlighter.apply(renderer, 1, 1)).toBe(false);
+        expect(reads).toBe(1);
+
+        // The scene moved on but the selection did not: one rebuild, then the cache covers the new revision.
+        expect(highlighter.apply(renderer, 2, 2)).toBe(false);
+        expect(reads).toBe(2);
+        expect(highlighter.apply(renderer, 2, 2)).toBe(false);
+        expect(reads).toBe(2);
+
+        // A rebuild remaps the instance slots under the same selection state.
+        body.entities[0].lineInstanceIndexes = [8];
+        expect(highlighter.apply(renderer, 3, 3)).toBe(true);
+        expect(reads).toBe(3);
+    });
+
+    test("re-sends the selection after a device-recovery invalidation", () => {
+        const body = visual({ name: "body" } as unknown as VisualNode, [0], [1]);
+        const highlighter = new GingerHighlighter(
+            undefined,
+            () => {},
+            () => [body],
+        );
+        const renderer = rendererMock();
+        highlighter.addState(body, VisualStates.edgeSelected, ShapeTypes.shape);
+        expect(highlighter.apply(renderer, 1, 1)).toBe(true);
+        expect(highlighter.apply(renderer, 1, 1)).toBe(false);
+
+        highlighter.invalidateApplied();
+        expect(highlighter.apply(renderer, 1, 1)).toBe(true);
+        expect(renderer.setCadSelections).toHaveBeenCalledTimes(2);
+        expect(renderer.setHighlightColors).toHaveBeenCalledTimes(2);
+    });
+
+    test("does not enumerate the scene when there is no selection state", () => {
+        let reads = 0;
+        const highlighter = new GingerHighlighter(
+            undefined,
+            () => {},
+            () => {
+                reads++;
+                return [];
+            },
+        );
+        const renderer = rendererMock();
+
+        expect(highlighter.apply(renderer)).toBe(true);
+        expect(highlighter.apply(renderer)).toBe(false);
+        expect(reads).toBe(0);
+        expect(renderer.setCadSelections).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe("GingerHighlighter vertex states", () => {
@@ -226,6 +293,51 @@ describe("GingerHighlighter vertex states", () => {
         highlighter.removeState(visual, VisualStates.edgeHighlight, ShapeTypes.vertex, 1);
         highlighter.apply(renderer);
         expect(removed).toEqual([displayed[0].id]);
+    });
+
+    test("moves a vertex marker when only the geometry revision changes", () => {
+        let transform = Matrix4.identity();
+        const visual = {
+            node: { name: "moved body" },
+            entities: [
+                {
+                    mesh: {
+                        faces: undefined,
+                        edges: undefined,
+                        vertexs: {
+                            position: new Float32Array([1, 2, 3]),
+                            range: [{ start: 0, count: 1 }],
+                            size: 3,
+                        },
+                    },
+                    worldTransform: () => transform,
+                    surfaceInstanceIndexes: [],
+                    lineInstanceIndexes: [],
+                },
+            ],
+            ghostFaces: false,
+        } as unknown as GingerVisualObject;
+        const { transient, displayed, removed } = transientMock();
+        const highlighter = new GingerHighlighter(
+            transient,
+            () => {},
+            () => [visual],
+        );
+        const renderer = rendererMock();
+
+        highlighter.addState(visual, VisualStates.edgeHighlight, ShapeTypes.vertex, 0);
+        highlighter.apply(renderer, 1, 1);
+        expect(Array.from(displayed[0].datas[0].position)).toEqual([1, 2, 3]);
+        // Nothing moved: the marker stays.
+        expect(highlighter.apply(renderer, 1, 1)).toBe(false);
+        expect(displayed).toHaveLength(1);
+
+        // A pure transform bumps only the geometry revision; the marker must follow it. The transient
+        // layer is flushed by the caller, so apply itself reports no selection republish.
+        transform = Matrix4.fromTranslation(10, 0, 0);
+        expect(highlighter.apply(renderer, 1, 2)).toBe(false);
+        expect(removed).toEqual([displayed[0].id]);
+        expect(Array.from(displayed[1].datas[0].position)).toEqual([11, 2, 3]);
     });
 
     test("resolves a global vertex range index to the entity that owns it", () => {

@@ -42,6 +42,22 @@ import { sectionPlaneTuples } from "./sectionEdges";
 import type { GingerSharedContext, SelectionRenderResult } from "./sharedContext";
 import style from "./view.module.css";
 import type { GingerVisualContext } from "./visualContext";
+import type { GingerVisualEntity } from "./visualObject";
+
+// GPU candidates need an ID patch and a record readback. Small scenes keep the existing cache path;
+// in large scenes a bounded CPU ray is cheaper than those two synchronous round trips. The size is
+// `GingerVisualContext.shapeCount`, i.e. node count: an assembly asks for GPU candidates, whose
+// instance-based query already handles one node with many members.
+const GPU_CANDIDATE_SCENE_SIZE = 1024;
+const GPU_CANDIDATE_RAY_SIZE = 4096;
+
+interface PointPickCandidates {
+    entityIds?: ReadonlySet<string>;
+    entities?: readonly GingerVisualEntity[];
+    /// Pick revision the CPU entity list was read at: the entity objects themselves are not filtered
+    /// again by the picker, so a list from a superseded revision (a removed node's entity) is dropped.
+    revision?: number;
+}
 
 export class GingerView extends Observable implements IView {
     readonly cameraController: GingerCameraController;
@@ -95,6 +111,9 @@ export class GingerView extends Observable implements IView {
                 // Triggered by scene lookAt, the app layer's fitContent, and user orbiting alike.
                 this.cameraVersion++;
                 this.syncCamera();
+                // Motion frames are drawn at 1× samples; the shared context restores 4× once the
+                // pose has been still for a moment, which also redraws the settled image.
+                this.shared.noteCameraMotion();
             },
             (options) => this.fitBounds(options),
             this.cameraProbe(),
@@ -563,36 +582,51 @@ export class GingerView extends Observable implements IView {
         };
     }
 
-    private async candidateEntityIds(
+    private async pointCandidates(
         x: number,
         y: number,
         includeHiddenVisuals?: boolean,
         shapeType?: ShapeType,
-    ): Promise<ReadonlySet<string> | undefined> {
+    ): Promise<PointPickCandidates> {
         if (
             includeHiddenVisuals ||
             !this.renderer ||
             this.viewId === undefined ||
             (shapeType !== undefined &&
-                (!ShapeTypeUtils.isWhole(shapeType) || ShapeTypeUtils.hasVertex(shapeType))) ||
-            !this.context.supportsGpuPickCandidates()
+                (!ShapeTypeUtils.isWhole(shapeType) || ShapeTypeUtils.hasVertex(shapeType)))
         ) {
-            return undefined;
+            return {};
         }
+        if (this.context.shapeCount > GPU_CANDIDATE_SCENE_SIZE) {
+            // The CPU ray is the same broad phase the picker runs anyway, so it does not need the
+            // GPU-candidate preconditions: an on-top or isolated visual (which the GPU query cannot
+            // filter correctly) still gets a bounded candidate list here.
+            const revision = this.context.pickRevision;
+            const entities = this.cpuPicker.rayCandidates(
+                this.rayAt(x, y),
+                Config.instance.SnapDistance,
+                (distance) => this.worldPerPixel(distance),
+            );
+            if (entities.length <= GPU_CANDIDATE_RAY_SIZE) return { entities, revision };
+        }
+        return this.context.supportsGpuPickCandidates() ? this.gpuCandidates(x, y) : {};
+    }
+
+    private async gpuCandidates(x: number, y: number): Promise<PointPickCandidates> {
         const canvas = this.canvas;
-        if (!canvas) return undefined;
+        if (!canvas) return {};
         const scaleX = canvas.width / Math.max(this.width, 1);
         const scaleY = canvas.height / Math.max(this.height, 1);
         const px = Math.floor(x * scaleX);
         const py = Math.floor(y * scaleY);
-        if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) return undefined;
+        if (px < 0 || py < 0 || px >= canvas.width || py >= canvas.height) return {};
         const radius = Math.ceil(Config.instance.SnapDistance * Math.max(scaleX, scaleY));
         try {
-            const candidates = await this.shared.pickCandidates(this, px, py, radius);
-            return candidates?.size ? candidates : undefined;
+            const entityIds = await this.shared.pickCandidates(this, px, py, radius);
+            return entityIds?.size ? { entityIds } : {};
         } catch (error) {
             Logger.debug("Ginger pick candidate query failed; falling back to CPU picking", error);
-            return undefined;
+            return {};
         }
     }
 
@@ -647,11 +681,17 @@ export class GingerView extends Observable implements IView {
     ): Promise<VisualShapeData[]> {
         const generation = await this.readyGeneration();
         if (generation !== this.generation) return [];
-        const candidateEntityIds =
+        const candidates: PointPickCandidates =
             shapeFilter || nodeFilter
-                ? undefined
-                : await this.candidateEntityIds(x, y, includeHiddenVisuals, shapeType);
+                ? {}
+                : await this.pointCandidates(x, y, includeHiddenVisuals, shapeType);
         if (generation !== this.generation) return [];
+        // An entity list read before a pick-revision bump may name a removed node's entity; the picker
+        // trusts the list instead of filtering it again.
+        const entities =
+            candidates.revision !== undefined && candidates.revision !== this.context.pickRevision
+                ? undefined
+                : candidates.entities;
         return this.cpuPicker.pick(this.rayAt(x, y), x, y, shapeType, this.pickProjection(), {
             shapeFilter,
             nodeFilter,
@@ -660,7 +700,8 @@ export class GingerView extends Observable implements IView {
             includeLines: this.mode !== "solid",
             includeFaces: this.mode !== "wireframe",
             clipPlanes: this.sectionPlanes,
-            candidateEntityIds,
+            candidateEntityIds: candidates.entityIds,
+            candidateEntities: entities,
         });
     }
 
@@ -749,24 +790,38 @@ export class GingerView extends Observable implements IView {
     /// generation share one task; `update()` increments generation, so a later change naturally schedules a new frame.
     private pendingRender?: { generation: number; promise: Promise<void> };
 
+    /// Generation of the newest queued full render. A queued frame older than this has been
+    /// superseded — during a camera gesture that happens to every frame but the last — and the
+    /// shared context drops it instead of drawing a camera the user has already moved past.
+    private lastEnqueuedRender = -1;
+
     private enqueueRender(): Promise<void> {
         const pending = this.pendingRender;
         if (pending && pending.generation === this.generation) return pending.promise;
         const highlightRevision = this.shared.highlightRevision;
-        const promise = this.shared.enqueue(this);
-        this.pendingRender = { generation: this.generation, promise };
-        void promise.then(
-            () => {
-                this.lastFullSignature = this.fullSignature();
-                this.lastHighlightRevision = highlightRevision;
-                this.lastTransientRevision = this.shared.flushedTransientRevision;
+        const generation = this.generation;
+        this.lastEnqueuedRender = generation;
+        const task = this.shared.enqueue(this, () => generation === this.lastEnqueuedRender);
+        const promise: Promise<void> = task.then(
+            (drawn) => {
+                // A dropped frame drew nothing; the newer frame owns the caches it would have set.
+                if (drawn) {
+                    this.lastFullSignature = this.fullSignature();
+                    this.lastHighlightRevision = highlightRevision;
+                    this.lastTransientRevision = this.shared.flushedTransientRevision;
+                }
                 // Any successful render clears the retry latch, including one a pick started: otherwise a
                 // later failure begun from `update()` would be denied its single retry.
                 this.renderRetried = false;
                 this.settleRender(promise);
             },
-            () => this.settleRender(promise),
+            (error) => {
+                // The frame loop owns the single retry, so a failed frame must stay rejected here.
+                this.settleRender(promise);
+                throw error;
+            },
         );
+        this.pendingRender = { generation, promise };
         return promise;
     }
 

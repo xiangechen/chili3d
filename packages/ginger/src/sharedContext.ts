@@ -35,9 +35,18 @@ function displayModeEnabled(): boolean {
     return true;
 }
 
-function msaaSamples(): number {
-    return 4;
-}
+/// How long the camera must be still before the settled full-quality frame is drawn.
+const MOTION_IDLE_MS = 160;
+/// Render-target scale while the camera moves. It only shrinks the fragment work (the present
+/// pass upscales), so camera pixels, line widths and picking coordinates stay in surface space.
+/// Measured on 50k boxes at 919×738: 15% at mid range, ~8% close up; the far pose is edge-quad
+/// bound rather than fill bound and gains nothing. The settled frame always returns to 1×.
+const MOTION_RENDER_SCALE = 0.6;
+/// Instances whose projected bounding sphere is under this many screen pixels no longer emit edge
+/// records. Faces still draw and stay pickable, so this only removes the minimum-footprint edge
+/// quads that overlap every pixel once the scene is far away. Measured on 50k boxes at 16000: the
+/// far pose drops 13.3 → 8.6 ms (919×738) with edge records halved.
+const EDGE_CULL_PIXELS = 1;
 
 /// Three's edge material uses `VisualConfig.defaultEdgeColor` (which switches with the theme); the shader output is in
 /// display space, so pass the sRGB components directly without linearizing.
@@ -65,6 +74,13 @@ export class GingerSharedContext {
     /// Sent signature for display shading and edge color; re-applied after the theme changes.
     private displayRenderer?: WebModel;
     private displaySignature = "";
+    /// True from the first camera pose change until MOTION_IDLE_MS after the last one. Only the
+    /// display quality (render scale) follows it; every other setting stays on the static path.
+    private cameraMoving = false;
+    private motionTimer: ReturnType<typeof setTimeout> | undefined;
+    /// Render scale the last drawn frame actually used. The settle redraw is only scheduled when
+    /// that frame was not already full quality.
+    private lastRenderScale = 1;
 
     constructor(
         private readonly context: GingerVisualContext,
@@ -95,11 +111,59 @@ export class GingerSharedContext {
 
     private currentDisplaySettingsSignature(): string {
         const [red, green, blue] = edgeColorDisplay();
-        return `${displayModeEnabled()}|${msaaSamples()}|${red},${green},${blue}`;
+        return `${displayModeEnabled()}|${this.displayMsaaSamples()}|${this.displayRenderScale()}|${red},${green},${blue}`;
     }
 
-    enqueue(view: GingerView): Promise<void> {
-        return this.exclusive(() => this.render(view));
+    /// Display-pass sample count, fixed at 1× by decision: on 50k boxes (100k instances, 600k
+    /// feature edges) a far pose measured ~495 ms per frame at 4× against ~44 ms at 1×, because
+    /// every edge is a screen-space quad with a minimum pixel footprint and 4× samples multiply
+    /// the fragments those quads pile onto the same pixels. Edges keep their analytic coverage
+    /// anti-aliasing at 1×. Motion quality comes from the render scale instead of the sample count.
+    private displayMsaaSamples(): number {
+        return 1;
+    }
+
+    /// Render-target scale for the display pass. Moving frames trade resolution for fill rate;
+    /// the still image is always drawn at 1×. Camera pixels, line widths and picking coordinates
+    /// stay in surface space, so only the fragment cost shrinks.
+    private displayRenderScale(): number {
+        return this.cameraMoving ? MOTION_RENDER_SCALE : 1;
+    }
+
+    /// Called for every camera pose change (orbit/pan/zoom, and each frame of a timed flight).
+    /// The redraw itself is already scheduled by the caller; this only flips the display quality
+    /// and arms the settle timer.
+    noteCameraMotion(): void {
+        if (this.renderer === undefined) return;
+        this.cameraMoving = true;
+        if (this.motionTimer !== undefined) clearTimeout(this.motionTimer);
+        this.motionTimer = setTimeout(() => this.settleCameraMotion(), MOTION_IDLE_MS);
+    }
+
+    /// The last camera frame may have been drawn at a lower scale or sample count. Draw one more
+    /// for the still image — but only when that actually changes quality, otherwise a redraw would
+    /// just add another slow frame after every gesture.
+    private settleCameraMotion(): void {
+        this.motionTimer = undefined;
+        if (!this.cameraMoving) return;
+        this.cameraMoving = false;
+        if (this.displayMsaaSamples() === 1 && this.lastRenderScale === 1) return;
+        for (const view of this.views) view.update();
+    }
+
+    /// Queues one full redraw of `view`; resolves whether it drew.
+    ///
+    /// `isCurrent` is evaluated when the task reaches the front of the queue, not when it is
+    /// queued: a camera gesture queues a frame per wheel notch, and draws are serialized, so
+    /// without it every stale frame would be drawn ahead of the one the user is looking at. A
+    /// frame superseded while waiting drops itself and returns false; the newer frame carries the
+    /// same accumulated scene state, so nothing is lost.
+    enqueue(view: GingerView, isCurrent?: () => boolean): Promise<boolean> {
+        return this.exclusive(async () => {
+            if (isCurrent !== undefined && !isCurrent()) return false;
+            await this.render(view);
+            return true;
+        });
     }
 
     enqueueSelection(view: GingerView): Promise<SelectionRenderResult> {
@@ -146,6 +210,7 @@ export class GingerSharedContext {
             // Device recovery creates a new renderer, so the transparent background, line width, and display shading must be re-sent.
             renderer.setBackgroundTransparent(true);
             renderer.setEdgeWidth(edgeWidthPx(view.pixelRatio()));
+            this.highlighter.invalidateApplied();
             this.displayRenderer = undefined;
             this.applyDisplaySettings();
             // After device recovery, force a re-send of each view's section planes, rather than relying on the engine's internal recovery.
@@ -186,11 +251,13 @@ export class GingerSharedContext {
         if (!renderer) return;
         const [red, green, blue] = edgeColorDisplay();
         const useDisplayMode = displayModeEnabled();
-        const samples = msaaSamples();
+        const samples = this.displayMsaaSamples();
         const signature = this.currentDisplaySettingsSignature();
         if (this.displayRenderer === renderer && this.displaySignature === signature) return;
         renderer.setDisplayMode(useDisplayMode);
         renderer.setMsaa(samples);
+        renderer.setEdgeCullPixels(EDGE_CULL_PIXELS);
+        renderer.setRenderScale(this.displayRenderScale());
         renderer.setEdgeColor(red, green, blue);
         this.displayRenderer = renderer;
         this.displaySignature = signature;
@@ -212,6 +279,10 @@ export class GingerSharedContext {
         }
         view.assignRenderer(undefined, undefined);
         if (this.views.size === 0) {
+            // A pending settle must not wake a document it no longer has a renderer for.
+            if (this.motionTimer !== undefined) clearTimeout(this.motionTimer);
+            this.motionTimer = undefined;
+            this.cameraMoving = false;
             // Wait for the in-progress render to finish before freeing, to avoid calling an already-freed wasm object during an await.
             const renderer = this.renderer;
             this.renderer = undefined;
@@ -241,7 +312,11 @@ export class GingerSharedContext {
             await this.render(view);
             return "full";
         }
-        const selectionChanged = this.highlighter.apply(renderer);
+        const selectionChanged = this.highlighter.apply(
+            renderer,
+            this.context.sceneRevision,
+            this.context.pickRevision,
+        );
         const transientChanged = this.renderedTransientRevision !== this.context.transientRevision;
         if (transientChanged) {
             this.context.flushTransient(
@@ -303,8 +378,9 @@ export class GingerSharedContext {
         await this.context.syncIncremental(this.renderer);
         if (!this.renderer || view.isClosed) return;
         this.applyDisplaySettings();
+        this.lastRenderScale = this.displayRenderScale();
         view.syncCamera();
-        this.highlighter.apply(this.renderer);
+        this.highlighter.apply(this.renderer, this.context.sceneRevision, this.context.pickRevision);
         // Transient visuals go through the engine's transient layer: previews/snaps/translucent source geometry don't enter the scene record stream.
         this.context.flushTransient(this.renderer, annotationCamera(view), pixelRatio);
         this.renderedTransientRevision = this.context.transientRevision;
@@ -330,6 +406,10 @@ export class GingerSharedContext {
         const wasStreaming = this.streamDirectory !== undefined;
         this.streamDirectory = undefined;
         this.context.deactivateAssemblyStream();
+        // Patch expansion also reads each node's display mesh. Prepare all new OCC shapes together
+        // before choosing the patch path, otherwise each copied node falls back to a synchronous mesh.
+        await this.context.prepareMeshes();
+        if (primary.isClosed || !primary.canvasElement) return;
         if (this.renderer && !wasStreaming && !forceFull) {
             const incremental = this.context.buildPatch();
             if (incremental) {
@@ -417,6 +497,9 @@ export class GingerSharedContext {
             { surface: number[]; line: number[] }
         >;
         this.context.applyInstanceMapping(mapping);
+        // A re-send of the same scene (pixel-ratio change) can renumber the slots without moving any
+        // revision, so the cached selection must be rebuilt against the new mapping.
+        this.highlighter.invalidateApplied();
     }
 
     private async rebuildNativeAssembly(primary: GingerView, revision: number): Promise<void> {

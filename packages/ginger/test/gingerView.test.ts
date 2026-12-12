@@ -33,7 +33,8 @@ function createShared(context: GingerVisualContext) {
         register: rs.fn((_view: GingerView) => {}),
         attach: rs.fn((_view: GingerView) => {}),
         close: rs.fn((_view: GingerView) => {}),
-        enqueue: rs.fn((_view: GingerView) => Promise.resolve()),
+        noteCameraMotion: rs.fn(() => {}),
+        enqueue: rs.fn((_view: GingerView, _isCurrent?: () => boolean) => Promise.resolve(true)),
         enqueueSelection: rs.fn(
             (_view: GingerView): Promise<SelectionRenderResult> => Promise.resolve("overlay"),
         ),
@@ -245,6 +246,7 @@ describe("GingerView", () => {
 
             scene.calls.enqueue.mockImplementationOnce(async () => {
                 (scene.context as unknown as { flagChanges: Set<unknown> }).flagChanges.clear();
+                return true;
             });
             scene.context.setFacesVisible(false);
             expect(scene.context.hasPendingDisplayChanges).toBe(true);
@@ -407,6 +409,47 @@ describe("GingerView", () => {
         scene.context.dispose();
     });
 
+    test("a queued frame reports itself superseded once a newer frame is queued", async () => {
+        const scene = createScene();
+        const view = scene.createView();
+        const frames: FrameRequestCallback[] = [];
+        rs.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+            frames.push(callback);
+            return frames.length;
+        });
+        const queued: { isCurrent?: () => boolean; resolve: (drawn: boolean) => void }[] = [];
+        scene.calls.enqueue.mockImplementation(
+            (_view: GingerView, isCurrent?: () => boolean) =>
+                new Promise<boolean>((resolve) => queued.push({ isCurrent, resolve })),
+        );
+        try {
+            const host = document.createElement("div");
+            view.setDom(host);
+            for (const callback of frames.splice(0)) callback(0);
+            await flushMicrotasks();
+            queued.length = 0;
+
+            view.update(true);
+            frames.shift()!(0);
+            await flushMicrotasks();
+            view.update(true);
+            frames.shift()!(0);
+            await flushMicrotasks();
+
+            expect(queued).toHaveLength(2);
+            // The first frame would draw a camera/scene state the second one already replaced.
+            expect(queued[0].isCurrent?.()).toBe(false);
+            expect(queued[1].isCurrent?.()).toBe(true);
+            queued[0].resolve(false);
+            queued[1].resolve(true);
+            await flushMicrotasks();
+        } finally {
+            rs.unstubAllGlobals();
+        }
+        view.close();
+        scene.context.dispose();
+    });
+
     test("retries a failed frame once instead of dropping it", async () => {
         const scene = createScene();
         const view = scene.createView();
@@ -425,6 +468,7 @@ describe("GingerView", () => {
             frames.length = 0;
             scene.calls.enqueue.mockImplementation(async () => {
                 if (++attempts === 1) throw new Error("Device lost");
+                return true;
             });
 
             view.update(true);
@@ -482,6 +526,7 @@ describe("GingerView", () => {
             let attempts = 0;
             scene.calls.enqueue.mockImplementation(async () => {
                 if (++attempts === 1) throw new Error("Device lost");
+                return true;
             });
 
             // The first update-initiated frame fails and schedules its single retry.
@@ -572,6 +617,89 @@ describe("GingerView GPU pick candidates", () => {
                 Math.ceil(Config.instance.SnapDistance * 1.5),
             );
         } finally {
+            scene.dispose();
+        }
+    });
+
+    test("queries CPU ray candidates directly in a large scene", async () => {
+        const scene = candidateScene();
+        const picker = (scene.view as unknown as { cpuPicker: GingerCpuPicker }).cpuPicker;
+        const rayCandidates = rs.spyOn(picker, "rayCandidates").mockReturnValue([]);
+        Object.defineProperty(scene.context, "shapeCount", { value: 5000, configurable: true });
+        try {
+            await scene.view.detectShapes(ShapeTypes.shape, 10, 10);
+
+            expect(rayCandidates).toHaveBeenCalledOnce();
+            expect(scene.calls.pickCandidates).not.toHaveBeenCalled();
+            expect(scene.pick.mock.calls[0][5]?.candidateEntities).toEqual([]);
+            expect(scene.pick.mock.calls[0][5]?.candidateEntityIds).toBeUndefined();
+        } finally {
+            delete (scene.context as unknown as { shapeCount?: number }).shapeCount;
+            rayCandidates.mockRestore();
+            scene.dispose();
+        }
+    });
+
+    test("queries CPU ray candidates even when the GPU query cannot be used", async () => {
+        const scene = candidateScene();
+        const picker = (scene.view as unknown as { cpuPicker: GingerCpuPicker }).cpuPicker;
+        const rayCandidates = rs.spyOn(picker, "rayCandidates").mockReturnValue([]);
+        Object.defineProperty(scene.context, "shapeCount", { value: 5000, configurable: true });
+        scene.context.setNodeOnTop([scene.node], true);
+        try {
+            expect(scene.context.supportsGpuPickCandidates()).toBe(false);
+            await scene.view.detectShapes(ShapeTypes.shape, 10, 10);
+
+            expect(rayCandidates).toHaveBeenCalledOnce();
+            expect(scene.calls.pickCandidates).not.toHaveBeenCalled();
+            expect(scene.pick.mock.calls[0][5]?.candidateEntities).toEqual([]);
+        } finally {
+            delete (scene.context as unknown as { shapeCount?: number }).shapeCount;
+            rayCandidates.mockRestore();
+            scene.dispose();
+        }
+    });
+
+    test("keeps GPU candidates when a large-scene ray exceeds the CPU budget", async () => {
+        const scene = candidateScene();
+        const picker = (scene.view as unknown as { cpuPicker: GingerCpuPicker }).cpuPicker;
+        const rayCandidates = rs.spyOn(picker, "rayCandidates").mockReturnValue(new Array(4097));
+        scene.calls.pickCandidates.mockResolvedValue(new Set(["solid"]));
+        Object.defineProperty(scene.context, "shapeCount", { value: 5000, configurable: true });
+        try {
+            await scene.view.detectShapes(ShapeTypes.shape, 10, 10);
+
+            expect(rayCandidates).toHaveBeenCalledOnce();
+            expect(scene.calls.pickCandidates).toHaveBeenCalledOnce();
+            expect(scene.pick.mock.calls[0][5]?.candidateEntityIds).toEqual(new Set(["solid"]));
+        } finally {
+            delete (scene.context as unknown as { shapeCount?: number }).shapeCount;
+            rayCandidates.mockRestore();
+            scene.dispose();
+        }
+    });
+
+    test("drops CPU ray candidates read before a pick-revision bump", async () => {
+        const scene = candidateScene();
+        const picker = (scene.view as unknown as { cpuPicker: GingerCpuPicker }).cpuPicker;
+        const context = scene.context;
+        const revision = context.pickRevision;
+        const rayCandidates = rs.spyOn(picker, "rayCandidates").mockImplementation(() => {
+            // The scene moves between the ray read and the pick; the entity objects belong to the old
+            // revision (a removed node's entity), so the picker must fall back to its own BVH ray.
+            Object.defineProperty(context, "pickRevision", { value: revision + 1, configurable: true });
+            return [];
+        });
+        Object.defineProperty(context, "shapeCount", { value: 5000, configurable: true });
+        try {
+            await scene.view.detectShapes(ShapeTypes.shape, 10, 10);
+
+            expect(rayCandidates).toHaveBeenCalledOnce();
+            expect(scene.pick.mock.calls[0][5]?.candidateEntities).toBeUndefined();
+        } finally {
+            delete (context as unknown as { shapeCount?: number }).shapeCount;
+            delete (context as unknown as { pickRevision?: number }).pickRevision;
+            rayCandidates.mockRestore();
             scene.dispose();
         }
     });

@@ -43,7 +43,9 @@ export interface GingerRendererOptions {
     assemblyBudgetBytes?: number;
     /// `"incremental"` builds the v3 directory per part; absent means the batch writer.
     assemblyWriter?: "incremental";
-    /// Mesh worker pool size (positive integer, clamped to the existing MAX_WORKER_POOL).
+    /// Mesh worker pool size (positive integer, clamped to the existing MAX_WORKER_POOL). Each of the
+    /// two pools — assembly parts and OCC body pre-meshing — is created with this size, so the value
+    /// bounds both pools rather than their sum.
     assemblyWorkers?: number;
     /// Directory cache entry/byte limits (positive integers); absent means the existing defaults.
     assemblyDirectoryCacheEntries?: number;

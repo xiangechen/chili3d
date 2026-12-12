@@ -70,7 +70,8 @@ function scene() {
 function lineMeshesStart(document: GingerDocument): number {
     let offset = 32 + document.materials.length * 44;
     for (const mesh of document.meshes) {
-        offset += 24 + mesh.vertices.length * 32 + mesh.indices.length * 4 + mesh.faceOfTriangle.length * 8;
+        const vertices = mesh.positions ? mesh.positions.length / 3 : mesh.vertices.length;
+        offset += 24 + vertices * 32 + mesh.indices.length * 4 + mesh.faceOfTriangle.length * 8;
     }
     return offset;
 }
@@ -145,6 +146,75 @@ function bakedMaterialColors(built: GingerDocument, geometryKey: string): number
     return mesh.materialOfTriangle.map((index) => Array.from(built.materials[index].baseColor.slice(0, 3)));
 }
 
+describe("GCAD packed vertices", () => {
+    test("matches the object-based encoding byte for byte", () => {
+        const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+        const normals = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
+        const uvs = new Float32Array([0, 0, 1, 0, 0, 1]);
+        const mesh = {
+            key: "1",
+            vertices: [],
+            positions,
+            normals,
+            uvs,
+            indices: [0, 1, 2],
+            faceOfTriangle: ["2"],
+        };
+        const packed: GingerDocument = {
+            materials: [],
+            meshes: [mesh],
+            lineMeshes: [],
+            instances: [],
+            lineInstances: [],
+        };
+        const legacy: GingerDocument = {
+            ...packed,
+            meshes: [
+                {
+                    ...mesh,
+                    positions: undefined,
+                    normals: undefined,
+                    uvs: undefined,
+                    vertices: [
+                        { position: [0, 0, 0], normal: [0, 0, 1], uv: [0, 0] },
+                        { position: [1, 0, 0], normal: [0, 0, 1], uv: [1, 0] },
+                        { position: [0, 1, 0], normal: [0, 0, 1], uv: [0, 1] },
+                    ],
+                },
+            ],
+        };
+        expect(encodeCadBinary(packed)).toEqual(encodeCadBinary(legacy));
+    });
+
+    test("expands packed vertices for the JSON patch schema", () => {
+        const mesh = {
+            key: "1",
+            vertices: [],
+            positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+            normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+            uvs: new Float32Array([0, 0, 1, 0, 0, 1]),
+            indices: [0, 1, 2],
+            faceOfTriangle: ["2"],
+        };
+        const encoded = JSON.parse(cadPatchJson({ meshes: [mesh], lineMeshes: [], operations: [] })) as {
+            meshes: object[];
+        };
+
+        expect(encoded.meshes).toEqual([
+            {
+                key: "1",
+                vertices: [
+                    { position: [0, 0, 0], normal: [0, 0, 1], uv: [0, 0] },
+                    { position: [1, 0, 0], normal: [0, 0, 1], uv: [1, 0] },
+                    { position: [0, 1, 0], normal: [0, 0, 1], uv: [0, 1] },
+                ],
+                indices: [0, 1, 2],
+                faceOfTriangle: ["2"],
+            },
+        ]);
+    });
+});
+
 describe("SceneAdapter and PickMapper", () => {
     test("encodes independent face and line meshes with stable source IDs", () => {
         const { solid, face, edge, visual, ids, adapter } = scene();
@@ -153,8 +223,8 @@ describe("SceneAdapter and PickMapper", () => {
         expect(document.lineMeshes).toHaveLength(1);
         expect(document.instances).toHaveLength(1);
         expect(document.lineInstances).toHaveLength(1);
-        expect(document.meshes[0].faceOfTriangle).toEqual([ids.face(solid, face)]);
-        expect(document.lineMeshes[0].edgeOfSegment).toEqual([ids.edge(solid, edge)]);
+        expect(document.meshes[0].faceOfTriangle).toEqual([ids.face(face)]);
+        expect(document.lineMeshes[0].edgeOfSegment).toEqual([ids.edge(edge)]);
         expect(document.lineMeshes[0].key).not.toBe(document.meshes[0].key);
         // Document order does not determine render slots: the real indexes are filled back in by the
         // renderer (see commitPatch / applyInstanceMapping).
@@ -485,7 +555,7 @@ describe("SceneAdapter and PickMapper", () => {
         const materialsAt =
             materialCountAt +
             4 +
-            built.meshes[0].vertices.length * 32 +
+            ((built.meshes[0].positions?.length ?? built.meshes[0].vertices.length * 3) / 3) * 32 +
             built.meshes[0].indices.length * 4 +
             built.meshes[0].faceOfTriangle.length * 8;
         expect(view.getUint32(materialsAt, true)).toBe(0);

@@ -141,14 +141,18 @@ export class PickMapper {
         const metadata = entity.metadata;
         if (!ranges || !metadata) return [];
         const face = sourceId === hit.sourceFaceId;
-        const indexes = (face ? metadata.faceRanges : metadata.edgeRanges).get(sourceId) ?? [];
+        // The ID of every range, in range order: the hit names one sub-shape, and a scan finds the
+        // range(s) it covers (one per face, a few for an edge split across ranges). This used to be a
+        // per-entity `Map<ID, range indexes>` — one array and one table slot per sub-shape, 900k of
+        // them for a 50k-body document — for a lookup that only ever runs on a pick.
+        const sources = face ? metadata.faceSources : metadata.edgeSources;
         const offset = face ? metadata.faceRangeOffset : metadata.edgeRangeOffset;
         return this.fromRange(
             visual,
             entity,
             hit.point ? XYZ.fromArray(hit.point) : undefined,
             ranges,
-            indexes[0] - offset,
+            sources.indexOf(sourceId),
             offset,
             shapeType,
             transform,

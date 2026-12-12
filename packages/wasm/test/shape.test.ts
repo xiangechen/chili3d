@@ -509,6 +509,53 @@ describe("OccShape — edgesMeshPosition", () => {
 });
 
 // ============================================================================
+// OccShape — mesh adoption
+// ============================================================================
+
+describe("OccShape — mesh adoption", () => {
+    const mesh = () => ({ faces: undefined, edges: undefined, vertexs: undefined, dispose: rs.fn(() => {}) });
+
+    test("adopts the first mesh and refuses a second one", () => {
+        const box = createBox(factory) as OccShape;
+        const first = mesh();
+        try {
+            expect(box.hasMesh).toBe(false);
+            expect(box.adoptMesh(first)).toBe(true);
+            expect(box.hasMesh).toBe(true);
+            expect(box.mesh).toBe(first);
+
+            const second = mesh();
+            expect(box.adoptMesh(second)).toBe(false);
+            expect(box.mesh).toBe(first);
+        } finally {
+            box.dispose();
+        }
+        // `disposeInternal` releases an adopted mesh along with the shape.
+        expect(first.dispose).toHaveBeenCalledOnce();
+    });
+
+    test("ignores releaseShapeOwnership on a disposed wrapper", () => {
+        const box = createBox(factory) as OccShape;
+        box.dispose();
+        // The handle is already gone; releasing it again would unregister a null handle and throw.
+        box.releaseShapeOwnership();
+        expect(box.isDisposed).toBe(true);
+        expect(box.hasMesh).toBe(false);
+    });
+
+    test("refuses a mesh after dispose so a dead wrapper never holds an undisposed one", () => {
+        const box = createBox(factory) as OccShape;
+        box.dispose();
+        expect(box.isDisposed).toBe(true);
+        expect(box.hasMesh).toBe(false);
+
+        const late = mesh();
+        expect(box.adoptMesh(late)).toBe(false);
+        expect(late.dispose).not.toHaveBeenCalled();
+    });
+});
+
+// ============================================================================
 // OccVertex
 // ============================================================================
 

@@ -18,7 +18,12 @@ export interface GingerVertex {
 
 export interface GingerMesh {
     key: string;
+    /// Per-vertex objects. The scene adapter leaves this empty and fills the packed arrays below; GCAD
+    /// encoding reads whichever representation is present, and the JSON patch expands the packed form.
     vertices: GingerVertex[];
+    positions?: Float32Array;
+    normals?: Float32Array;
+    uvs?: Float32Array;
     indices: number[];
     faceOfTriangle: string[];
     /// Per-triangle material palette index (per-face material, from `FaceMeshData.groups`); when absent, the

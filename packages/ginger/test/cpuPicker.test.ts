@@ -15,6 +15,7 @@ import {
 import { MockShape, TestDocument } from "@chili3d/core/test-utils";
 import { GingerCameraController } from "../src/cameraController";
 import { type CpuPickProjection, GingerCpuPicker } from "../src/cpuPicker";
+import { EntityBvh } from "../src/entityBvh";
 import { GingerIdMap } from "../src/idMap";
 import { PickMapper } from "../src/pickMapper";
 import { SceneAdapter } from "../src/sceneAdapter";
@@ -128,6 +129,53 @@ describe("GingerCpuPicker", () => {
         invalidate();
         picker.rectVisuals(rectAround(100, 100), projection);
         expect(readVisuals).toHaveBeenCalledTimes(2);
+    });
+
+    test("reuses transformed mesh positions until the pick revision changes", () => {
+        const { picker, centerRay, projection, invalidate } = fixture();
+        const ofPoints = rs.spyOn(Matrix4.prototype, "ofPoints");
+        try {
+            picker.prepare();
+            ofPoints.mockClear();
+            picker.pick(centerRay(), 100, 100, ShapeTypes.shape, projection);
+            const firstPickCalls = ofPoints.mock.calls.length;
+            expect(firstPickCalls).toBeGreaterThan(0);
+
+            picker.pick(centerRay(), 100, 100, ShapeTypes.shape, projection);
+            expect(ofPoints.mock.calls.length).toBe(firstPickCalls);
+
+            invalidate();
+            picker.pick(centerRay(), 100, 100, ShapeTypes.shape, projection);
+            expect(ofPoints.mock.calls.length).toBeGreaterThan(firstPickCalls);
+        } finally {
+            ofPoints.mockRestore();
+        }
+    });
+
+    test("uses prefiltered BVH entities without another broad-phase query", () => {
+        const { far, picker, centerRay, projection } = fixture();
+        const ray = rs.spyOn(EntityBvh.prototype, "ray");
+        try {
+            picker.prepare();
+            ray.mockClear();
+            const hits = picker.pick(centerRay(), 100, 100, ShapeTypes.shape, projection, {
+                candidateEntities: [far.visual.entities[0]],
+            });
+            expect(hits.map((hit) => hit.owner.node)).toEqual([far.node]);
+            expect(ray).not.toHaveBeenCalled();
+        } finally {
+            ray.mockRestore();
+        }
+    });
+
+    test("returns each visual once when several of its entities are hit", () => {
+        const { near, far, picker, centerRay, projection } = fixture();
+        // A component/assembly visual owns one entity per member; two of them can sit on the ray.
+        near.visual.entities.push(new GingerVisualEntity(near.node, Matrix4.identity(), near.visual));
+
+        const visuals = picker.pickVisuals(centerRay(), 100, 100, projection);
+
+        expect(visuals.map((visual) => visual.node)).toEqual([near.node, far.node]);
     });
 
     test("returns whole and face hits near-to-far without duplicate triangle results", () => {
@@ -302,8 +350,8 @@ describe("GingerCpuPicker point-only entity", () => {
         entity.metadata = {
             entityId: "point",
             geometryKey: "",
-            faceRanges: new Map(),
-            edgeRanges: new Map(),
+            faceSources: [],
+            edgeSources: [],
             faceRangeOffset: 0,
             edgeRangeOffset: 0,
         };

@@ -1,7 +1,7 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import type { GingerDocument, GingerPatch } from "./types";
+import type { GingerDocument, GingerMesh, GingerPatch } from "./types";
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 const ALPHA_MODES = { opaque: 0, mask: 1, blend: 2 } as const;
@@ -34,12 +34,16 @@ export function lineWidthCode(lineWidth: number | undefined, pixelRatio = 1): nu
     return lineWidth === undefined ? 0 : Math.round(lineWidthPx(lineWidth, pixelRatio) * 10);
 }
 
+function vertexCount(mesh: GingerMesh): number {
+    return mesh.positions ? mesh.positions.length / 3 : mesh.vertices.length;
+}
+
 function byteLength(document: GingerDocument): number {
     let bytes = 32 + document.materials.length * 44;
     for (const mesh of document.meshes) {
         bytes +=
             24 +
-            mesh.vertices.length * 32 +
+            vertexCount(mesh) * 32 +
             mesh.indices.length * 4 +
             mesh.faceOfTriangle.length * 8 +
             (mesh.materialOfTriangle?.length ?? 0) * 4;
@@ -48,6 +52,21 @@ function byteLength(document: GingerDocument): number {
         bytes += 24 + (mesh.segments.length / 6) * 24 + mesh.edgeOfSegment.length * 8;
     }
     return bytes + (document.instances.length + document.lineInstances.length) * 88;
+}
+
+function writePackedVertices(mesh: GingerMesh, f32: (value: number) => void): void {
+    const positions = mesh.positions;
+    const normals = mesh.normals;
+    const uvs = mesh.uvs;
+    const count = vertexCount(mesh);
+    if (!positions || !normals || !uvs || normals.length !== count * 3 || uvs.length !== count * 2) {
+        throw new Error("Packed vertex attribute lengths do not match");
+    }
+    for (let index = 0; index < count; index++) {
+        for (let axis = 0; axis < 3; axis++) f32(positions[index * 3 + axis]);
+        for (let axis = 0; axis < 3; axis++) f32(normals[index * 3 + axis]);
+        for (let axis = 0; axis < 2; axis++) f32(uvs[index * 2 + axis]);
+    }
 }
 
 export function encodeCadBinary(document: GingerDocument, pixelRatio = 1): Uint8Array {
@@ -85,13 +104,19 @@ export function encodeCadBinary(document: GingerDocument, pixelRatio = 1): Uint8
     }
     for (const mesh of document.meshes) {
         u64(mesh.key);
-        u32(mesh.vertices.length);
+        u32(vertexCount(mesh));
         u32(mesh.indices.length);
         u32(mesh.faceOfTriangle.length);
         // This slot was originally reserved zero; it now carries the per-triangle material count (0 = the whole mesh uses the instance material).
         u32(mesh.materialOfTriangle?.length ?? 0);
-        for (const vertex of mesh.vertices) {
-            [...vertex.position, ...vertex.normal, ...vertex.uv].forEach(f32);
+        if (mesh.positions) {
+            writePackedVertices(mesh, f32);
+        } else {
+            for (const vertex of mesh.vertices) {
+                for (const value of vertex.position) f32(value);
+                for (const value of vertex.normal) f32(value);
+                for (const value of vertex.uv) f32(value);
+            }
         }
         mesh.indices.forEach(u32);
         mesh.faceOfTriangle.forEach(u64);
@@ -121,9 +146,25 @@ export function encodeCadBinary(document: GingerDocument, pixelRatio = 1): Uint8
     return bytes;
 }
 
+function patchMeshJson(mesh: GingerMesh): object {
+    const { positions, normals, uvs, ...json } = mesh;
+    if (!positions) return json;
+    const count = vertexCount(mesh);
+    if (!normals || !uvs || normals.length !== count * 3 || uvs.length !== count * 2) {
+        throw new Error("Packed vertex attribute lengths do not match");
+    }
+    const vertices = Array.from({ length: count }, (_, index) => ({
+        position: Array.from(positions.subarray(index * 3, index * 3 + 3)),
+        normal: Array.from(normals.subarray(index * 3, index * 3 + 3)),
+        uv: Array.from(uvs.subarray(index * 2, index * 2 + 2)),
+    }));
+    return { ...json, vertices };
+}
+
 export function cadPatchJson(patch: GingerPatch, pixelRatio = 1): string {
     return JSON.stringify({
         ...patch,
+        meshes: patch.meshes.map(patchMeshJson),
         lineMeshes: patch.lineMeshes.map((mesh) => ({
             ...mesh,
             lineWidth: lineWidthPx(mesh.lineWidth ?? 1, pixelRatio),

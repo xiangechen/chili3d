@@ -41,6 +41,7 @@ import {
     type ShapeMeshRange,
     type ShapeType,
     ShapeTypes,
+    ShapeTypeUtils,
     serializable,
     type VertexMeshData,
     VisualConfig,
@@ -78,6 +79,20 @@ import { OccSurface } from "./surface";
 
 export interface OccShapeOptions {
     shape: TopoDS_Shape;
+    id?: string;
+}
+
+/**
+ * Options for a wrapper that holds no kernel handle until `shape` is first read.
+ *
+ * A mesh range is built for every face and edge of every body — 50k bodies carry ~900k sub-shapes —
+ * and all but the ones a pick lands on are never touched. An eager wrapper keeps a registered wasm
+ * proxy and its JS registration alive for each of them (measured ~300 MB of a 785 MB heap at 50k).
+ * The deferred wrapper keeps only the parent and the index; reading `shape` (or any member that
+ * needs it) resolves the handle then.
+ */
+export interface OccDeferredShapeOptions {
+    deferred: { shapeType: ShapeType; resolve?: () => TopoDS_Shape };
     id?: string;
 }
 
@@ -126,12 +141,53 @@ export class OccShape implements IShape {
         return this._mesh;
     }
 
-    protected _shape: TopoDS_Shape;
-    get shape(): TopoDS_Shape {
-        return this._shape;
+    get isDisposed(): boolean {
+        return this.#isDisposed;
     }
 
-    readonly id: string;
+    get hasMesh(): boolean {
+        // `disposeInternal` clears the field to null, which must read as "no mesh" like undefined.
+        return !this.#isDisposed && this._mesh !== undefined && this._mesh !== null;
+    }
+
+    adoptMesh(mesh: IShapeMeshData & IDisposable): boolean {
+        // A disposed wrapper has already run its cleanup; installing a mesh on it would never be freed.
+        if (this.#isDisposed || this._mesh !== undefined) return false;
+        this._mesh = mesh;
+        return true;
+    }
+
+    protected _shape: TopoDS_Shape | undefined;
+    private _deferredShape: (() => TopoDS_Shape) | undefined;
+    get shape(): TopoDS_Shape {
+        return this.resolvedShape();
+    }
+
+    /// Materializes a deferred handle on first use; an eager wrapper answers its field unchanged.
+    protected resolvedShape(): TopoDS_Shape {
+        if (this._shape === undefined) {
+            const resolve = this._deferredShape;
+            this._deferredShape = undefined;
+            if (resolve === undefined) throw new Error("Shape handle is unavailable");
+            this._shape = resolve();
+            this._ownsShape = own(this, this._shape);
+        }
+        return this._shape as TopoDS_Shape;
+    }
+
+    private _id: string | undefined;
+
+    /// The stable id. A deferred sub-shape computes it from its parent and index instead of keeping
+    /// one: a document holds one per face and edge (~900k at 50k bodies) and every stored string
+    /// stays alive for the life of the document.
+    get id(): string {
+        if (this._id === undefined) this._id = this.computeId();
+        return this._id;
+    }
+
+    protected computeId(): string {
+        return Id.generate();
+    }
 
     get matrix(): Matrix4 {
         return gc((c) => {
@@ -142,7 +198,7 @@ export class OccShape implements IShape {
     set matrix(matrix: Matrix4) {
         gc((c) => {
             const location = c(new wasm.TopLoc_Location(c(convertFromMatrix(matrix))));
-            this._shape.setLocation(location, false);
+            this.shape.setLocation(location, false);
 
             if (this._boundingBox) {
                 this._boundingBox = BoundingBox.transformed(this._boundingBox, matrix);
@@ -163,13 +219,29 @@ export class OccShape implements IShape {
     }
 
     /** Whether `_shape` is this wrapper's to delete — false for a borrowed handle (see `own`). */
-    private readonly _ownsShape: boolean;
+    protected _ownsShape: boolean;
 
-    constructor(options: OccShapeOptions) {
-        this.id = options.id ?? Id.generate();
-        this._shape = options.shape;
-        this._ownsShape = own(this, options.shape);
-        this.shapeType = getShapeType(options.shape);
+    constructor(options: OccShapeOptions | OccDeferredShapeOptions) {
+        this._id = options.id;
+        if ("deferred" in options) {
+            this._deferredShape = options.deferred.resolve;
+            this._ownsShape = false;
+            this.shapeType = options.deferred.shapeType;
+        } else {
+            this._shape = options.shape;
+            this._ownsShape = own(this, options.shape);
+            this.shapeType = getShapeType(options.shape);
+        }
+    }
+
+    releaseShapeOwnership(): void {
+        // A disposed wrapper has already handed its handle to `disposeInternal` (which nulls the field);
+        // releasing a null handle would reach `FinalizationRegistry.unregister(null)`. A deferred
+        // wrapper that never resolved has none to hand over.
+        const shape = this._shape;
+        if (!this._ownsShape || !shape) return;
+        release(shape);
+        this._ownsShape = false;
     }
 
     static wrap(shape: TopoDS_Shape, id?: string): IShape {
@@ -228,10 +300,10 @@ export class OccShape implements IShape {
         return gc((c) => {
             // A non-similarity matrix cannot be a location; rebuild the geometry instead.
             if (!matrix.isSimilarity()) {
-                return OccShape.wrap(transformGeneral(this._shape, matrix));
+                return OccShape.wrap(transformGeneral(this.shape, matrix));
             }
             const location = c(new wasm.TopLoc_Location(c(convertFromMatrix(matrix))));
-            const shape = this._shape.located(location, false); // TODO: check if this is correct
+            const shape = this.shape.located(location, false); // TODO: check if this is correct
             return OccShape.wrap(shape);
         });
     }
@@ -239,9 +311,9 @@ export class OccShape implements IShape {
     transformedMul(matrix: Matrix4): IShape {
         return gc((c) => {
             if (!matrix.isSimilarity()) {
-                return OccShape.wrap(transformGeneral(this._shape, matrix));
+                return OccShape.wrap(transformGeneral(this.shape, matrix));
             }
-            return OccShape.wrap(wasm.Shape.transformed(this._shape, c(convertFromMatrix(matrix))));
+            return OccShape.wrap(wasm.Shape.transformed(this.shape, c(convertFromMatrix(matrix))));
         });
     }
 
@@ -272,7 +344,7 @@ export class OccShape implements IShape {
     }
 
     clone(): IShape {
-        return OccShape.wrap(wasm.Shape.clone(this._shape));
+        return OccShape.wrap(wasm.Shape.clone(this.shape));
     }
 
     isClosed(): boolean {
@@ -419,13 +491,16 @@ export class OccShape implements IShape {
     };
 
     protected disposeInternal(): void {
+        // A deferred wrapper may never have resolved: freeing a handle it does not hold would mean
+        // materializing one just to delete it, so the deferred resolver is dropped instead.
         const shape = this._shape;
-        if (this._ownsShape) {
+        if (shape && this._ownsShape) {
             release(shape);
             shape.nullify();
             shape.delete();
         }
         this._shape = null as any;
+        this._deferredShape = undefined;
 
         if (this._mesh && isDisposable(this._mesh)) {
             this._mesh.dispose();
@@ -472,14 +547,12 @@ export interface OccEdgeOptions {
     serialize: occShapeSerialize,
 })
 export class OccEdge extends OccShape implements IEdge {
-    private _edge: TopoDS_Edge;
     get edge(): TopoDS_Edge {
-        return this._edge;
+        return this.shape as TopoDS_Edge;
     }
 
-    constructor(options: OccEdgeOptions) {
+    constructor(options: OccEdgeOptions | OccDeferredShapeOptions) {
         super(options);
-        this._edge = options.shape;
     }
 
     update(curve: ICurve): void {
@@ -592,14 +665,14 @@ export class OccEdge extends OccShape implements IEdge {
 
     hasContinuity(face1: IFace, face2: IFace): boolean {
         if (face1 instanceof OccFace && face2 instanceof OccFace) {
-            return wasm.BrepHelps.hasContinue(this._edge, face1.face, face2.face);
+            return wasm.BrepHelps.hasContinue(this.edge, face1.face, face2.face);
         }
         throw new Error("Invalid face types");
     }
 
     continuity(face1: IFace, face2: IFace): Continuity {
         if (face1 instanceof OccFace && face2 instanceof OccFace) {
-            return convertToContinuity(wasm.BrepHelps.continuity(this._edge, face1.face, face2.face));
+            return convertToContinuity(wasm.BrepHelps.continuity(this.edge, face1.face, face2.face));
         }
         throw new Error("Invalid face types");
     }
@@ -672,11 +745,12 @@ export interface OccFaceOptions {
     serialize: occShapeSerialize,
 })
 export class OccFace extends OccShape implements IFace {
-    readonly face: TopoDS_Face;
+    get face(): TopoDS_Face {
+        return this.shape as TopoDS_Face;
+    }
 
-    constructor(options: OccFaceOptions) {
+    constructor(options: OccFaceOptions | OccDeferredShapeOptions) {
         super(options);
-        this.face = options.shape;
     }
 
     area(): number {
@@ -860,6 +934,36 @@ export interface OccSubEdgeShapeOptions {
     id?: string;
 }
 
+/// A sub-shape wrapper that resolves its kernel handle from the parent on first use (see
+/// `OccDeferredShapeOptions`). The mesh ranges of a document are built with this form: only the
+/// sub-shape a pick lands on ever needs a handle.
+export interface OccDeferredSubShapeOptions {
+    parent: IShape;
+    index: number;
+    id?: string;
+}
+
+/**
+ * The kernel handle of `parent`'s sub-shape at `index`, resolved through the same enumeration the
+ * ranges are indexed by (`AssemblyNode.resolveRange` reads a range back the same way). The borrowed
+ * wrapper hands its handle over: left registered, its finalizer would delete the handle under the
+ * sub-shape that now owns it.
+ */
+function subShapeHandle(parent: IShape, type: ShapeType, index: number): TopoDS_Shape {
+    // A disposed wrapper no longer holds a handle, and enumerating it would hand the kernel a null
+    // shape (an abort the Release build cannot catch): answer with an error the caller can report.
+    if ((parent as { isDisposed?: boolean }).isDisposed === true) {
+        throw new Error(`Shape has no ${ShapeTypeUtils.stringValue(type)} at index ${index}: owner disposed`);
+    }
+    const source = parent.findSubShapes(type)[index] as OccShape | undefined;
+    if (source === undefined) {
+        throw new Error(`Shape has no ${ShapeTypeUtils.stringValue(type)} at index ${index}`);
+    }
+    const handle = source.shape;
+    source.releaseShapeOwnership();
+    return handle;
+}
+
 export class OccSubEdgeShape extends OccEdge implements ISubEdgeShape {
     override get mesh(): IShapeMeshData {
         this._mesh ??= {
@@ -877,10 +981,24 @@ export class OccSubEdgeShape extends OccEdge implements ISubEdgeShape {
     readonly parent: IShape;
     readonly index: number;
 
-    constructor(options: OccSubEdgeShapeOptions) {
-        super(options);
+    constructor(options: OccSubEdgeShapeOptions | OccDeferredSubShapeOptions) {
+        // A deferred sub-shape stores only parent + index; its handle is resolved on first use, so
+        // the resolver stays out of the instance (a closure per range would be ~1M of them).
+        super("shape" in options ? options : { deferred: { shapeType: ShapeTypes.edge } });
         this.parent = options.parent;
         this.index = options.index;
+    }
+
+    protected override resolvedShape(): TopoDS_Shape {
+        if (this._shape === undefined) {
+            this._shape = subShapeHandle(this.parent, ShapeTypes.edge, this.index);
+            this._ownsShape = own(this, this._shape);
+        }
+        return this._shape as TopoDS_Shape;
+    }
+
+    protected override computeId(): string {
+        return `${this.parent.id}_e${this.index.toString().padStart(4, "0")}`;
     }
 }
 
@@ -904,10 +1022,22 @@ export class OccSubFaceShape extends OccFace implements ISubFaceShape {
     readonly parent: IShape;
     readonly index: number;
 
-    constructor(options: OccSubFaceShapeOptions) {
-        super(options);
+    constructor(options: OccSubFaceShapeOptions | OccDeferredSubShapeOptions) {
+        super("shape" in options ? options : { deferred: { shapeType: ShapeTypes.face } });
         this.parent = options.parent;
         this.index = options.index;
+    }
+
+    protected override resolvedShape(): TopoDS_Shape {
+        if (this._shape === undefined) {
+            this._shape = subShapeHandle(this.parent, ShapeTypes.face, this.index);
+            this._ownsShape = own(this, this._shape);
+        }
+        return this._shape as TopoDS_Shape;
+    }
+
+    protected override computeId(): string {
+        return `${this.parent.id}_f${this.index.toString().padStart(4, "0")}`;
     }
 }
 
@@ -1055,36 +1185,42 @@ export class Mesher implements IShapeMeshData, IDisposable {
     }
 
     private getEdgeRanges(data: OccEdgeMeshData): ShapeMeshRange[] {
+        // Read each vector property exactly once: embind converts a `std::vector<T>` into a fresh
+        // JS array per access and registers every element in its global table, which keeps them
+        // alive until `delete()`. `data.edges.length` inside a loop condition re-converted the
+        // whole vector on every iteration (measured: this alone held hundreds of MB).
+        const edges = data.edges;
+        const group = data.group;
         const result: ShapeMeshRange[] = [];
-        for (let i = 0; i < data.edges.length; i++) {
+        for (let i = 0; i < edges.length; i++) {
             result.push({
-                start: data.group[2 * i],
-                count: data.group[2 * i + 1],
-                shape: new OccSubEdgeShape({
-                    parent: this.shape,
-                    shape: data.edges[i],
-                    index: i,
-                    id: `${this.shape.id}_e${i.toString().padStart(4, "0")}`,
-                }),
+                start: group[2 * i],
+                count: group[2 * i + 1],
+                // Deferred: the range keeps parent + index, not a handle (see `OccDeferredShapeOptions`).
+                shape: new OccSubEdgeShape({ parent: this.shape, index: i }),
             });
         }
+        // Nothing wraps these handles any more, and a plain class handle gets no finalizer of its
+        // own (`ownedHandles.ts`): the mesher's copies would never be freed.
+        for (const edge of edges) edge.delete();
         return result;
     }
 
     private getFaceRanges(data: OccFaceMeshData): ShapeMeshRange[] {
+        // One read per vector property (see `getEdgeRanges`): a per-access conversion re-registers
+        // every element handle, and the registry keeps them alive until they are deleted.
+        const faces = data.faces;
+        const group = data.group;
         const result: ShapeMeshRange[] = [];
-        for (let i = 0; i < data.faces.length; i++) {
+        for (let i = 0; i < faces.length; i++) {
             result.push({
-                start: data.group[2 * i],
-                count: data.group[2 * i + 1],
-                shape: new OccSubFaceShape({
-                    parent: this.shape,
-                    shape: data.faces[i],
-                    index: i,
-                    id: `${this.shape.id}_f${i.toString().padStart(4, "0")}`,
-                }),
+                start: group[2 * i],
+                count: group[2 * i + 1],
+                // Deferred: the range keeps parent + index, not a handle (see `OccDeferredShapeOptions`).
+                shape: new OccSubFaceShape({ parent: this.shape, index: i }),
             });
         }
+        for (const face of faces) face.delete();
         return result;
     }
 }

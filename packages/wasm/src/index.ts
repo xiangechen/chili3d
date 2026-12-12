@@ -3,5 +3,6 @@
 
 export * from "./converter";
 export * from "./factory";
+export * from "./shape";
 export * from "./shapeProvider";
 export * from "./wasm";

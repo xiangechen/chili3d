@@ -44,6 +44,12 @@ export class GingerHighlighter implements IHighlighter {
         renderer: WebModel;
         selections: GingerSelectionInput[];
         colors: number[];
+        sceneRevision?: number;
+        /// World positions of the instances/vertices (`GingerVisualContext.pickRevision`, not its
+        /// `geometryRevisionValue`, which misses streaming hydration). A transform moves a vertex
+        /// marker without touching the scene revision, so the marker sync cannot key on the scene alone.
+        pickRevision?: number;
+        highlightRevision: number;
     };
     /// Transient point markers standing in for the engine's missing vertex selection, per node and state key.
     private readonly vertexMarkers = new Map<VisualNode, Map<string, VertexMarker>>();
@@ -57,6 +63,12 @@ export class GingerHighlighter implements IHighlighter {
 
     get revision(): number {
         return this.revisionValue;
+    }
+
+    /// Device recovery discards GPU-side state without moving the scene or highlight revisions, so the
+    /// publication cache must go; the next apply re-sends colors and selections to the rebuilt device.
+    invalidateApplied(): void {
+        this.applied = undefined;
     }
 
     getState(shape: GingerVisualObject, type: ShapeType, index?: number): VisualState | undefined {
@@ -101,10 +113,31 @@ export class GingerHighlighter implements IHighlighter {
         this.onTransientChanged();
     }
 
-    apply(renderer: WebModel): boolean {
-        const byNode = this.visuals
-            ? new Map(this.visuals().map((visual) => [visual.node, visual]))
-            : undefined;
+    apply(renderer: WebModel, sceneRevision?: number, pickRevision?: number): boolean {
+        const colors = [
+            VisualConfig.highlightFaceColor,
+            VisualConfig.highlightEdgeColor,
+            VisualConfig.selectedFaceColor,
+            VisualConfig.selectedEdgeColor,
+        ];
+        const sameColors = this.applied?.colors.every((color, index) => color === colors[index]);
+        // Both revisions are required: a caller that passes only the scene revision would otherwise
+        // cache a stale vertex marker through a transform (the reason `pickRevision` exists).
+        if (
+            sceneRevision !== undefined &&
+            pickRevision !== undefined &&
+            this.applied?.renderer === renderer &&
+            sameColors &&
+            this.applied.sceneRevision === sceneRevision &&
+            this.applied.pickRevision === pickRevision &&
+            this.applied.highlightRevision === this.revisionValue
+        ) {
+            return false;
+        }
+        const byNode =
+            this.visuals && this.stateMap.size > 0
+                ? new Map(this.visuals().map((visual) => [visual.node, visual]))
+                : undefined;
         // Vertex states never reach the Overlay (the engine cannot name a vertex); they are drawn as
         // transient point markers instead, independent of the selection cache below.
         this.syncVertexMarkers(byNode);
@@ -127,26 +160,31 @@ export class GingerHighlighter implements IHighlighter {
                 selections.push(...this.selection(visual, type, indexes, state));
             }
         }
-        const colors = [
-            VisualConfig.highlightFaceColor,
-            VisualConfig.highlightEdgeColor,
-            VisualConfig.selectedFaceColor,
-            VisualConfig.selectedEdgeColor,
-        ];
-        const sameColors = this.applied?.colors.every((color, index) => color === colors[index]);
-        if (
+        const sameSelections =
             this.applied?.renderer === renderer &&
             sameColors &&
-            this.sameSelections(this.applied.selections, selections)
-        ) {
-            return false;
-        }
+            this.sameSelections(this.applied.selections, selections);
+        let changed = false;
         if (this.applied?.renderer !== renderer || !sameColors) {
             renderer.setHighlightColors(JSON.stringify(colors));
+            changed = true;
         }
-        renderer.setCadSelections(JSON.stringify(selections));
-        this.applied = { renderer, selections, colors };
-        return true;
+        if (!sameSelections) {
+            renderer.setCadSelections(JSON.stringify(selections));
+            changed = true;
+        }
+        // Record the revisions even when nothing was sent: the selection cache is valid for this scene
+        // and highlight state, so the next apply can take the early return instead of re-enumerating
+        // every visual just because the scene moved on since the last push.
+        this.applied = {
+            renderer,
+            selections,
+            colors,
+            sceneRevision,
+            pickRevision,
+            highlightRevision: this.revisionValue,
+        };
+        return changed;
     }
 
     /// Unchanged only if both the instance index and the local face/edge ID are identical; after an entity is rebuilt or the instance mapping changes, they must be re-sent.
@@ -325,10 +363,11 @@ export class GingerHighlighter implements IHighlighter {
                     const face = role === "face";
                     const slots = face ? entity.surfaceInstanceIndexes : entity.lineInstanceIndexes;
                     if (slots.length === 0) continue;
-                    const mapping = face ? metadata.faceRanges : metadata.edgeRanges;
-                    const source = [...mapping].find(([, ranges]) => ranges.includes(rangeIndex))?.[0];
-                    if (source === undefined) continue;
-                    const local = [...mapping.keys()].indexOf(source);
+                    const sources = face ? metadata.faceSources : metadata.edgeSources;
+                    const offset = face ? metadata.faceRangeOffset : metadata.edgeRangeOffset;
+                    const at = rangeIndex - offset;
+                    if (!sources[at]) continue;
+                    const local = this.localSourceId(sources, at);
                     return slots.map((instanceIndex) => ({
                         instanceIndex,
                         state,
@@ -338,6 +377,19 @@ export class GingerHighlighter implements IHighlighter {
             }
             return [];
         });
+    }
+
+    /// The engine's local ID of a range: it numbers the IDs a mesh introduces by first appearance
+    /// (`MeshIds::intern_face` in the renderer), so a source's position among the distinct sources in
+    /// range order is its local ID; a range with no geometry (`""`) takes no slot.
+    private localSourceId(sources: readonly string[], at: number): number {
+        const seen = new Map<string, number>();
+        for (let index = 0; index <= at; index++) {
+            const source = sources[index];
+            if (!source || seen.has(source)) continue;
+            seen.set(source, seen.size);
+        }
+        return seen.get(sources[at]) ?? -1;
     }
 
     private key(type: ShapeType, index?: number): string {

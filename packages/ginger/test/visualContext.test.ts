@@ -75,6 +75,69 @@ describe("GingerVisualContext incremental editing", () => {
         rs.restoreAllMocks();
     });
 
+    test("syncs an empty assembly without enumerating ordinary visuals", async () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        try {
+            addSolid(context, document);
+            const visuals = rs.spyOn(context, "visuals");
+            const assembly = context as unknown as { assembly: { sync(...args: unknown[]): Promise<void> } };
+            const sync = rs.spyOn(assembly.assembly, "sync");
+
+            await context.updateAssembly({ isBoundsVisible: () => true });
+            expect(visuals).not.toHaveBeenCalled();
+            expect(sync).toHaveBeenCalledOnce();
+            expect(context.usesNativeAssemblyStreaming()).toBe(false);
+        } finally {
+            context.dispose();
+        }
+    });
+
+    test("passes only assembly nodes to the residency sync and none once they are removed", async () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        try {
+            addSolid(context, document);
+            const part = new AssemblyPart({ id: "part", brep: "brep", bounds: [0, 0, 0, 1, 1, 1] });
+            const assembly = new AssemblyNode({
+                document,
+                name: "assembly",
+                parts: [part],
+                instances: [new AssemblyInstance({ id: "instance", partId: part.id })],
+            });
+            context.addNode([assembly]);
+            const internals = context as unknown as {
+                assembly: { sync(nodes: unknown[], visible: unknown): Promise<void> };
+            };
+            const sync = rs.spyOn(internals.assembly, "sync");
+
+            await context.updateAssembly({ isBoundsVisible: () => true });
+            expect(sync.mock.calls[0][0]).toEqual([assembly]);
+
+            context.removeNode([assembly]);
+            await context.updateAssembly({ isBoundsVisible: () => true });
+            expect(sync.mock.calls[1][0]).toEqual([]);
+        } finally {
+            context.dispose();
+        }
+    });
+
+    test("invalidates cached GPU candidate support when display flags change", () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        try {
+            const node = addSolid(context, document);
+            expect(context.supportsGpuPickCandidates()).toBe(true);
+
+            context.setNodeOnTop([node], true);
+            expect(context.supportsGpuPickCandidates()).toBe(false);
+            context.setNodeOnTop([node], false);
+            expect(context.supportsGpuPickCandidates()).toBe(true);
+        } finally {
+            context.dispose();
+        }
+    });
+
     test("batches moves and visibility or lock flags without rebuilding geometry", async () => {
         const document = new TestDocument();
         const context = new GingerVisualContext(document);
@@ -931,7 +994,7 @@ describe("GingerVisualContext incremental directory snapshot", () => {
         const refreshed = visual.entities.find((entity) => entity.partId === parts[0].id);
         // This test mesh has faces but no explicit edges; the face range must be restored, and empty edges
         // are inherent to the input.
-        expect(refreshed?.metadata?.faceRanges.size).toBeGreaterThan(0);
+        expect(refreshed?.metadata?.faceSources.length).toBeGreaterThan(0);
         context.dispose();
     });
 

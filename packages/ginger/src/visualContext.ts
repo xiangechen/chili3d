@@ -36,6 +36,7 @@ import {
     VisualStates,
     XYZ,
 } from "@chili3d/core";
+import { OccShape } from "@chili3d/wasm";
 import type { WebModel } from "../lib/ginger_web";
 import type { AnnotationPickTarget } from "./annotationPick";
 import { type AnnotationCamera, annotationDraws } from "./annotations";
@@ -51,6 +52,7 @@ import {
 } from "./assemblyStreaming";
 import { GingerHighlighter } from "./highlighter";
 import { GingerIdMap } from "./idMap";
+import { OccMeshLoader } from "./occMeshLoader";
 import { edgeColorRuns, type GingerPatchCandidate, SceneAdapter } from "./sceneAdapter";
 import {
     type SectionMeshInput,
@@ -120,12 +122,20 @@ export class GingerVisualContext implements IVisualContext {
     private isolatedVisuals?: Set<GingerVisualObject>;
     private readonly structuralChanges = new Set<GingerVisualObject>();
     private readonly removedVisuals = new Set<GingerVisualObject>();
+    private assemblyVisualCount = 0;
     private readonly adapter: SceneAdapter;
+    private readonly occMeshes: OccMeshLoader;
     private readonly assembly: AssemblyResidencyManager;
     private readonly assemblyStreaming?: AssemblyStreamController;
     readonly transient = new GingerTransientRenderer();
     private revision = 1;
     private pickRevisionValue = 1;
+    private gpuPickSupportCache?: {
+        scene: number;
+        pick: number;
+        transient: number;
+        value: boolean;
+    };
     pixelRatio = 1;
     private includeEdges = true;
     /// Wireframe mode: hide surface instances, keep edge instances. Only instance flags are pushed;
@@ -163,6 +173,7 @@ export class GingerVisualContext implements IVisualContext {
         options: GingerRendererOptions = {},
     ) {
         this.adapter = new SceneAdapter(document, new GingerIdMap());
+        this.occMeshes = new OccMeshLoader(document, options.assemblyWorkers);
         this.incrementalAssemblyWriter = options.assemblyWriter === "incremental";
         const budget = options.assemblyBudgetBytes ?? Number.NaN;
         // A non-finite value (e.g. `Infinity`) is as invalid as NaN/0: the residency manager would reject
@@ -455,6 +466,20 @@ export class GingerVisualContext implements IVisualContext {
         });
     }
 
+    /// Build every shape's display mesh through the Worker pool before a patch/scene build reads it.
+    /// A section plane already reads `node.mesh` synchronously from `view.update()` before the render
+    /// is scheduled, so with a section active those shapes are meshed on the main thread and this
+    /// prepare finds them done; that path is not converted yet.
+    async prepareMeshes(): Promise<void> {
+        const shapes = new Set<OccShape>();
+        for (const visual of this.nodeMap.values()) {
+            if (!(visual.node instanceof ShapeNode)) continue;
+            const shape = visual.node.shape;
+            if (shape.isOk && shape.value instanceof OccShape) shapes.add(shape.value);
+        }
+        await this.occMeshes.prepare(shapes);
+    }
+
     buildScene() {
         // Transient visuals are no longer merged into the document scene: they go through the engine's
         // transient layer (`flushTransient`).
@@ -699,7 +724,8 @@ export class GingerVisualContext implements IVisualContext {
         return (
             this.assemblyStreaming !== undefined &&
             this.transient.count - markers === 0 &&
-            this.visuals().every((visual) => visual.node instanceof AssemblyNode)
+            (this.nodeMap.size === 0 ||
+                (this.assemblyVisualCount > 0 && this.assemblyVisualCount === this.nodeMap.size))
         );
     }
 
@@ -714,7 +740,7 @@ export class GingerVisualContext implements IVisualContext {
     }
 
     async updateAssembly(view: { isBoundsVisible(bounds: BoundingBox): boolean }): Promise<void> {
-        const nodes = this.assemblyNodes();
+        const nodes = this.assemblyVisualCount === 0 ? [] : this.assemblyNodes();
         if (this.usesNativeAssemblyStreaming()) {
             this.assemblyStreaming?.updateVisibility(nodes, (bounds) => view.isBoundsVisible(bounds));
             // Streaming hydration may complete in this frame; refill when entity ranges are empty,
@@ -1133,6 +1159,7 @@ export class GingerVisualContext implements IVisualContext {
             }
             this.nodeMap.set(node, visual);
             this.visualMap.set(visual, node);
+            if (node instanceof AssemblyNode) this.assemblyVisualCount++;
             const listener = (property: string) => this.handlePropertyChanged(node, property);
             this.nodeListeners.set(node, listener);
             (node as ShapeNode).onPropertyChanged(listener);
@@ -1173,13 +1200,14 @@ export class GingerVisualContext implements IVisualContext {
             visualsChanged = true;
             this.nodeMap.delete(node);
             this.visualMap.delete(visual);
+            if (node instanceof AssemblyNode) this.assemblyVisualCount--;
             this.structuralChanges.delete(visual);
             this.removedVisuals.add(visual);
             this.transformChanges.delete(visual);
             this.flagChanges.delete(visual);
             this.isolatedVisuals?.delete(visual);
             const listener = this.nodeListeners.get(node);
-            if (listener) node.removePropertyChanged(listener);
+            if (listener) (node as ShapeNode).removePropertyChanged(listener);
             this.nodeListeners.delete(node);
             visual.dispose();
             if (node instanceof ComponentNode) {
@@ -1376,6 +1404,15 @@ export class GingerVisualContext implements IVisualContext {
     }
 
     supportsGpuPickCandidates(): boolean {
+        const cache = this.gpuPickSupportCache;
+        if (
+            cache?.scene === this.revision &&
+            cache.pick === this.pickRevisionValue &&
+            cache.transient === this.transientRevisionValue
+        ) {
+            return cache.value;
+        }
+        let value = true;
         for (const visual of this.nodeMap.values()) {
             if (
                 visual.isolated ||
@@ -1383,10 +1420,17 @@ export class GingerVisualContext implements IVisualContext {
                 visual.onTop ||
                 (visual.visible && visualHasPoints(visual))
             ) {
-                return false;
+                value = false;
+                break;
             }
         }
-        return true;
+        this.gpuPickSupportCache = {
+            scene: this.revision,
+            pick: this.pickRevisionValue,
+            transient: this.transientRevisionValue,
+            value,
+        };
+        return value;
     }
 
     displayMesh(datas: ShapeMeshData[], meshOption?: MeshOption): number {
@@ -1451,11 +1495,13 @@ export class GingerVisualContext implements IVisualContext {
         for (const node of [...this.ancestorListeners.keys()]) this.unwatchAncestor(node);
         this.nodeMap.clear();
         this.visualMap.clear();
+        this.assemblyVisualCount = 0;
         this.transformChanges.clear();
         this.flagChanges.clear();
         this.structuralChanges.clear();
         this.removedVisuals.clear();
         this.transient.clear();
+        this.occMeshes.dispose();
         this.assembly.dispose();
     }
 

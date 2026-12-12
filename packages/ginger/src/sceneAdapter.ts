@@ -51,8 +51,10 @@ interface GeometryEntry {
     /// (the engine allows one line geometry per entity, so line types/colors are merged), each needing
     /// a line instance; the array keeps the per-key instance loop in `addEntity`.
     lineKeys: string[];
-    faceRanges: Map<string, number[]>;
-    edgeRanges: Map<string, number[]>;
+    /// The engine ID of each face/edge range in range order; shared by every entity placed from this
+    /// geometry (see `GingerEntityMetadata.faceSources`).
+    faceSources: readonly string[];
+    edgeSources: readonly string[];
 }
 
 interface ExpandState {
@@ -261,30 +263,27 @@ export class SceneAdapter {
         for (const entity of entities) {
             const metadata = entity.metadata;
             if (!(entity.node instanceof AssemblyNode) || !metadata) continue;
-            if (metadata.faceRanges.size > 0 || metadata.edgeRanges.size > 0) continue;
+            if (metadata.faceSources.length > 0 || metadata.edgeSources.length > 0) continue;
             const mesh = entity.mesh;
             if (!mesh) continue;
-            const faceRanges = new Map<string, number[]>();
-            const edgeRanges = new Map<string, number[]>();
             if (mesh.faces?.index.length) {
-                for (let triangle = 0; triangle < mesh.faces.index.length / 3; triangle++) {
-                    this.faceId(
-                        entity.node,
-                        undefined,
-                        mesh.faces.range,
-                        triangle,
-                        faceRanges,
-                        entity.partId,
-                    );
-                }
+                metadata.faceSources = this.faceIds(
+                    mesh.faces,
+                    entity.node,
+                    undefined,
+                    entity.partId,
+                ).sources;
             }
             if (mesh.edges?.position.length) {
-                for (let segment = 0; segment < mesh.edges.position.length / 6; segment++) {
-                    this.edgeId(entity.node, undefined, mesh.edges.range, segment, edgeRanges, entity.partId);
-                }
+                const runs = edgeColorRuns(mesh.edges);
+                metadata.edgeSources = this.edgeIds(
+                    mesh.edges,
+                    entity.node,
+                    undefined,
+                    entity.partId,
+                    runs,
+                ).sources;
             }
-            metadata.faceRanges = faceRanges;
-            metadata.edgeRanges = edgeRanges;
         }
     }
 
@@ -515,8 +514,8 @@ export class SceneAdapter {
             entity.metadata = {
                 entityId: this.ids.assemblyEntity(node, instance.id),
                 geometryKey: "",
-                faceRanges: new Map(),
-                edgeRanges: new Map(),
+                faceSources: [],
+                edgeSources: [],
                 faceRangeOffset: 0,
                 edgeRangeOffset: 0,
             };
@@ -547,8 +546,8 @@ export class SceneAdapter {
             entity.metadata = {
                 entityId: this.ids.entity(owner.node, path),
                 geometryKey: "",
-                faceRanges: new Map(),
-                edgeRanges: new Map(),
+                faceSources: [],
+                edgeSources: [],
                 faceRangeOffset: state.faceRangeOffset,
                 edgeRangeOffset: state.edgeRangeOffset,
             };
@@ -582,8 +581,8 @@ export class SceneAdapter {
             entityId: previous?.entityId ?? this.ids.entity(visual.node),
             geometryKey: geometry.key,
             lineGeometryKey: geometry.lineMeshIndex >= 0 ? geometry.lineKey : undefined,
-            faceRanges: this.offsetRanges(geometry.faceRanges, previous?.faceRangeOffset ?? 0),
-            edgeRanges: this.offsetRanges(geometry.edgeRanges, previous?.edgeRangeOffset ?? 0),
+            faceSources: geometry.faceSources,
+            edgeSources: geometry.edgeSources,
             faceRangeOffset: previous?.faceRangeOffset ?? 0,
             edgeRangeOffset: previous?.edgeRangeOffset ?? 0,
         };
@@ -612,11 +611,6 @@ export class SceneAdapter {
         }
     }
 
-    private offsetRanges(ranges: Map<string, number[]>, offset: number): Map<string, number[]> {
-        if (offset === 0) return new Map(ranges);
-        return new Map([...ranges].map(([id, indexes]) => [id, indexes.map((index) => index + offset)]));
-    }
-
     private assemblyGeometry(
         entity: GingerVisualEntity,
         node: AssemblyNode,
@@ -635,8 +629,8 @@ export class SceneAdapter {
             meshIndex: -1,
             lineMeshIndex: -1,
             lineKeys: [],
-            faceRanges: new Map(),
-            edgeRanges: new Map(),
+            faceSources: [],
+            edgeSources: [],
         };
         const mesh = entity.mesh;
         if (mesh?.faces?.index.length) {
@@ -687,8 +681,8 @@ export class SceneAdapter {
             meshIndex: -1,
             lineMeshIndex: -1,
             lineKeys: [],
-            faceRanges: new Map(),
-            edgeRanges: new Map(),
+            faceSources: [],
+            edgeSources: [],
         };
         const mesh = entity.mesh;
         if (!mesh) unsupported("Entity is missing a display mesh");
@@ -730,8 +724,8 @@ export class SceneAdapter {
             meshIndex: -1,
             lineMeshIndex: -1,
             lineKeys: [],
-            faceRanges: new Map(),
-            edgeRanges: new Map(),
+            faceSources: [],
+            edgeSources: [],
         };
         const mesh = entity.mesh;
         if (!mesh) unsupported("Entity is missing a display mesh");
@@ -757,21 +751,15 @@ export class SceneAdapter {
         materialIds: Map<string, number>,
         partId?: string,
     ) {
-        const faceOfTriangle = Array.from({ length: mesh.index.length / 3 }, (_, triangle) =>
-            this.faceId(node, shape, mesh.range, triangle, entry.faceRanges, partId),
-        );
+        const { ofTriangle: faceOfTriangle, sources } = this.faceIds(mesh, node, shape, partId);
+        entry.faceSources = sources;
         const materialOfTriangle = this.triangleMaterials(node, mesh, result, materialIds);
         result.meshes.push({
             key: entry.key,
-            vertices: Array.from({ length: mesh.position.length / 3 }, (_, index) => ({
-                position: Array.from(mesh.position.slice(index * 3, index * 3 + 3)) as [
-                    number,
-                    number,
-                    number,
-                ],
-                normal: Array.from(mesh.normal.slice(index * 3, index * 3 + 3)) as [number, number, number],
-                uv: Array.from(mesh.uv.slice(index * 2, index * 2 + 2)) as [number, number],
-            })),
+            vertices: [],
+            positions: mesh.position,
+            normals: mesh.normal,
+            uvs: mesh.uv,
             indices: Array.from(mesh.index),
             faceOfTriangle,
             ...(materialOfTriangle ? { materialOfTriangle } : {}),
@@ -891,14 +879,10 @@ export class SceneAdapter {
         // and a theme switch only re-sends that uniform color without a rebuild. Omitting it lets
         // the uniform color (and therefore the current theme) win.
         const color = isUniformEdgeColor(runColor) ? 0 : runColor;
+        const { ofSegment: edgeOfSegment, sources } = this.edgeIds(mesh, node, shape, partId, runs);
+        entry.edgeSources = sources;
         const segments: number[] = [];
-        const edgeOfSegment: string[] = [];
-        for (const run of runs) {
-            segments.push(...run.segments);
-            for (const segment of run.indexes) {
-                edgeOfSegment.push(this.edgeId(node, shape, mesh.range, segment, entry.edgeRanges, partId));
-            }
-        }
+        for (const run of runs) segments.push(...run.segments);
         // Per-object line width in CSS pixels, matching Three's `data.lineWidth ?? 1`. GCAD encoding
         // converts it to physical pixels for the current view. A single line mesh can only have one
         // width, and the engine carries it on the line geometry.
@@ -914,55 +898,129 @@ export class SceneAdapter {
         entry.lineKeys.push(entry.lineKey);
     }
 
-    private faceId(
+    /// The engine's per-triangle face IDs plus the ID of every face range, in range order. A range
+    /// covers exactly one sub-shape, so its ID is resolved once instead of once per triangle (the
+    /// former per-triangle path rebuilt a `face:<shape>:<face>` key for all 600k triangles of a 50k
+    /// document and kept each key in the ID table forever).
+    private faceIds(
+        mesh: FaceMeshData,
         node: ShapeNode | AssemblyNode | MeshNode,
         shape: IShape | undefined,
-        ranges: ShapeMeshRange[],
-        triangle: number,
-        mapping: Map<string, number[]>,
         partId?: string,
-    ): string {
-        // Mesh nodes have no sub-shapes: give the engine a unique ID, but do not write it into the pick
-        // mapping.
-        if (node instanceof MeshNode) return this.ids.meshFace(node, triangle);
-        const range = this.rangeAt(ranges, triangle * 3, 3);
-        let id: string;
-        if (node instanceof AssemblyNode) {
-            if (!partId) unsupported("Assembly face is missing its part ID");
-            id = this.ids.assemblyFace(node, partId, range.shape.index);
-        } else {
-            if (!shape) unsupported("Shape is missing its geometric identity");
-            const trackedId = this.trackedId(node, "face", range.shape.index);
-            id = this.ids.face(shape, range.shape, trackedId);
+    ): { ofTriangle: string[]; sources: string[] } {
+        const ofTriangle = new Array<string>(mesh.index.length / 3);
+        // Mesh nodes have no sub-shapes: every triangle gets its own ID and there is nothing to map.
+        if (node instanceof MeshNode) {
+            for (let triangle = 0; triangle < ofTriangle.length; triangle++) {
+                ofTriangle[triangle] = this.ids.meshFace(node, triangle);
+            }
+            return { ofTriangle, sources: [] };
         }
-        this.addRange(mapping, id, ranges.indexOf(range));
-        return id;
+        const ranges = mesh.range;
+        // Empty slots stay "" so that a range covering no triangle does not consume a local ID: the
+        // engine numbers them by first appearance in `ofTriangle`.
+        const sources: string[] = new Array(ranges.length).fill("");
+        let cursor = 0;
+        for (let triangle = 0; triangle < ofTriangle.length; triangle++) {
+            const [range, index] = this.faceRange(ranges, triangle, cursor);
+            cursor = index;
+            if (!sources[index]) sources[index] = this.faceSource(node, shape, range, partId);
+            ofTriangle[triangle] = sources[index];
+        }
+        return { ofTriangle, sources };
     }
 
-    private edgeId(
+    /// The same split for edges: the ID of every edge range in range order, and one ID per kept
+    /// segment. A segment outside every range is a display-only decoration (a sketch's point cross)
+    /// and gets an ID of its own.
+    private edgeIds(
+        mesh: EdgeMeshData,
         node: ShapeNode | AssemblyNode | MeshNode,
         shape: IShape | undefined,
+        partId: string | undefined,
+        runs: readonly EdgeColorRun[],
+    ): { ofSegment: string[]; sources: string[] } {
+        const ofSegment: string[] = [];
+        if (node instanceof MeshNode) {
+            for (const run of runs) {
+                for (const segment of run.indexes) ofSegment.push(this.ids.meshEdge(node, segment));
+            }
+            return { ofSegment, sources: [] };
+        }
+        const ranges = mesh.range;
+        const sources: string[] = new Array(ranges.length).fill("");
+        for (const run of runs) {
+            let cursor = 0;
+            for (const segment of run.indexes) {
+                const [range, index] = this.edgeRange(ranges, segment, cursor);
+                if (index >= 0) cursor = index;
+                if (!range) {
+                    ofSegment.push(this.ids.lineDecoration(node, partId ?? "", segment));
+                    continue;
+                }
+                if (!sources[index]) sources[index] = this.edgeSource(node, shape, range, partId);
+                ofSegment.push(sources[index]);
+            }
+        }
+        return { ofSegment, sources };
+    }
+
+    /// The face range covering a triangle, walking forward from `cursor`: ranges partition the mesh in
+    /// order, so each triangle only looks at the range the previous one ended in. A range that does not
+    /// cover the triangle falls back to `rangeAt`, which keeps the "first matching range" rule of the
+    /// former per-triangle scan and still refuses an uncovered triangle.
+    private faceRange(ranges: ShapeMeshRange[], triangle: number, cursor: number): [ShapeMeshRange, number] {
+        const start = triangle * 3;
+        let index = cursor;
+        while (index < ranges.length && start >= ranges[index].start + ranges[index].count) index++;
+        const range = ranges[index];
+        if (range && start + 3 <= range.start + range.count) return [range, index];
+        const found = this.rangeAt(ranges, start, 3);
+        return [found, ranges.indexOf(found)];
+    }
+
+    /// The edge range covering a segment, as `faceRange`; `undefined` is a display-only segment (a
+    /// sketch's point cross) that no range covers, which the caller gives an ID of its own.
+    private edgeRange(
         ranges: ShapeMeshRange[],
         segment: number,
-        mapping: Map<string, number[]>,
+        cursor: number,
+    ): [ShapeMeshRange | undefined, number] {
+        const start = segment * 2;
+        let index = cursor;
+        while (index < ranges.length && start >= ranges[index].start + ranges[index].count) index++;
+        const range = ranges[index];
+        if (range && start + 2 <= range.start + range.count) return [range, index];
+        const found = this.findRange(ranges, start, 2);
+        return found ? [found, ranges.indexOf(found)] : [undefined, -1];
+    }
+
+    private faceSource(
+        node: ShapeNode | AssemblyNode,
+        shape: IShape | undefined,
+        range: ShapeMeshRange,
         partId?: string,
     ): string {
-        if (node instanceof MeshNode) return this.ids.meshEdge(node, segment);
-        const range = this.findRange(ranges, segment * 2, 2);
-        if (!range) {
-            return this.ids.lineDecoration(node, partId ?? "", segment);
+        if (node instanceof AssemblyNode) {
+            if (!partId) unsupported("Assembly face is missing its part ID");
+            return this.ids.assemblyFace(node, partId, range.shape.index);
         }
-        let id: string;
+        if (!shape) unsupported("Shape is missing its geometric identity");
+        return this.ids.face(range.shape, this.trackedId(node, "face", range.shape.index));
+    }
+
+    private edgeSource(
+        node: ShapeNode | AssemblyNode,
+        shape: IShape | undefined,
+        range: ShapeMeshRange,
+        partId?: string,
+    ): string {
         if (node instanceof AssemblyNode) {
             if (!partId) unsupported("Assembly edge is missing its part ID");
-            id = this.ids.assemblyEdge(node, partId, range.shape.index);
-        } else {
-            if (!shape) unsupported("Shape is missing its geometric identity");
-            const trackedId = this.trackedId(node, "edge", range.shape.index);
-            id = this.ids.edge(shape, range.shape, trackedId);
+            return this.ids.assemblyEdge(node, partId, range.shape.index);
         }
-        this.addRange(mapping, id, ranges.indexOf(range));
-        return id;
+        if (!shape) unsupported("Shape is missing its geometric identity");
+        return this.ids.edge(range.shape, this.trackedId(node, "edge", range.shape.index));
     }
 
     private trackedId(node: ShapeNode, kind: "face" | "edge", index: number): string | undefined {
@@ -994,12 +1052,6 @@ export class SceneAdapter {
         // carries a (usually identity) matrix; rejecting them would prevent closed-profile sketches from
         // being rebuilt after leaving the editing session.
         return range;
-    }
-
-    private addRange(mapping: Map<string, number[]>, id: string, range: number) {
-        const indexes = mapping.get(id) ?? [];
-        if (!indexes.includes(range)) indexes.push(range);
-        mapping.set(id, indexes);
     }
 
     private instance(
