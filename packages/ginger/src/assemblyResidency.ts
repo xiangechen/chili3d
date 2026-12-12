@@ -58,14 +58,22 @@ export class AssemblyResidencyManager {
     /// Parts whose payload alone exceeds the whole budget. They can never become resident until their
     /// revision changes, so a visibility change must not reload them (and must not evict around them).
     private readonly oversized = new Map<string, number>();
-    /// Loads `schedule` has started and not finished; a part in here must not be requested twice.
-    private readonly loading = new Set<string>();
+    /// Loads `schedule` has started and not finished, by the node that asked for them: a part in
+    /// here must not be requested twice, but a node rebuilt under the same id is a different
+    /// definition and its request must not be held back by the old one still in flight.
+    private readonly loading = new Map<AssemblyNode, Set<string>>();
+    private loadingCount = 0;
     /// The parts the last plan found visible and not loaded. The Workers are kept fed from this queue
     /// by `pump` — a completion starts the next part at once — rather than waiting for the next frame:
     /// a picture that refreshes a few times a second would otherwise hold the meshing to the same rate.
     private queue: { node: AssemblyNode; part: AssemblyPart; key: string }[] = [];
     /// The visible set of the last plan, which `loadVisible` consults before evicting.
     private lastVisibleKeys: ReadonlySet<string> = new Set();
+    /// The nodes the last plan draws; a load whose node is no longer among them answers for a
+    /// definition that was replaced while it was in flight.
+    private plannedNodes: ReadonlySet<AssemblyNode> = new Set();
+    /// The last reading sent to `onProgress`, so a frame that changed nothing does not resend it.
+    private reportedProgress?: { done: number; total: number };
     /// Nodes a scheduled load has filled in, waiting for the next coalesced notice.
     private readonly notifyPending = new Set<AssemblyNode>();
     private notifyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -79,6 +87,10 @@ export class AssemblyResidencyManager {
         /// times that long, so a growing picture never spends more than a share of the clock on
         /// redrawing itself.
         private readonly redrawCostMs: () => number = () => 0,
+        /// How many of the parts on screen are meshed, of the ones this wave wants: a reading is
+        /// sent only when it changes, and a `done` that has reached `total` (or a `total` of 0) is
+        /// the last one of the wave.
+        private readonly onProgress?: (done: number, total: number) => void,
     ) {
         if (!Number.isFinite(budgetBytes) || budgetBytes <= 0) {
             throw new Error("Assembly residency budget must be greater than 0");
@@ -139,10 +151,10 @@ export class AssemblyResidencyManager {
     private pump(): void {
         if (this.disposed) return;
         const width = Math.max(1, this.loader.workerPoolSize ?? 1);
-        while (this.loading.size < width * 2 && this.queue.length > 0) {
+        while (this.loadingCount < width * 2 && this.queue.length > 0) {
             const item = this.queue.shift() as { node: AssemblyNode; part: AssemblyPart; key: string };
-            if (this.resident.has(item.key) || this.loading.has(item.key)) continue;
-            this.loading.add(item.key);
+            if (this.resident.has(item.key) || this.isLoading(item.node, item.part.id)) continue;
+            this.markLoading(item.node, item.part.id, true);
             void this.loadVisible(
                 item.node,
                 item.part,
@@ -155,11 +167,55 @@ export class AssemblyResidencyManager {
                 // failing is a fact to report, not the end of the stream.
                 .catch((error) => this.errors.push(`${item.key}: ${String(error)}`))
                 .finally(() => {
-                    this.loading.delete(item.key);
+                    this.markLoading(item.node, item.part.id, false);
                     this.pump();
                 });
         }
-        if (this.queue.length === 0 && this.loading.size === 0) this.flushNotice();
+        const finished = this.queue.length === 0 && this.loadingCount === 0;
+        if (finished) this.flushNotice();
+        this.reportProgress(finished);
+    }
+
+    private isLoading(node: AssemblyNode, partId: string): boolean {
+        return this.loading.get(node)?.has(partId) ?? false;
+    }
+
+    private markLoading(node: AssemblyNode, partId: string, value: boolean): void {
+        let parts = this.loading.get(node);
+        if (value) {
+            if (!parts) {
+                parts = new Set();
+                this.loading.set(node, parts);
+            }
+            parts.add(partId);
+            this.loadingCount++;
+            return;
+        }
+        if (!parts?.delete(partId)) return;
+        this.loadingCount--;
+        if (parts.size === 0) this.loading.delete(node);
+    }
+
+    /// The window is showing this document again, and the bar was taken down while another one
+    /// was up: the next reading is sent even if it is the one the bar was last given.
+    resetProgress(): void {
+        this.reportedProgress = undefined;
+    }
+
+    /// How far the wave that is loading has come. `finished` means nothing is in flight, so what
+    /// is still missing never arrives — it failed, or the budget refused it — and the reading has
+    /// to reach its end rather than leave a bar waiting for a part that will not come.
+    private reportProgress(finished: boolean): void {
+        if (!this.onProgress) return;
+        const total = this.lastVisibleKeys.size;
+        let done = 0;
+        for (const key of this.lastVisibleKeys) {
+            if (this.resident.has(key)) done++;
+        }
+        if (finished) done = total;
+        if (this.reportedProgress?.done === done && this.reportedProgress.total === total) return;
+        this.reportedProgress = { done, total };
+        this.onProgress(done, total);
     }
 
     /// One redraw of an assembly refills every instance of it, so it is not free: the parts that
@@ -192,16 +248,20 @@ export class AssemblyResidencyManager {
         resetErrors: boolean,
     ) {
         const active = new Set(nodes);
+        this.plannedNodes = active;
         const visibleKeys = this.visibleKeys(nodes, visible);
         const signature = [...visibleKeys].sort().join("|");
         if (signature !== this.visibleSignature) {
             this.visibleSignature = signature;
             this.deferredAttempts.clear();
+            // A failure is kept while the set it happened in stays on screen, and dropped when it
+            // changes: the parts that failed are retried then, and a part that keeps failing would
+            // otherwise leave a line per pass in `stats().errors` for as long as the camera moves.
+            this.errors = [];
         }
         this.visibleParts = visibleKeys.size;
         this.deferredParts = [...visibleKeys].filter((key) => this.deferredAttempts.has(key));
-        // A scheduled load that failed is worth keeping until the visible set changes, rather than
-        // being wiped by the next frame's plan.
+        // A reset is how `sync` starts a new pass of its own, whatever the visible set.
         if (resetErrors) this.errors = [];
         for (const [key, entry] of this.resident) {
             if (!active.has(entry.node)) this.evict(key, entry);
@@ -217,7 +277,7 @@ export class AssemblyResidencyManager {
                     this.resident.delete(key);
                 }
                 if (!visibleKeys.has(key) || this.resident.has(key)) continue;
-                if (this.loading.has(key)) continue;
+                if (this.isLoading(node, part.id)) continue;
                 if (this.oversized.get(key) === part.revision) {
                     this.defer(key);
                     continue;
@@ -251,7 +311,13 @@ export class AssemblyResidencyManager {
         }
         this.notifyPending.clear();
         this.loading.clear();
+        this.loadingCount = 0;
         this.resident.clear();
+        // The reading belongs to this manager's waves: a disposed one must not leave a bar behind.
+        if (this.onProgress && this.reportedProgress !== undefined && this.reportedProgress.total !== 0) {
+            this.reportedProgress = { done: 0, total: 0 };
+            this.onProgress(0, 0);
+        }
         this.loader.dispose();
     }
 
@@ -288,7 +354,11 @@ export class AssemblyResidencyManager {
             this.defer(key);
             return;
         }
-        if (generation !== this.generation) {
+        // A wave a `sync` has left behind, or a node the last plan no longer draws: an edit may
+        // rebuild a node under the same id while its parts are still being meshed, and the answer
+        // for the old definition must not land on it — nor count as part of the wave in the
+        // progress reading.
+        if (generation !== this.generation || !this.plannedNodes.has(node)) {
             this.totals.staleUpdates++;
             return;
         }

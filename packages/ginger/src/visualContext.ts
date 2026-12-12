@@ -25,6 +25,7 @@ import {
     type NodeRecord,
     NodeUtils,
     type Plane,
+    PubSub,
     SectionPlaneNode,
     type ShapeMeshData,
     ShapeNode,
@@ -197,6 +198,15 @@ export class GingerVisualContext implements IVisualContext {
                 this.document.visual.update();
             },
             () => this.lastPatchMs,
+            // The parts of an assembly arrive over several seconds; one window reports how many of
+            // the ones on screen are meshed, so a still import says how much is left. A document
+            // that is not the one on screen keeps loading too — switching away does not stop the
+            // Workers — but its readings belong to a picture nobody is looking at, so they are not
+            // sent: the status bar shows one document's work and must not be driven by another's.
+            (done, total) => {
+                if (this.document.application.activeView?.document !== this.document) return;
+                PubSub.default.pub("assemblyMeshProgress", done, total);
+            },
         );
         if (options.assemblyStreaming === "native") {
             this.assemblyStreaming = new AssemblyStreamController(
@@ -210,6 +220,10 @@ export class GingerVisualContext implements IVisualContext {
                 },
             );
         }
+        // The status bar's reading belongs to the document on screen: when this one comes back to
+        // it, the bar that was taken down has to be given the current numbers even if no part has
+        // landed since — the manager only speaks when its reading changes.
+        PubSub.default.sub("activeViewChanged", this.handleActiveViewChanged);
         document.modelManager.addNodeObserver(this.handleNodeChanged);
         document.modelManager.materials.onCollectionChanged(this.handleMaterialsChanged);
         for (const material of document.modelManager.materials) {
@@ -1496,6 +1510,7 @@ export class GingerVisualContext implements IVisualContext {
     }
 
     dispose(): void {
+        PubSub.default.remove("activeViewChanged", this.handleActiveViewChanged);
         this.document.modelManager.removeNodeObserver(this.handleNodeChanged);
         this.document.modelManager.materials.removeCollectionChanged(this.handleMaterialsChanged);
         for (const material of this.document.modelManager.materials) {
@@ -1523,6 +1538,10 @@ export class GingerVisualContext implements IVisualContext {
         this.occMeshes.dispose();
         this.assembly.dispose();
     }
+
+    private readonly handleActiveViewChanged = (view: IView | undefined) => {
+        if (view?.document === this.document) this.assembly.resetProgress();
+    };
 
     private readonly markDirty = () => {
         this.revision++;

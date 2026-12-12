@@ -39,6 +39,12 @@ export interface PubSubEventMap {
     activeViewChanged: (view: IView | undefined) => void;
     applicationError: (message: unknown, optionalParams: unknown[]) => void;
     applicationErrorReady: () => void;
+    /**
+     * Parts of an assembly the Worker has meshed and the ones it still wants on screen. A
+     * `total` of 0, or a `done` that has reached it, means there is nothing left to wait for
+     * and whatever showed the progress can go.
+     */
+    assemblyMeshProgress: (done: number, total: number) => void;
     bridgeStatusChanged: (status: BridgeStatus | undefined, title?: string) => void;
     /** Hide the standalone confirm bar (see `showConfirmControl`). */
     clearConfirmControl: () => void;

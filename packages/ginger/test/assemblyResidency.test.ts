@@ -164,6 +164,120 @@ describe("AssemblyResidencyManager", () => {
         expect(changed).toHaveBeenCalledTimes(1);
     });
 
+    test("reports how many of the parts on screen are meshed, and ends when the wave does", async () => {
+        const { node, loader } = fixture();
+        loader.hold = true;
+        const progress = rs.fn((_done: number, _total: number) => {});
+        const manager = new AssemblyResidencyManager(
+            loader,
+            1000,
+            rs.fn((_node: AssemblyNode) => {}),
+            () => 0,
+            progress,
+        );
+        const visible = (bounds: { min: { x: number } }) => bounds.min.x === 0;
+
+        manager.schedule([node], visible);
+        expect(progress).toHaveBeenCalledTimes(1);
+        expect(progress).toHaveBeenLastCalledWith(0, 1);
+
+        // The next frame replans the same wave: the same reading is not sent a second time.
+        manager.schedule([node], visible);
+        expect(progress).toHaveBeenCalledTimes(1);
+
+        loader.releaseAll();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(progress).toHaveBeenCalledTimes(2);
+        expect(progress).toHaveBeenLastCalledWith(1, 1);
+    });
+
+    test("ends the reading when a part of the wave fails, rather than waiting on it", async () => {
+        const { node, loader } = fixture();
+        loader.failure = "a";
+        const progress = rs.fn((_done: number, _total: number) => {});
+        const manager = new AssemblyResidencyManager(
+            loader,
+            1000,
+            rs.fn((_node: AssemblyNode) => {}),
+            () => 0,
+            progress,
+        );
+
+        manager.schedule([node], (bounds) => bounds.min.x === 0);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+
+        // Not a part left to wait for: the failing one is deferred until the visible set changes.
+        expect(progress).toHaveBeenLastCalledWith(1, 1);
+    });
+
+    test("asks again for a part replaced while its old definition was still in flight", async () => {
+        const { node, loader, manager } = fixture();
+        loader.hold = true;
+        const visible = (bounds: { min: { x: number } }) => bounds.min.x === 0;
+        manager.schedule([node], visible);
+        expect(loader.calls).toEqual(["a"]);
+
+        // An edit rebuilds the node under the same id, with a part of the same id: the load in
+        // flight answers for the definition that was there before the edit.
+        const rebuilt = new AssemblyNode({
+            document: node.document,
+            name: "assembly",
+            id: node.id,
+            parts: [new AssemblyPart({ id: "a", brep: "a2", revision: 1, bounds: [0, 0, 0, 10, 10, 10] })],
+            instances: node.instances.filter((instance) => instance.partId === "a"),
+        });
+        manager.schedule([rebuilt], visible);
+        // The rebuilt node is a different definition, so its request is not held back by the old
+        // one still in flight — the part does not wait for a later frame to be asked for.
+        expect(loader.calls).toEqual(["a", "a"]);
+
+        loader.hold = false;
+        loader.releaseAll();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        // The old definition's answer is dropped rather than drawn; the new one lands.
+        expect(node.residentPartIds()).toEqual([]);
+        expect(manager.stats().staleUpdates).toBe(1);
+        expect(rebuilt.residentPartIds()).toEqual(["a"]);
+    });
+
+    test("sends the same reading again when the window comes back to the document", async () => {
+        const { node, loader } = fixture();
+        loader.hold = true;
+        const progress = rs.fn((_done: number, _total: number) => {});
+        const manager = new AssemblyResidencyManager(
+            loader,
+            1000,
+            rs.fn((_node: AssemblyNode) => {}),
+            () => 0,
+            progress,
+        );
+        const visible = (bounds: { min: { x: number } }) => bounds.min.x === 0;
+        manager.schedule([node], visible);
+        expect(progress).toHaveBeenCalledTimes(1);
+
+        // The bar was taken down while another document was up; nothing has landed since, so the
+        // reading is the one the manager already sent.
+        manager.resetProgress();
+        manager.schedule([node], visible);
+
+        expect(progress).toHaveBeenCalledTimes(2);
+        expect(progress).toHaveBeenLastCalledWith(0, 1);
+    });
+
+    test("clears a failed load once the visible set changes", async () => {
+        const { node, loader, manager } = fixture();
+        loader.failure = "a";
+        manager.schedule([node], (bounds) => bounds.min.x === 0);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(manager.stats().errors).toHaveLength(1);
+
+        manager.schedule([node], (bounds) => bounds.min.x === 100);
+
+        // The failure belonged to a set that is no longer on screen: panning back retries it, and
+        // the log must not keep a line per pass.
+        expect(manager.stats().errors).toEqual([]);
+    });
+
     test("keeps the previous resident set when a worker request fails", async () => {
         const { node, loader, manager } = fixture();
         let visibleX = 0;

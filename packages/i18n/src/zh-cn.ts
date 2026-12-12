@@ -771,6 +771,7 @@ export default {
         "snap.nearCurve": "在边线上",
         "snap.onSurface": "在面上",
         "snap.tangent": "切点",
+        "statusBar.meshing{0}{1}": "网格化 {0}/{1}",
         "statusBar.clearErrors": "清空错误",
         "statusBar.errorLog": "错误记录",
         "statusBar.errors{0}": "错误: {0}",

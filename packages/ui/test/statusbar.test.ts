@@ -10,6 +10,10 @@ rs.mock("../src/statusbar/statusbar.module.css", () => ({
     left: "sb-left",
     right: "sb-right",
     bridge: "sb-bridge",
+    progress: "sb-progress",
+    progressTrack: "sb-progress-track",
+    progressFill: "sb-progress-fill",
+    progressText: "sb-progress-text",
 }));
 
 // SnapConfig pulls in the whole snap checkbox stack — replace it with a plain stub;
@@ -95,6 +99,11 @@ describe("Statusbar", () => {
             expect(pubSubRecorder.handlers.has("statusBarTip")).toBe(true);
             expect(pubSubRecorder.handlers.has("clearStatusBarTip")).toBe(true);
         });
+
+        test("should subscribe to the assembly mesh progress", () => {
+            new Statusbar("test-bar");
+            expect(pubSubRecorder.handlers.has("assemblyMeshProgress")).toBe(true);
+        });
     });
 
     describe("tip updates", () => {
@@ -152,6 +161,76 @@ describe("Statusbar", () => {
             configChanged.emit("language");
 
             expect(i18nSetMock).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("assembly mesh progress", () => {
+        const progressHandler = () => {
+            const handler = pubSubRecorder.handlers.get("assemblyMeshProgress");
+            expect(handler).toBeDefined();
+            if (!handler) throw new Error("the status bar does not listen for the mesh progress");
+            return handler;
+        };
+
+        test("should show the count and fill the bar with the meshed share", () => {
+            const bar = new Statusbar("test-bar");
+            const progress = progressHandler();
+            i18nSetMock.mockClear();
+
+            progress(3, 12);
+
+            const container = mustQuery(bar, ".sb-progress");
+            expect(mustQuery(container, ".sb-progress-fill").style.width).toBe("25%");
+            const track = mustQuery(container, ".sb-progress-track");
+            expect(track.getAttribute("aria-valuenow")).toBe("25");
+            const text = mustQuery(container, ".sb-progress-text");
+            // The count is what names the bar for a reader, so the two must be linked.
+            expect(track.getAttribute("aria-labelledby")).toBe(text.id);
+            expect(text.id).not.toBe("");
+            expect(i18nSetMock).toHaveBeenCalledWith(text, "textContent", "statusBar.meshing{0}{1}", 3, 12);
+        });
+
+        test("should keep one bar while the readings advance", () => {
+            const bar = new Statusbar("test-bar");
+            const progress = progressHandler();
+
+            progress(1, 4);
+            const container = mustQuery(bar, ".sb-progress");
+            progress(3, 4);
+
+            expect(mustQuery(bar, ".sb-progress")).toBe(container);
+            expect(mustQuery(container, ".sb-progress-fill").style.width).toBe("75%");
+        });
+
+        test("should drop the bar once the last part has landed or the wave is over", () => {
+            const bar = new Statusbar("test-bar");
+            const progress = progressHandler();
+
+            progress(2, 4);
+            mustQuery(bar, ".sb-progress");
+
+            progress(4, 4);
+            expect(bar.querySelector(".sb-progress")).toBeNull();
+
+            progress(1, 4);
+            mustQuery(bar, ".sb-progress");
+            progress(0, 0);
+            expect(bar.querySelector(".sb-progress")).toBeNull();
+        });
+
+        test("should drop the bar when the window moves to another document", () => {
+            const bar = new Statusbar("test-bar");
+            progressHandler()(2, 4);
+            mustQuery(bar, ".sb-progress");
+
+            const viewChanged = pubSubRecorder.handlers.get("activeViewChanged");
+            expect(viewChanged).toBeDefined();
+            if (!viewChanged) throw new Error("the status bar does not listen for the active view");
+            viewChanged(undefined);
+
+            // The parts of the document that was showing keep arriving in the background; their
+            // reading must not be left standing over the document that is up now.
+            expect(bar.querySelector(".sb-progress")).toBeNull();
         });
     });
 

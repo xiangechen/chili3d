@@ -24,6 +24,36 @@
     gap: 12px;
 }
 
+/* Parts being meshed: a bar and a count, gone once the last one has arrived. */
+.progress {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--statusbar-foreground-color);
+    white-space: nowrap;
+    user-select: none;
+}
+
+.progressTrack {
+    width: 96px;
+    height: 4px;
+    border-radius: 2px;
+    background-color: var(--border-color);
+    overflow: hidden;
+}
+
+.progressFill {
+    height: 100%;
+    background-color: var(--primary-color);
+    transition: width 120ms linear;
+}
+
+/* Tabular digits keep the count from changing width as it ticks. */
+.progressText {
+    font-variant-numeric: tabular-nums;
+}
+
 .bridge {
     font-size: 12px;
     white-space: nowrap;

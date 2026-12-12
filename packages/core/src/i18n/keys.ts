@@ -765,6 +765,7 @@ export const I18N_KEYS = [
     "statusBar.clearErrors",
     "statusBar.errorLog",
     "statusBar.errors{0}",
+    "statusBar.meshing{0}{1}",
     "statusBar.snap",
     "statusBar.tracking",
     "statusBar.viewErrors",

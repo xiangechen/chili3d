@@ -647,6 +647,7 @@ export default {
         "snap.nearCurve": "К кривой",
         "snap.onSurface": "К поверхности",
         "snap.tangent": "Различия",
+        "statusBar.meshing{0}{1}": "Построение сетки {0}/{1}",
         "statusBar.clearErrors": "Очистить ошибки",
         "statusBar.errorLog": "Журнал ошибок",
         "statusBar.errors{0}": "Ошибки: {0}",

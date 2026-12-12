@@ -801,6 +801,7 @@ export default {
         "snap.nearCurve": "On the Curve",
         "snap.onSurface": "On the surface",
         "snap.tangent": "Tangent",
+        "statusBar.meshing{0}{1}": "Meshing {0}/{1}",
         "statusBar.clearErrors": "Clear errors",
         "statusBar.errorLog": "Error log",
         "statusBar.errors{0}": "Errors: {0}",
