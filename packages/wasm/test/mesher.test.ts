@@ -1,7 +1,7 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { ShapeTypes, XYZ } from "@chili3d/core";
+import { Matrix4, ShapeTypes, XYZ } from "@chili3d/core";
 import type { ShapeFactory } from "../src/factory";
 import {
     type OccFace,
@@ -303,5 +303,34 @@ describe("Mesher — loose face vertices", () => {
         // from its curve — the module stays alive.
         expect(mesh.faces!.range.length).toBe(5);
         expect(mesh.edges!.position.length).toBe(72);
+    });
+});
+
+// ============================================================================
+// Mesher — edges meet their faces
+// ============================================================================
+
+describe("Mesher — edges meet their faces", () => {
+    test("a placed solid's edges are the very nodes of the faces they bound", () => {
+        // A placement is a Location, and the triangulation BRepMesh writes carries it too.
+        // Asking for an edge's polygon with an empty location misses on every placed face, and
+        // the edge then comes from its own curve: a second discretisation drawn over the surface
+        // with other nodes and another tolerance (measured on an imported 1457-part assembly:
+        // 806 parts with edges up to 1.5 mm off their faces).
+        const cylinder = unwrapOk(factory.cylinder(XYZ.unitZ, XYZ.zero, 10, 4));
+        const mesh = cylinder.transformed(Matrix4.fromTranslation(3, 4, 5)).mesh;
+        const facePosition = mesh.faces!.position;
+        const edgePosition = mesh.edges!.position;
+        expect(edgePosition.length).toBeGreaterThan(0);
+
+        const nodes = new Set<string>();
+        for (let i = 0; i < facePosition.length; i += 3) {
+            nodes.add(`${facePosition[i]},${facePosition[i + 1]},${facePosition[i + 2]}`);
+        }
+        const off = [];
+        for (let i = 0; i < edgePosition.length; i += 3) {
+            if (!nodes.has(`${edgePosition[i]},${edgePosition[i + 1]},${edgePosition[i + 2]}`)) off.push(i);
+        }
+        expect(off).toEqual([]);
     });
 });

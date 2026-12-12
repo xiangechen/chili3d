@@ -1,4 +1,10 @@
 .panel {
+    /* Off-screen rows skip layout; `contain-intrinsic-size` is a CONTENT-box size, so it must
+       match the 16px row content (the icon), not the 24px border box — a 24 here makes skipped
+       rows 32px tall and `scrollIntoView` overshoots in long documents. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 16px;
+    line-height: 16px;
     display: flex;
     flex-direction: row;
     align-items: center;

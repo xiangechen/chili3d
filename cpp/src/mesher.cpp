@@ -33,7 +33,14 @@
 using namespace emscripten;
 using namespace std;
 
-const double ANGLE_DEFLECTION = 0.2;
+/**
+ * The angular chord tolerance (radians), 28.6°. The linear deflection the caller passes bounds the
+ * sagitta and is what a user reads as "quality"; this angle only stops an almost-flat region from
+ * being tessellated as finely as a tight fillet. At 0.2 rad a 33 MB STEP assembly (13.4k faces)
+ * tessellated to 2.18 M triangles in 24.8 s; at 0.5 rad, 1.08 M in 16.5 s, with the two frames
+ * indistinguishable at the part's own scale. 0.5 rad is also the FreeCAD default (28.5°).
+ */
+const double ANGLE_DEFLECTION = 0.5;
 
 void addPointToPosition(const gp_Pnt& pnt, std::optional<gp_Pnt>& prePnt, std::vector<float>& position)
 {
@@ -100,19 +107,23 @@ public:
     {
     }
 
-    void generateEdgeMesh(const TopoDS_Edge& edge, const Handle(Poly_Triangulation) & triangulation)
+    /// @param triangulationLocation the triangulation's own location, which is an INPUT of
+    /// `BRep_Tool::PolygonOnTriangulation` (it matches the edge's representation by it): asking
+    /// with an empty one finds nothing on a located face, and the edge then comes from its curve.
+    void generateEdgeMesh(const TopoDS_Edge& edge, const Handle(Poly_Triangulation) & triangulation,
+        const TopLoc_Location& triangulationLocation)
     {
         auto start = this->position.size() / 3;
 
         if (triangulation.IsNull()) {
             pointByGCTangential(edge, this->lineDeflection, this->position);
         } else {
-            TopLoc_Location location;
-            Handle(Poly_PolygonOnTriangulation) polygon = BRep_Tool::PolygonOnTriangulation(edge, triangulation, location);
+            Handle(Poly_PolygonOnTriangulation) polygon
+                = BRep_Tool::PolygonOnTriangulation(edge, triangulation, triangulationLocation);
             if (polygon.IsNull()) {
                 pointByGCTangential(edge, this->lineDeflection, this->position);
             } else {
-                auto trsf = location.Transformation();
+                auto trsf = triangulationLocation.Transformation();
                 pointByFaceTriangulation(polygon, triangulation, trsf);
             }
         }
@@ -290,7 +301,6 @@ private:
     }
 
 public:
-
     NumberArray edgesMeshPosition()
     {
         std::vector<float> position;
@@ -306,14 +316,13 @@ public:
 
     MeshData mesh()
     {
-        std::unordered_map<TopoDS_Face, Handle(Poly_Triangulation)> facePolyMap;
-        auto faceMeshData = meshFaces(facePolyMap);
-        auto edgeMeshData = meshEdges(facePolyMap);
+        auto faceMeshData = meshFaces();
+        auto edgeMeshData = meshEdges();
 
         return MeshData { edgeMeshData, faceMeshData };
     }
 
-    EdgeMeshData meshEdges(std::unordered_map<TopoDS_Face, Handle(Poly_Triangulation)>& facePolyMap)
+    EdgeMeshData meshEdges()
     {
         EdgeMesher mesher(lineDeflection);
         NCollection_IndexedDataMap<TopoDS_Shape, NCollection_List<TopoDS_Shape>, TopTools_ShapeMapHasher> mapEF;
@@ -322,25 +331,36 @@ public:
             const TopoDS_Edge& aEdge = TopoDS::Edge(mapEF.FindKey(ie));
             mesher.edges.push_back(aEdge);
 
-            const NCollection_List<TopoDS_Shape>& aFaces = mapEF(ie);
-            if (aFaces.Extent() < 1) {
-                mesher.generateEdgeMesh(aEdge, nullptr);
-            } else {
-                const TopoDS_Face& face = TopoDS::Face(aFaces.First());
-                auto it = facePolyMap.find(face);
-                if (it != facePolyMap.end()) {
-                    mesher.generateEdgeMesh(aEdge, it->second);
-                } else {
-                    mesher.generateEdgeMesh(aEdge, nullptr);
+            // An edge's polygon lives on the edge, indexed into the triangulation of a face that
+            // has a pcurve for it, and asking for it needs that triangulation's own location. Two
+            // things were wrong here: an empty location was passed (it is an INPUT of
+            // `BRep_Tool::PolygonOnTriangulation`, which matches the edge's representation by it),
+            // and one face was trusted to hold the polygon. A miss is silent — the edge is then
+            // drawn from its own curve, with other nodes and another tolerance, over the surface
+            // it bounds: on an imported 1457-part assembly 806 parts had edges up to 1.5 mm off
+            // their faces. The adjacent faces are asked in turn, with each one's location.
+            Handle(Poly_Triangulation) edgeTriangulation;
+            TopLoc_Location edgeTriangulationLocation;
+            for (NCollection_List<TopoDS_Shape>::Iterator anIt(mapEF(ie)); anIt.More(); anIt.Next()) {
+                TopLoc_Location location;
+                auto triangulation = BRep_Tool::Triangulation(TopoDS::Face(anIt.Value()), location);
+                if (triangulation.IsNull()) {
+                    continue;
+                }
+                if (!BRep_Tool::PolygonOnTriangulation(aEdge, triangulation, location).IsNull()) {
+                    edgeTriangulation = triangulation;
+                    edgeTriangulationLocation = location;
+                    break;
                 }
             }
+            mesher.generateEdgeMesh(aEdge, edgeTriangulation, edgeTriangulationLocation);
         }
 
         return EdgeMeshData { NumberArray(val::array(mesher.position)), NumberArray(val::array(mesher.group)),
             EdgeArray(val::array(mesher.edges)) };
     }
 
-    FaceMeshData meshFaces(std::unordered_map<TopoDS_Face, Handle(Poly_Triangulation)>& facePolyMap)
+    FaceMeshData meshFaces()
     {
         FaceMesher mesher;
         NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faceMap;
@@ -353,7 +373,6 @@ public:
                 auto trsf = location.Transformation();
                 mesher.faces.push_back(face);
                 mesher.generateFaceMesh(face, handlePoly, trsf);
-                facePolyMap[face] = handlePoly;
             }
         }
 

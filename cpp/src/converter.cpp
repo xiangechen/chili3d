@@ -11,6 +11,7 @@
 #include <BRep_Builder.hxx>
 #include <IGESCAFControl_Reader.hxx>
 #include <IGESControl_Writer.hxx>
+#include <NCollection_DataMap.hxx>
 #include <Quantity_Color.hxx>
 #include <STEPCAFControl_Reader.hxx>
 #include <STEPControl_Writer.hxx>
@@ -20,6 +21,7 @@
 #include <TDF_Label.hxx>
 #include <TDataStd_Name.hxx>
 #include <TDocStd_Document.hxx>
+#include <TopTools_ShapeMapHasher.hxx>
 #include <TopoDS_Iterator.hxx>
 #include <TopoDS_Shape.hxx>
 #include <XCAFDoc_ColorTool.hxx>
@@ -53,6 +55,29 @@ struct ShapeNode {
     }
 };
 
+// The label a shape was found under, remembered for the rest of one document walk. `Search` walks
+// the shape section — and for a sub-shape with no label of its own, every top-level shape looking
+// for the one that holds it — while this walk asks for each shape twice (its colour and its name)
+// and asks again for every repeat of a part. On a 1457-leaf STEP those 3282 searches were the whole
+// 1.9 s of the walk.
+class ShapeIndex {
+public:
+    TDF_Label find(const TopoDS_Shape& shape, const Handle(XCAFDoc_ShapeTool) & shapeTool)
+    {
+        if (labels.IsBound(shape)) {
+            return labels.Find(shape);
+        }
+
+        TDF_Label label;
+        shapeTool->Search(shape, label);
+        labels.Bind(shape, label);
+        return label;
+    }
+
+private:
+    NCollection_DataMap<TopoDS_Shape, TDF_Label, TopTools_ShapeMapHasher> labels;
+};
+
 // copy from https://github.com/kovacsv/occt-import-js/blob/main/occt-import-js/src/importer-xcaf.cpp
 std::string getLabelNameNoRef(const TDF_Label& label)
 {
@@ -79,10 +104,10 @@ std::string getLabelName(const TDF_Label& label, const Handle(XCAFDoc_ShapeTool)
     return getLabelNameNoRef(label);
 }
 
-std::string getShapeName(const TopoDS_Shape& shape, const Handle(XCAFDoc_ShapeTool) & shapeTool)
+std::string getShapeName(const TopoDS_Shape& shape, ShapeIndex& index, const Handle(XCAFDoc_ShapeTool) & shapeTool)
 {
-    TDF_Label shapeLabel;
-    if (!shapeTool->Search(shape, shapeLabel)) {
+    TDF_Label shapeLabel = index.find(shape, shapeTool);
+    if (shapeLabel.IsNull()) {
         return std::string();
     }
     return getLabelName(shapeLabel, shapeTool);
@@ -119,11 +144,11 @@ bool getLabelColor(const TDF_Label& label, const Handle(XCAFDoc_ShapeTool) & sha
     return false;
 }
 
-bool getShapeColor(const TopoDS_Shape& shape, const Handle(XCAFDoc_ShapeTool) & shapeTool,
+bool getShapeColor(const TopoDS_Shape& shape, ShapeIndex& index, const Handle(XCAFDoc_ShapeTool) & shapeTool,
     const Handle(XCAFDoc_ColorTool) & colorTool, std::string& color)
 {
-    TDF_Label shapeLabel;
-    if (!shapeTool->Search(shape, shapeLabel)) {
+    TDF_Label shapeLabel = index.find(shape, shapeTool);
+    if (shapeLabel.IsNull()) {
         return false;
     }
     return getLabelColor(shapeLabel, shapeTool, colorTool, color);
@@ -187,53 +212,73 @@ ShapeNode initLabelNode(const TDF_Label label, const Handle(XCAFDoc_ShapeTool) s
     return node;
 }
 
-ShapeNode initShapeNode(const TopoDS_Shape& shape, const Handle(XCAFDoc_ShapeTool) & shapeTool,
+ShapeNode initShapeNode(const TopoDS_Shape& shape, ShapeIndex& index, const Handle(XCAFDoc_ShapeTool) & shapeTool,
     const Handle(XCAFDoc_ColorTool) & colorTool)
 {
     std::string color;
-    getShapeColor(shape, shapeTool, colorTool, color);
-    ShapeNode childShapeNode = { .shape = shape, .color = color, .children = {}, .name = getShapeName(shape, shapeTool) };
+    getShapeColor(shape, index, shapeTool, colorTool, color);
+    ShapeNode childShapeNode = {
+        .shape = shape, .color = color, .children = {}, .name = getShapeName(shape, index, shapeTool)
+    };
     return childShapeNode;
 }
 
-ShapeNode initGroupNode(const TopoDS_Shape& shape, const Handle(XCAFDoc_ShapeTool) & shapeTool)
+ShapeNode initGroupNode(const TopoDS_Shape& shape, ShapeIndex& index, const Handle(XCAFDoc_ShapeTool) & shapeTool)
 {
     ShapeNode groupNode = {
-        .shape = std::nullopt, .color = std::nullopt, .children = {}, .name = getShapeName(shape, shapeTool)
+        .shape = std::nullopt, .color = std::nullopt, .children = {}, .name = getShapeName(shape, index, shapeTool)
     };
 
     return groupNode;
 }
 
-ShapeNode parseShape(TopoDS_Shape& shape, const Handle(XCAFDoc_ShapeTool) & shapeTool,
-    const Handle(XCAFDoc_ColorTool) & colorTool)
+// A node whose shape the walk reached through its own label reads that label instead of searching
+// for the shape: the search would find the same label, at the cost of walking the shape section.
+ShapeNode initShapeNodeFromLabel(const TopoDS_Shape& shape, const TDF_Label& label,
+    const Handle(XCAFDoc_ShapeTool) & shapeTool, const Handle(XCAFDoc_ColorTool) & colorTool)
+{
+    std::string color;
+    getLabelColor(label, shapeTool, colorTool, color);
+
+    return { .shape = shape, .color = color, .children = {}, .name = getLabelName(label, shapeTool) };
+}
+
+// `label` is the label the shape is stored under when the walk reached it through that label, and a
+// null label for a sub-shape of a compound, which has no label of its own to read.
+ShapeNode parseShape(TopoDS_Shape& shape, const TDF_Label& label, ShapeIndex& index,
+    const Handle(XCAFDoc_ShapeTool) & shapeTool, const Handle(XCAFDoc_ColorTool) & colorTool)
 {
     if (shape.ShapeType() == TopAbs_COMPOUND || shape.ShapeType() == TopAbs_COMPSOLID) {
-        auto node = initGroupNode(shape, shapeTool);
+        auto node = label.IsNull()
+            ? initGroupNode(shape, index, shapeTool)
+            : ShapeNode { .shape = std::nullopt, .color = std::nullopt, .children = {}, .name = getLabelName(label, shapeTool) };
         TopoDS_Iterator iterator(shape);
         while (iterator.More()) {
             auto subShape = iterator.Value();
-            node.children.push_back(parseShape(subShape, shapeTool, colorTool));
+            node.children.push_back(parseShape(subShape, index.find(subShape, shapeTool), index, shapeTool, colorTool));
             iterator.Next();
         }
         return node;
     }
-    return initShapeNode(shape, shapeTool, colorTool);
+    if (!label.IsNull()) {
+        return initShapeNodeFromLabel(shape, label, shapeTool, colorTool);
+    }
+    return initShapeNode(shape, index, shapeTool, colorTool);
 }
 
-ShapeNode parseLabelToNode(const TDF_Label& label, const Handle(XCAFDoc_ShapeTool) & shapeTool,
+ShapeNode parseLabelToNode(const TDF_Label& label, ShapeIndex& index, const Handle(XCAFDoc_ShapeTool) & shapeTool,
     const Handle(XCAFDoc_ColorTool) & colorTool)
 {
     if (isMeshNode(label, shapeTool)) {
         auto shape = shapeTool->GetShape(label);
-        return parseShape(shape, shapeTool, colorTool);
+        return parseShape(shape, label, index, shapeTool, colorTool);
     }
 
     auto node = initLabelNode(label, shapeTool, colorTool);
     for (TDF_ChildIterator it(label); it.More(); it.Next()) {
         auto childLabel = it.Value();
         if (isFreeShape(childLabel, shapeTool)) {
-            auto childNode = parseLabelToNode(childLabel, shapeTool, colorTool);
+            auto childNode = parseLabelToNode(childLabel, index, shapeTool, colorTool);
             node.children.push_back(childNode);
         }
     }
@@ -243,12 +288,13 @@ ShapeNode parseLabelToNode(const TDF_Label& label, const Handle(XCAFDoc_ShapeToo
 ShapeNode parseRootLabelToNode(const Handle(XCAFDoc_ShapeTool) & shapeTool, const Handle(XCAFDoc_ColorTool) & colorTool)
 {
     auto label = shapeTool->Label();
+    ShapeIndex index;
 
     ShapeNode node = initLabelNode(label, shapeTool, colorTool);
     for (TDF_ChildIterator it(label); it.More(); it.Next()) {
         auto childLabel = it.Value();
         if (isFreeShape(childLabel, shapeTool)) {
-            auto childNode = parseLabelToNode(childLabel, shapeTool, colorTool);
+            auto childNode = parseLabelToNode(childLabel, index, shapeTool, colorTool);
             node.children.push_back(childNode);
         }
     }

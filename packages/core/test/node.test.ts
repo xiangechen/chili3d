@@ -128,6 +128,48 @@ describe("node utils", () => {
             expect(NodeUtils.findNodes(parentNode)).toEqual(nodes);
         });
 
+        test("NodeUtils findNode reaches the end of a wide sibling list", () => {
+            const parentNode = new FolderNode({ document: doc, name: "parent" });
+            const nodes = Array.from({ length: 12000 }, (_, index) => newNode(`child-${index}`));
+            parentNode.add(...nodes);
+
+            // The recursive form descended into `nextSibling`: this depth overflowed the stack.
+            expect(NodeUtils.findNode(parentNode, (node) => node.name === "child-11999")).toBe(nodes.at(-1));
+            expect(NodeUtils.findNode(parentNode, () => false)).toBeUndefined();
+        });
+
+        test("NodeUtils findNode visits in the same order as findNodes", () => {
+            const parentNode = new FolderNode({ document: doc, name: "parent" });
+            const child2 = new FolderNode({ document: doc, name: "child2" });
+            parentNode.add(newNode("child1"), child2, newNode("child3"));
+            child2.add(newNode("grand1"), newNode("grand2"));
+
+            const visited: string[] = [];
+            NodeUtils.findNode(parentNode, (node) => {
+                visited.push(node.name);
+                return false;
+            });
+
+            expect(visited).toEqual(NodeUtils.findNodes(parentNode).map((node) => node.name));
+        });
+
+        test("NodeUtils serializeNode walks a wide sibling list without recursing", () => {
+            const root = new FolderNode({ document: doc, name: "root" });
+            const nodes = Array.from(
+                { length: 12000 },
+                (_, index) => new FolderNode({ document: doc, name: `child-${index}` }),
+            );
+            root.add(...nodes);
+
+            const serialized = NodeUtils.serializeNode(root);
+            const last = serialized.at(-1);
+
+            expect(serialized).toHaveLength(nodes.length + 1);
+            expect(serialized[0]["id"]).toBe(root.id);
+            expect(last?.["id"]).toBe(nodes.at(-1)?.id);
+            expect(last?.["parentId"]).toBe(root.id);
+        });
+
         test("NodeUtils children yields descendants in document order", () => {
             const root = new FolderNode({ document: doc, name: "root" });
             const child1 = newNode("child1");

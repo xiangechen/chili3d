@@ -84,6 +84,9 @@ interface PendingSceneChanges {
 }
 
 export class GingerVisualContext implements IVisualContext {
+    /// An `AssemblyNode`'s parts are meshed in a worker and drawn one geometry per part, shared by
+    /// every instance of it — the same path that lets a STEP import place a definition many times.
+    readonly supportsAssemblyNode = true;
     private readonly nodeMap = new Map<INode, GingerVisualObject>();
     private readonly visualMap = new Map<IVisualObject, INode>();
     /// Annotation nodes have no Shape and cannot enter the document record stream; they are
@@ -126,6 +129,10 @@ export class GingerVisualContext implements IVisualContext {
     private readonly adapter: SceneAdapter;
     private readonly occMeshes: OccMeshLoader;
     private readonly assembly: AssemblyResidencyManager;
+    /// Duration of the last incremental redraw (patch build + apply), used by the residency manager
+    /// to keep the picture refreshing at a small share of the clock.
+    private lastPatchMs = 0;
+    private patchStartedAt = 0;
     private readonly assemblyStreaming?: AssemblyStreamController;
     readonly transient = new GingerTransientRenderer();
     private revision = 1;
@@ -180,8 +187,16 @@ export class GingerVisualContext implements IVisualContext {
         // it, so fall back to the default instead of failing to construct the context.
         this.assemblyBudgetBytes = Number.isFinite(budget) && budget > 0 ? budget : ASSEMBLY_BUDGET_BYTES;
         const loader = new AssemblyMeshLoader(document, { workerPoolSize: options.assemblyWorkers });
-        this.assembly = new AssemblyResidencyManager(loader, this.assemblyBudgetBytes, (node) =>
-            this.redrawNode([node]),
+        this.assembly = new AssemblyResidencyManager(
+            loader,
+            this.assemblyBudgetBytes,
+            (node) => {
+                this.redrawNode([node]);
+                // A part that arrived outside a frame has to ask for one: the residency manager
+                // announces arrivals from a Worker callback, where nothing else would redraw.
+                this.document.visual.update();
+            },
+            () => this.lastPatchMs,
         );
         if (options.assemblyStreaming === "native") {
             this.assemblyStreaming = new AssemblyStreamController(
@@ -690,6 +705,7 @@ export class GingerVisualContext implements IVisualContext {
     }
 
     buildPatch(): { candidate: GingerPatchCandidate; changed: GingerVisualObject[] } | undefined {
+        this.patchStartedAt = performance.now();
         // Materials are not in the patch: any material change must fall back to a full rebuild,
         // otherwise color/roughness updates are lost.
         // Transient visuals have moved to the engine's transient layer and no longer block structural
@@ -708,6 +724,7 @@ export class GingerVisualContext implements IVisualContext {
         result: GingerPatchResult,
         changed: GingerVisualObject[],
     ): void {
+        this.lastPatchMs = performance.now() - this.patchStartedAt;
         this.adapter.commitPatch(candidate, result, changed);
         for (const visual of changed) this.structuralChanges.delete(visual);
         this.removedVisuals.clear();
@@ -749,7 +766,9 @@ export class GingerVisualContext implements IVisualContext {
             return;
         }
         this.assemblyStreaming?.deactivate();
-        await this.assembly.sync(nodes, (bounds) => view.isBoundsVisible(bounds));
+        // Not awaited: the frame draws the parts that are already meshed and the rest arrive through
+        // `changed` as the workers finish them, instead of the picture waiting for the whole assembly.
+        this.assembly.schedule(nodes, (bounds) => view.isBoundsVisible(bounds));
     }
 
     async prepareAssemblyStream(): Promise<void> {

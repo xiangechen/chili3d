@@ -12,9 +12,26 @@ class Loader implements IAssemblyMeshLoader {
     failure?: string;
     sizes: Record<string, number> = {};
     disposed = false;
+    /// Lets a test stand in for the real Worker pool: `hold` keeps every load in flight until
+    /// `releaseAll`, and `maxInFlight` records the widest wave the manager asked for.
+    workerPoolSize?: number;
+    hold = false;
+    inFlight = 0;
+    maxInFlight = 0;
+    private readonly releases: (() => void)[] = [];
+
+    releaseAll(): void {
+        for (const release of this.releases.splice(0)) release();
+    }
 
     async load(part: AssemblyPart): Promise<AssemblyMeshLoadResult> {
         this.calls.push(part.id);
+        if (this.hold) {
+            this.inFlight++;
+            this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
+            await new Promise<void>((resolve) => this.releases.push(resolve));
+            this.inFlight--;
+        }
         if (this.failure === part.id) throw new Error("mesh failed");
         return {
             mesh: { faces: undefined, edges: undefined, vertexs: undefined },
@@ -87,6 +104,64 @@ describe("AssemblyResidencyManager", () => {
         await manager.sync([node], () => true);
         expect(loader.calls).toEqual(["a", "b"]);
         expect(manager.stats().deferredParts).toEqual([`${node.id}:b`]);
+    });
+
+    test("meshes a visible set in waves the size of the Worker pool", async () => {
+        const document = new Document();
+        const parts = ["a", "b", "c"].map(
+            (id) => new AssemblyPart({ id, brep: id, bounds: [0, 0, 0, 10, 10, 10] }),
+        );
+        const node = new AssemblyNode({
+            document,
+            name: "assembly",
+            parts,
+            instances: parts.map((part, index) => new AssemblyInstance({ id: `i${index}`, partId: part.id })),
+        });
+        const loader = new Loader();
+        loader.workerPoolSize = 2;
+        loader.hold = true;
+        const manager = new AssemblyResidencyManager(
+            loader,
+            1000,
+            rs.fn((_node: AssemblyNode) => {}),
+        );
+
+        const done = manager.sync([node], () => true);
+        // The first wave is in flight: both slots taken, the third part still waiting.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(loader.inFlight).toBe(2);
+        expect(loader.calls).toEqual(["a", "b"]);
+
+        loader.releaseAll();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(loader.calls).toEqual(["a", "b", "c"]);
+        // The pool was never exceeded, and the next wave starts only after the previous one lands.
+        expect(loader.maxInFlight).toBe(2);
+
+        loader.releaseAll();
+        await done;
+        expect(node.residentPartIds()).toEqual(["a", "b", "c"]);
+    });
+
+    test("schedule starts loads without waiting and announces arrivals together", async () => {
+        const { node, loader, manager, changed } = fixture();
+        loader.hold = true;
+        // Only the part at x = 0 is in view, so the budget cannot defer it.
+        const visible = (bounds: { min: { x: number } }) => bounds.min.x === 0;
+        manager.schedule([node], visible);
+        // The request is out and the call has returned: nothing is resident yet.
+        expect(loader.calls).toEqual(["a"]);
+        expect(node.residentPartIds()).toEqual([]);
+        expect(changed).not.toHaveBeenCalled();
+        // The frame that calls again must not ask for the part twice while it is in flight.
+        manager.schedule([node], visible);
+        expect(loader.calls).toEqual(["a"]);
+
+        loader.releaseAll();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(node.residentPartIds()).toEqual(["a"]);
+        // One notice for the arrival, not one per part.
+        expect(changed).toHaveBeenCalledTimes(1);
     });
 
     test("keeps the previous resident set when a worker request fails", async () => {

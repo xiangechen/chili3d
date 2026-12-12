@@ -25,6 +25,13 @@ export type MeshOption = {
 
 export interface IVisualContext extends IDisposable {
     get shapeCount(): number;
+    /**
+     * Whether the renderer draws an `AssemblyNode` — a part definition placed by many instances. A
+     * STEP import is an assembly in its own right, and one part is meshed once no matter how often it
+     * is placed, but only a renderer with an instancing path profits; everywhere else the same file
+     * still imports as a folder of shape nodes.
+     */
+    readonly supportsAssemblyNode: boolean;
     addVisualObject(object: IVisualObject): void;
     boundingBoxIntersectFilter(boundingBox: BoundingBox, filter?: IShapeFilter): IVisualObject[];
     removeVisualObject(object: IVisualObject): void;

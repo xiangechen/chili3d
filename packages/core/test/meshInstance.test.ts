@@ -1,6 +1,8 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
+import { rs } from "@rstest/core";
+
 import {
     BodyInstanceNode,
     cloneForCopyNode,
@@ -11,6 +13,7 @@ import {
     Mesh,
     MeshInstanceNode,
     MeshNode,
+    NodeUtils,
     retargetInstanceSources,
     Serializer,
 } from "../src";
@@ -152,6 +155,52 @@ describe("MeshInstanceNode", () => {
         expect(restored.sourceId).toBe(source.id);
         expect(restored.transform.equals(Matrix4.fromTranslation(0, 5, 0))).toBe(true);
         expect(restored.mesh).toBe(source.mesh);
+    });
+
+    test("resolves a batch of instances without walking the document tree", () => {
+        const doc = new TestDocument();
+        const solid = new EditableShapeNode({
+            document: doc,
+            name: "solid",
+            shape: createMockShape(),
+        });
+        const mesh = new MeshNode({ document: doc, name: "mesh", mesh: surface(), materialId: "mat-a" });
+        doc.modelManager.addNode(solid, mesh);
+        // Copying N nodes over a document of N nodes used to resolve each source with a
+        // full tree walk — quadratic, and a stack overflow once the list got long.
+        const bodies = Array.from({ length: 200 }, () =>
+            BodyInstanceNode.fromSource(solid, Matrix4.identity()),
+        );
+        const meshes = Array.from({ length: 200 }, () =>
+            MeshInstanceNode.fromSource(mesh, Matrix4.identity()),
+        );
+        doc.modelManager.addNode(...bodies, ...meshes);
+
+        const walk = rs.spyOn(NodeUtils, "findNode");
+        try {
+            for (const copy of bodies) expect(copy.source).toBe(solid);
+            for (const copy of meshes) expect(copy.source).toBe(mesh);
+            expect(walk).not.toHaveBeenCalled();
+        } finally {
+            walk.mockRestore();
+        }
+    });
+
+    test("constructing an instance records no history for its own placement", () => {
+        const doc = new TestDocument();
+        const solid = new EditableShapeNode({ document: doc, name: "solid", shape: createMockShape() });
+        const mesh = new MeshNode({ document: doc, name: "mesh", mesh: surface(), materialId: "mat-a" });
+        doc.modelManager.addNode(solid, mesh);
+        const before = doc.history.undoCount();
+
+        const body = BodyInstanceNode.fromSource(solid, Matrix4.fromTranslation(0, 3, 0));
+        const instance = MeshInstanceNode.fromSource(mesh, Matrix4.fromTranslation(0, 5, 0));
+
+        // Construction is not an edit: an array of 8000 copies used to leave 8000
+        // PropertyHistoryRecords (one per instance) in the undo stack.
+        expect(doc.history.undoCount()).toBe(before);
+        expect(body.transform.equals(Matrix4.fromTranslation(0, 3, 0))).toBe(true);
+        expect(instance.transform.equals(Matrix4.fromTranslation(0, 5, 0))).toBe(true);
     });
 
     test("a plain solid copies as a body instance", () => {

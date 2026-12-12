@@ -96,16 +96,19 @@ export class MeshInstanceNode extends MeshNode {
         // Undo/redo assigns `sourceId` through the public setter, which emits this event
         // (`setPrivateValue` alone emits nothing — retargeting must use the setter).
         this.onPropertyChanged(this.handleSourceIdChanged);
-        if (options.transform !== undefined) this.transform = options.transform;
+        // The initial value skips the setter: construction is not an edit. Going through it
+        // would leave a PropertyHistoryRecord for every copy (8000 for an array), and emit to
+        // observers that do not exist yet.
+        if (options.transform !== undefined) this.setPrivateValue("transform", options.transform);
     }
 
     get source(): MeshNode | undefined {
         // Same lifetime rules as `BodyInstanceNode`: cache a live source, re-resolve a
-        // disposed one, and reach nodes moved into a Component definition.
+        // disposed one, and reach nodes moved into a Component definition by id.
         if (this._source !== undefined && !this._source.isDisposed) return this._source;
         this._source = undefined;
 
-        const found = this.document.modelManager.findNodeDeep((x) => x.id === this.sourceId);
+        const found = this.document.modelManager.findNodeById(this.sourceId);
         const source = found === this || (found instanceof MeshNode && found.isDisposed) ? undefined : found;
         const next = source instanceof MeshNode ? source : undefined;
         if (next !== this._watched) this.watch(next);

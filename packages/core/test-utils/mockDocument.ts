@@ -126,6 +126,7 @@ export function createMockDocument(overrides: MockDocumentOverrides = {}): IDocu
         findNode: () => undefined,
         findNodes: () => [],
         findNodeDeep: () => undefined,
+        findNodeById: () => undefined,
         findNodesDeep: () => [],
         getChildren: () => [],
         addNodeObserver: () => {},

@@ -82,7 +82,16 @@ export class DefaultDataExchange implements IDataExchange {
 
     private async importStep(document: IDocument, file: File) {
         const content = new Uint8Array(await file.arrayBuffer());
-        return shapeConverter.convertFromSTEP(document, content);
+        // A STEP file is an assembly by construction: an import under a renderer that instances
+        // keeps the file's component hierarchy, with one node per distinct part whose mesh is shared
+        // among all the places the file puts it. The assembly form also reads the file off the main
+        // thread, so the window keeps painting while a large file is parsed; the parts begin to
+        // arrive — meshed in the renderer's Workers — as soon as that tree is in.
+        const options = { assembly: document.visual.context.supportsAssemblyNode };
+        if (options.assembly && shapeConverter.convertFromSTEPAsync) {
+            return shapeConverter.convertFromSTEPAsync(document, content, options);
+        }
+        return shapeConverter.convertFromSTEP(document, content, options);
     }
 
     async export(type: string, nodes: VisualNode[]): Promise<BlobPart[] | undefined> {

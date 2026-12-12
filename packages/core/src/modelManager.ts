@@ -29,6 +29,14 @@ function materialIdsOf(materialId: string | string[] | undefined): readonly stri
     return Array.isArray(materialId) ? materialId : [materialId];
 }
 
+/**
+ * A disposed node stays in the index until something asks for it: nothing notifies the
+ * manager when a history record releases the nodes it owns.
+ */
+function isDisposedNode(node: INode): boolean {
+    return (node as { isDisposed?: boolean }).isDisposed === true;
+}
+
 /** `node` itself or one below it — true when `ancestor` is on the parent chain. */
 function isSelfOrDescendant(node: INode, ancestor: INode): boolean {
     let current: INode | undefined = node;
@@ -59,6 +67,8 @@ export class ModelManager extends Observable {
         this._rootNode?.removePropertyChanged(this.handleRootNodeNameChanged);
         this._rootNode = value ?? new FolderNode({ document: this.document, name: this.document.name });
         this._rootNode.onPropertyChanged(this.handleRootNodeNameChanged);
+        // The whole tree was replaced (a load, a reset): nothing in the index can be trusted.
+        this._nodeById = undefined;
     }
 
     /**
@@ -118,6 +128,9 @@ export class ModelManager extends Observable {
 
     notifyNodeChanged(records: NodeRecord[]) {
         if (this._deserializing) return;
+        // Before the observers: a tree item built here reads `shapeType` off an instance,
+        // which resolves its source by id and must already see the node that just landed.
+        this.updateNodeIndex(records);
         this.resetDetachedCurrentNode(records);
         Transaction.add(this.document, new NodeLinkedListHistoryRecord(records));
         this._nodeChangedObservers.forEach((x) => {
@@ -177,6 +190,73 @@ export class ModelManager extends Observable {
     findNodeDeep(predicate: (value: INode) => boolean): INode | undefined;
     findNodeDeep(predicate: (value: INode) => boolean): INode | undefined {
         return this.findNode(predicate) ?? this.findComponentNodes(predicate)[0];
+    }
+
+    /**
+     * id → node, covering exactly what `findNodesDeep` can reach: the tree plus every
+     * Component's definition. Built on first use, then kept in step with each structural
+     * change, so a by-id lookup is a hash hit instead of a document walk.
+     *
+     * Instances resolve their source by id (`BodyInstanceNode.source`); with a walk per
+     * node, copying N instances over a document of N nodes costs a quadratic number of
+     * visits — it was 259 of the 295 ms a 2000-node copy took.
+     */
+    private _nodeById?: Map<string, INode>;
+
+    /** The node with this id, or undefined. O(1) once the index is warm. */
+    findNodeById(id: string): INode | undefined {
+        const index = this.nodeIndex();
+        const node = index.get(id);
+        // A node can leave the document without a "remove" record — a history record
+        // disposing its own pending insertion, say. Hand out nothing rather than a dead node.
+        if (node !== undefined && isDisposedNode(node)) {
+            index.delete(id);
+            return undefined;
+        }
+        return node;
+    }
+
+    private nodeIndex(): Map<string, INode> {
+        if (this._nodeById === undefined) {
+            this._nodeById = this.buildNodeIndex();
+        }
+        return this._nodeById;
+    }
+
+    private buildNodeIndex(): Map<string, INode> {
+        const index = new Map<string, INode>();
+        for (const node of this.findNodes()) index.set(node.id, node);
+        for (const node of this.findComponentNodes()) index.set(node.id, node);
+        return index;
+    }
+
+    /** A structural change already applied to the tree; index what it put in reach. */
+    private updateNodeIndex(records: readonly NodeRecord[]) {
+        // Built here rather than on the first lookup: a record can name a node the tree walk
+        // cannot reach. An import builds its folder detached and adds every child to it before
+        // the folder itself lands, and a `BodyInstanceNode` in that folder resolves its source by
+        // id as it is displayed — waiting for a lookup would index the tree without it.
+        const index = this.nodeIndex();
+        for (const record of records) {
+            // A removal is the only action that takes the node's subtree out of reach.
+            // A transfer lands the node somewhere else in the same breath, so it is indexed
+            // rather than dropped — and a stale entry only costs a hash slot.
+            if (record.action === "remove") this.removeFromIndex(index, record.node);
+            else this.addToIndex(index, record.node);
+        }
+    }
+
+    /** `node` and its descendants (the whole subtree `findNodeById` may be asked for). */
+    private addToIndex(index: Map<string, INode>, node: INode) {
+        index.set(node.id, node);
+        if (!NodeUtils.isLinkedListNode(node)) return;
+        for (const child of NodeUtils.findNodes(node)) index.set(child.id, child);
+    }
+
+    private removeFromIndex(index: Map<string, INode>, node: INode) {
+        index.delete(node.id);
+        if (!NodeUtils.isLinkedListNode(node)) return;
+        for (const child of NodeUtils.findNodes(node)) index.delete(child.id);
     }
 
     /** Tree nodes first, then every Component's nodes (nested components included). */
@@ -293,6 +373,7 @@ export class ModelManager extends Observable {
         this.materials.clear();
         this._rootNode = undefined;
         this._currentNode = undefined;
+        this._nodeById = undefined;
     }
 
     private readonly handleMaterialChanged = (args: CollectionChangedArgs) => {
@@ -315,6 +396,13 @@ export class ModelManager extends Observable {
 
     private readonly handleComponentChanged = (args: CollectionChangedArgs) => {
         if (args.action === "add") {
+            // A definition can be filled from freshly created nodes that never entered the
+            // tree (an Array's clones), so node records alone would leave them unfindable.
+            if (this._nodeById !== undefined) {
+                for (const component of args.items as Component[]) {
+                    for (const node of component.nodes) this.addToIndex(this._nodeById, node);
+                }
+            }
             Transaction.add(this.document, {
                 name: "ComponentChanged",
                 dispose() {},
@@ -322,6 +410,12 @@ export class ModelManager extends Observable {
                 redo: () => this.components.push(...args.items),
             });
         } else if (args.action === "remove") {
+            // What the definition held is reachable through nothing else once the Component
+            // leaves (a nested Component keeps its own entry in `components`, so a rebuild
+            // still finds its members). Rebuilding on the next lookup is exact, whereas
+            // unpicking the members one by one can leave a stale id behind when a member
+            // also sits in the tree.
+            this._nodeById = undefined;
             Transaction.add(this.document, {
                 name: "ComponentChanged",
                 dispose() {},

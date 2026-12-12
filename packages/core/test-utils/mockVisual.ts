@@ -125,6 +125,9 @@ export function createMockVisualContext(
 ): IVisualContext {
     return {
         shapeCount: 0,
+        // The folder-of-shapes import is what a mock context is assumed to draw: a test that wants
+        // the assembly import overrides this member.
+        supportsAssemblyNode: false,
         addVisualObject: () => {},
         boundingBoxIntersectFilter: () => [],
         removeVisualObject: () => {},

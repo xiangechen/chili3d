@@ -266,30 +266,24 @@ export class NodeUtils {
         return path;
     }
 
+    /**
+     * The first descendant of `parent` matching `predicate`, in pre-order.
+     *
+     * Iterative on purpose: the recursive form descended into `nextSibling`, so its depth
+     * was the sibling count — a flat folder of a few thousand nodes overflowed the stack.
+     */
     static findNode(parent: INodeLinkedList, predicate: (value: INode) => boolean) {
-        function findNodeRecursive(
-            node: INode | undefined,
-            predicate: (value: INode) => boolean,
-        ): INode | undefined {
-            if (!node) {
-                return undefined;
-            }
-
-            if (predicate(node)) {
-                return node;
-            }
-
-            if (NodeUtils.isLinkedListNode(node)) {
-                const found = findNodeRecursive(node.firstChild, predicate);
-                if (found) {
-                    return found;
-                }
-            }
-
-            return findNodeRecursive(node.nextSibling, predicate);
+        const stack: INode[] = parent.firstChild ? [parent.firstChild] : [];
+        while (stack.length > 0) {
+            const node = stack.pop();
+            if (node === undefined) break;
+            if (predicate(node)) return node;
+            // Pushed in reverse so the child is popped before its sibling — pre-order,
+            // the same order the recursive form visited.
+            if (node.nextSibling) stack.push(node.nextSibling);
+            if (NodeUtils.isLinkedListNode(node) && node.firstChild) stack.push(node.firstChild);
         }
-
-        return findNodeRecursive(parent.firstChild, predicate);
+        return undefined;
     }
 
     static findNodes(parent: INodeLinkedList, predicate?: (value: INode) => boolean) {
@@ -318,20 +312,19 @@ export class NodeUtils {
 
     static serializeNode(node: INode) {
         const nodes: Serialized[] = [];
-        NodeUtils.serializeNodeToArray(nodes, node, undefined);
-        return nodes;
-    }
+        // Iterative for the same reason as `findNode`: the sibling chain is as long as the
+        // document is wide, and recursing along it overflowed the stack on a large save.
+        const pending: [INode, string | undefined][] = [[node, undefined]];
+        for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+            const [current, parentId] = next;
+            const serialized: any = Serializer.serializeObject(current);
+            if (parentId) serialized["parentId"] = parentId;
+            nodes.push(serialized);
 
-    private static serializeNodeToArray(nodes: Serialized[], node: INode, parentId: string | undefined) {
-        const serialized: any = Serializer.serializeObject(node);
-        if (parentId) serialized["parentId"] = parentId;
-        nodes.push(serialized);
-
-        if (NodeUtils.isLinkedListNode(node) && node.firstChild) {
-            NodeUtils.serializeNodeToArray(nodes, node.firstChild, node.id);
-        }
-        if (node.nextSibling) {
-            NodeUtils.serializeNodeToArray(nodes, node.nextSibling, parentId);
+            if (current.nextSibling) pending.push([current.nextSibling, parentId]);
+            if (NodeUtils.isLinkedListNode(current) && current.firstChild) {
+                pending.push([current.firstChild, current.id]);
+            }
         }
         return nodes;
     }

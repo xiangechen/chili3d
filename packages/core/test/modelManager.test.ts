@@ -396,6 +396,131 @@ describe("ModelManager", () => {
         });
     });
 
+    describe("findNodeById", () => {
+        test("finds nodes in the tree and nodes a Component definition holds", () => {
+            const inTree = new FolderNode({ document: doc, name: "in-tree" });
+            modelManager.addNode(inTree);
+            const inComponent = newNode("in-component");
+            modelManager.components.push(
+                new Component({ name: "component", nodes: [inComponent as never], origin: XYZ.zero }),
+            );
+
+            expect(modelManager.findNodeById(inTree.id)).toBe(inTree);
+            // The index answers what `findNodeDeep` reaches, not just the document tree.
+            expect(modelManager.findNodeById(inComponent.id)).toBe(inComponent);
+            expect(modelManager.findNodeById("missing")).toBeUndefined();
+        });
+
+        test("sees a node added to a folder that is not in the tree yet", () => {
+            // An import fills its folder while that folder is still detached, and the nodes in
+            // it have to answer by id before the folder lands: an imported part's repeats are
+            // `BodyInstanceNode`s, and each resolves its source this way as it is displayed.
+            const folder = new FolderNode({ document: doc, name: "detached" });
+            const child = new FolderNode({ document: doc, name: "child" });
+            folder.add(child);
+
+            expect(modelManager.findNodeById(child.id)).toBe(child);
+        });
+
+        test("sees a node added after the index was built", () => {
+            expect(modelManager.findNodeById("missing")).toBeUndefined();
+
+            const node = new FolderNode({ document: doc, name: "late" });
+            modelManager.addNode(node);
+
+            expect(modelManager.findNodeById(node.id)).toBe(node);
+        });
+
+        test("sees a Component definition filled after the index was built", () => {
+            expect(modelManager.findNodeById("missing")).toBeUndefined();
+
+            const member = newNode("member");
+            modelManager.components.push(
+                new Component({ name: "component", nodes: [member as never], origin: XYZ.zero }),
+            );
+
+            expect(modelManager.findNodeById(member.id)).toBe(member);
+        });
+
+        test("forgets the members of a Component that leaves", () => {
+            const member = newNode("member");
+            const component = new Component({
+                name: "component",
+                nodes: [member as never],
+                origin: XYZ.zero,
+            });
+            modelManager.components.push(component);
+            expect(modelManager.findNodeById(member.id)).toBe(member);
+
+            modelManager.components.remove(component);
+
+            expect(modelManager.findNodeById(member.id)).toBeUndefined();
+        });
+
+        test("drops a removed subtree and restores it on undo", () => {
+            const folder = new FolderNode({ document: doc, name: "folder" });
+            const child = new FolderNode({ document: doc, name: "child" });
+            folder.add(child);
+            modelManager.addNode(folder);
+            expect(modelManager.findNodeById(child.id)).toBe(child);
+
+            modelManager.rootNode.remove(folder);
+            expect(modelManager.findNodeById(folder.id)).toBeUndefined();
+            expect(modelManager.findNodeById(child.id)).toBeUndefined();
+
+            doc.history.undo();
+            expect(modelManager.findNodeById(folder.id)).toBe(folder);
+            expect(modelManager.findNodeById(child.id)).toBe(child);
+        });
+
+        test("keeps a node that is retargeted by a move", () => {
+            const from = new FolderNode({ document: doc, name: "from" });
+            const to = new FolderNode({ document: doc, name: "to" });
+            const node = new FolderNode({ document: doc, name: "moving" });
+            modelManager.addNode(from, to);
+            from.add(node);
+            expect(modelManager.findNodeById(node.id)).toBe(node);
+
+            from.move(node, to);
+            expect(modelManager.findNodeById(node.id)).toBe(node);
+            expect(node.parent).toBe(to);
+        });
+
+        test("stops handing out a node that was disposed without a remove record", () => {
+            const node = new FolderNode({ document: doc, name: "doomed" });
+            modelManager.addNode(node);
+            expect(modelManager.findNodeById(node.id)).toBe(node);
+
+            // A history record can release a node it owns without a structural notification.
+            node.dispose();
+
+            expect(modelManager.findNodeById(node.id)).toBeUndefined();
+        });
+
+        test("keeps a node whose ownership was transferred", () => {
+            const node = new FolderNode({ document: doc, name: "transferred" });
+            modelManager.addNode(node);
+            expect(modelManager.findNodeById(node.id)).toBe(node);
+
+            // A transfer takes the node out of the tree in the same breath as it lands it in a
+            // Component definition, so the id must stay resolvable.
+            modelManager.rootNode.transfer(node);
+
+            expect(node.parent).toBeUndefined();
+            expect(modelManager.findNodeById(node.id)).toBe(node);
+        });
+
+        test("forgets the old tree when the root is replaced", () => {
+            const node = new FolderNode({ document: doc, name: "old" });
+            modelManager.addNode(node);
+            expect(modelManager.findNodeById(node.id)).toBe(node);
+
+            modelManager.rootNode = new FolderNode({ document: doc, name: "fresh" });
+
+            expect(modelManager.findNodeById(node.id)).toBeUndefined();
+        });
+    });
+
     describe("serialize", () => {
         test("should serialize components, nodes, and materials", () => {
             const childNode = new FolderNode({ document: doc, name: "child" });

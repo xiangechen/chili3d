@@ -102,9 +102,10 @@ function rangesMatchSources(payload: AssemblyMeshPayload, faceCount: number, edg
 
 /// A BREP round trip that keeps every sub-shape but reorders them would pass the count check and label
 /// each range with the wrong face/edge. The meshed geometry is therefore measured against the kernel's
-/// own reading: the triangulation is within the mesher's deflection (`ANGLE_DEFLECTION` is 0.2 rad —
-/// measured under 0.4 % on box, cylinder and sphere faces, under 0.05 % on edge polylines), so a
-/// reordered range falls outside the tolerance.
+/// own reading: a face and an edge are compared by area and length, and the tolerance only has to absorb
+/// the tessellation itself — an inscribed curved face comes out a little small when the mesh is coarse
+/// (at the mesher's 0.5 rad, 108 of a 1457-part STEP assembly tripped a 2 % bound), while a reordered
+/// range is off by a whole face, far outside it.
 const RANGE_DEVIATION = 0.02;
 
 function rangesMatchGeometry(

@@ -68,6 +68,9 @@ function isPhysicalMaterial(material: ThreeMaterial): material is MeshPhysicalMa
 }
 
 export class ThreeVisualContext implements IVisualContext {
+    /// Three has no part/instance path: an `AssemblyNode` falls back to the folder import, which
+    /// draws each placement as its own shape node.
+    readonly supportsAssemblyNode = false;
     private readonly _visualNodeMap = new Map<IVisualObject, INode>();
     private readonly _NodeVisualMap = new Map<INode, IVisualObject & Object3D>();
     private readonly _annotationBatches = new Map<Object3D, AnnotationBatch>();

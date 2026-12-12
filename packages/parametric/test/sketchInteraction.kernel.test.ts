@@ -375,8 +375,10 @@ describe("sketch geometry rewrites", () => {
         const box = extent(body);
         expect(round(box[2])).toBe(0);
         expect(round(box[5])).toBe(40);
-        // The bulge is along the sketch's v axis (y), where the arc bulges out.
-        expect(round(box[4])).toBe(60);
+        // The bulge is along the sketch's v axis (y), where the arc bulges out. The extent is read from
+        // the tessellation, which is inscribed in the surface, so it lands just inside the arc's 60 by up
+        // to the mesher's linear deflection rather than on it.
+        expect(box[4]).toBeCloseTo(60, 0);
         expect(round(box[3])).toBe(50);
     });
 });

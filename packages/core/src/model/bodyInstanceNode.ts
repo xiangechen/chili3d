@@ -122,7 +122,10 @@ export class BodyInstanceNode extends ShapeNode {
                 ),
             );
         }
-        if (options.transform !== undefined) this.transform = options.transform;
+        // The initial value skips the setter: construction is not an edit. Going through it
+        // would leave a PropertyHistoryRecord for every copy (8000 for an array), and emit to
+        // observers that do not exist yet.
+        if (options.transform !== undefined) this.setPrivateValue("transform", options.transform);
     }
 
     get source(): ShapeNode | undefined {
@@ -132,8 +135,9 @@ export class BodyInstanceNode extends ShapeNode {
         if (this._source !== undefined && !this._source.isDisposed) return this._source;
         this._source = undefined;
 
-        // `findNodeDeep` reaches nodes moved into a Component definition.
-        const found = this.document.modelManager.findNodeDeep((x) => x.id === this.sourceId);
+        // The index reaches nodes moved into a Component definition, and answers in O(1): a
+        // document walk here would make copying N instances quadratic.
+        const found = this.document.modelManager.findNodeById(this.sourceId);
         // A self-reference would read this node's shape forever; a disposed node is no
         // longer a valid target. Both are treated as dangling.
         const source = found === this || (found instanceof ShapeNode && found.isDisposed) ? undefined : found;

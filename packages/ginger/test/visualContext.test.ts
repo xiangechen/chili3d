@@ -75,25 +75,25 @@ describe("GingerVisualContext incremental editing", () => {
         rs.restoreAllMocks();
     });
 
-    test("syncs an empty assembly without enumerating ordinary visuals", async () => {
+    test("schedules an empty assembly without enumerating ordinary visuals", async () => {
         const document = new TestDocument();
         const context = new GingerVisualContext(document);
         try {
             addSolid(context, document);
             const visuals = rs.spyOn(context, "visuals");
-            const assembly = context as unknown as { assembly: { sync(...args: unknown[]): Promise<void> } };
-            const sync = rs.spyOn(assembly.assembly, "sync");
+            const assembly = context as unknown as { assembly: { schedule(...args: unknown[]): void } };
+            const schedule = rs.spyOn(assembly.assembly, "schedule");
 
             await context.updateAssembly({ isBoundsVisible: () => true });
             expect(visuals).not.toHaveBeenCalled();
-            expect(sync).toHaveBeenCalledOnce();
+            expect(schedule).toHaveBeenCalledOnce();
             expect(context.usesNativeAssemblyStreaming()).toBe(false);
         } finally {
             context.dispose();
         }
     });
 
-    test("passes only assembly nodes to the residency sync and none once they are removed", async () => {
+    test("passes only assembly nodes to the residency schedule and none once they are removed", async () => {
         const document = new TestDocument();
         const context = new GingerVisualContext(document);
         try {
@@ -107,16 +107,16 @@ describe("GingerVisualContext incremental editing", () => {
             });
             context.addNode([assembly]);
             const internals = context as unknown as {
-                assembly: { sync(nodes: unknown[], visible: unknown): Promise<void> };
+                assembly: { schedule(nodes: unknown[], visible: unknown): void };
             };
-            const sync = rs.spyOn(internals.assembly, "sync");
+            const schedule = rs.spyOn(internals.assembly, "schedule");
 
             await context.updateAssembly({ isBoundsVisible: () => true });
-            expect(sync.mock.calls[0][0]).toEqual([assembly]);
+            expect(schedule.mock.calls[0][0]).toEqual([assembly]);
 
             context.removeNode([assembly]);
             await context.updateAssembly({ isBoundsVisible: () => true });
-            expect(sync.mock.calls[1][0]).toEqual([]);
+            expect(schedule.mock.calls[1][0]).toEqual([]);
         } finally {
             context.dispose();
         }

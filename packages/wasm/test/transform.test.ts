@@ -64,10 +64,12 @@ describe("OccShape transforms", () => {
         // by OCCT as a b-spline), so the rims are no longer reported as circles.
         expect(roundEdgeTypes(scaled).every((type) => type !== "circle")).toBe(true);
         expect(roundEdgeTypes(scaled).length).toBeGreaterThanOrEqual(2);
-        // the body is three times as tall, its footprint untouched by a z-only scale
+        // the body is three times as tall, its footprint untouched by a z-only scale. The footprint is
+        // read off the tessellation, inscribed in the surface, so it sits within the mesher's linear
+        // deflection of ±5 instead of exactly on it.
         const boxed = scaled.boundingBox()!;
         expect(new XYZ(boxed.max).z).toBeCloseTo(30);
-        expect(new XYZ(boxed.max).x).toBeCloseTo(5);
-        expect(new XYZ(boxed.min).x).toBeCloseTo(-5);
+        expect(new XYZ(boxed.max).x).toBeCloseTo(5, 1);
+        expect(new XYZ(boxed.min).x).toBeCloseTo(-5, 1);
     });
 });
