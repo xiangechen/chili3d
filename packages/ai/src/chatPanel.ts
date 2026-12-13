@@ -2182,7 +2182,12 @@ export class ChatPanel extends HTMLElement {
             .filter((node): node is INode => node !== undefined);
         if (nodes.length === 0) return;
         document.selection.setSelectedNodes(nodes, false);
-        document.application?.activeView?.cameraController.fitContent({ duration: CAMERA_FLY_DURATION });
+        // Name the nodes: "auto" would frame the body or sketch an editing session owns,
+        // not the node the card just asked to reveal.
+        document.application?.activeView?.cameraController.fitContent({
+            duration: CAMERA_FLY_DURATION,
+            nodes,
+        });
     }
 
     /**

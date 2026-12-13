@@ -9,6 +9,7 @@ import {
     type IApplication,
     type IDocument,
     Id,
+    type INode,
     InternalClassName,
     type IPicker,
     type ISelection,
@@ -35,6 +36,8 @@ export class Document extends Observable implements IDocument {
     readonly modelManager: ModelManager;
     /** Document-wide parameters shared by every body and sketch. */
     readonly variables: IVariableTable;
+    /** Set by an editing session — see `IDocument.editingNodes`. */
+    editingNodes: readonly INode[] | undefined;
     userData: Record<string, unknown> = {};
 
     static readonly version = __DOCUMENT_VERSION__;

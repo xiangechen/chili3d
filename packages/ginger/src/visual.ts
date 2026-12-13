@@ -85,7 +85,7 @@ export class GingerViewHandler implements IEventHandler {
         if (event.buttons !== MOUSE_MIDDLE) return;
         this.clearTimer();
         if (this.lastDown !== undefined && this.lastDown + DOUBLE_CLICK_MS > Date.now()) {
-            // Middle-button double-click: reframe on the current selection (or everything if nothing is selected), same as Three.
+            // Middle-button double-click: reframe on what Fit frames — the editing session's target, else the selection, else everything — same as Three.
             this.lastDown = undefined;
             view.cameraController.fitContent({ duration: CAMERA_FLY_DURATION });
             view.update();

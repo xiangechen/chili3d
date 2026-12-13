@@ -6,6 +6,7 @@ import {
     History,
     type IApplication,
     type IDocument,
+    type INode,
     InternalClassName,
     type IPicker,
     type ISelection,
@@ -32,6 +33,7 @@ export class TestDocument implements IDocument {
     userData?: Record<string, unknown> | undefined;
     modelManager: ModelManager;
     variables: IVariableTable;
+    editingNodes: readonly INode[] | undefined;
     acts: ObservableCollection<Act> = new ObservableCollection<Act>();
 
     onPropertyChanged<K extends keyof this>(_handler: PropertyChangedHandler<this, K>): void {

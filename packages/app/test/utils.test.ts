@@ -126,6 +126,7 @@ describe("importFiles", () => {
 
             try {
                 let fitContentCalled = false;
+                let fitContentOptions: { scope?: string } | undefined;
                 let importCalled = false;
                 let importFilesArg: File[] | FileList | undefined;
 
@@ -143,8 +144,9 @@ describe("importFiles", () => {
                 const view = createMockView({
                     document: doc,
                     cameraController: {
-                        fitContent: () => {
+                        fitContent: (options?: { scope?: string }) => {
                             fitContentCalled = true;
+                            fitContentOptions = options;
                         },
                     },
                 } as unknown as Partial<IView>);
@@ -159,6 +161,8 @@ describe("importFiles", () => {
                 expect(importCalled).toBe(true);
                 expect(importFilesArg).toBe(files);
                 expect(fitContentCalled).toBe(true);
+                // The selection-or-scene fit, not whatever an editing session owns.
+                expect(fitContentOptions?.scope).toBe("selection");
             } finally {
                 PubSub.default.pub = originalPub;
             }

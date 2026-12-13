@@ -1,7 +1,16 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { type ICameraController, type INode, Plane, PubSub, Result, XYZ } from "@chili3d/core";
+import {
+    CAMERA_FLY_DURATION,
+    Component,
+    type ICameraController,
+    type INode,
+    Plane,
+    PubSub,
+    Result,
+    XYZ,
+} from "@chili3d/core";
 import {
     createMockApplication,
     createMockView,
@@ -47,7 +56,7 @@ function setup() {
             delete (globalThis as any).shapeFactory;
         }
     };
-    return { doc, restoreFactory };
+    return { doc, camera, restoreFactory };
 }
 
 describe("tree double-click entry", () => {
@@ -68,6 +77,90 @@ describe("tree double-click entry", () => {
             expect(second?.node).toBe(node);
             second!.exit();
         } finally {
+            restoreFactory();
+        }
+    });
+
+    test("entering a sketch frames the sketch and names it for later fits", () => {
+        const { doc, camera, restoreFactory } = setup();
+        const seen: (readonly INode[] | undefined)[] = [];
+        camera.fitContent.mockImplementation(() => {
+            // The move reads the field, so the value at call time is what the camera frames.
+            seen.push(doc.editingNodes);
+        });
+        try {
+            const node = new SketchNode({ document: doc, plane: Plane.XY });
+
+            SketchEditor.enter(node);
+
+            // The session named the sketch before the camera move, so the move's "auto" fit
+            // frames the sketch; leaving clears it, returning Fit to the viewport default.
+            expect(camera.fitContent).toHaveBeenCalledWith({ duration: CAMERA_FLY_DURATION });
+            expect(seen).toEqual([[node]]);
+            expect(doc.editingNodes).toEqual([node]);
+
+            SketchEditor.exit();
+            expect(doc.editingNodes).toBeUndefined();
+        } finally {
+            if (SketchEditor.getActive()) SketchEditor.exit();
+            restoreFactory();
+        }
+    });
+
+    test("leaving a sketch hands the target back to a body edit underneath it", () => {
+        const { doc, restoreFactory } = setup();
+        try {
+            const body = new SketchNode({ document: doc, plane: Plane.XY });
+            doc.modelManager.addNode(body);
+            doc.editingNodes = [body];
+
+            const node = new SketchNode({ document: doc, plane: Plane.XY });
+            SketchEditor.enter(node);
+            expect(doc.editingNodes).toEqual([node]);
+
+            SketchEditor.exit();
+            expect(doc.editingNodes).toEqual([body]);
+        } finally {
+            if (SketchEditor.getActive()) SketchEditor.exit();
+            restoreFactory();
+        }
+    });
+
+    test("leaving a sketch restores a target a component owns outside the tree", () => {
+        const { doc, restoreFactory } = setup();
+        try {
+            const source = new SketchNode({ document: doc, plane: Plane.XY });
+            doc.modelManager.components.push(
+                new Component({ name: "component", nodes: [source as never], origin: XYZ.zero }),
+            );
+            doc.editingNodes = [source];
+
+            const node = new SketchNode({ document: doc, plane: Plane.XY });
+            SketchEditor.enter(node);
+            SketchEditor.exit();
+
+            expect(doc.editingNodes).toEqual([source]);
+        } finally {
+            if (SketchEditor.getActive()) SketchEditor.exit();
+            restoreFactory();
+        }
+    });
+
+    test("leaving a sketch drops a target whose node was removed during the session", () => {
+        const { doc, restoreFactory } = setup();
+        try {
+            const removed = new SketchNode({ document: doc, plane: Plane.XY });
+            doc.modelManager.addNode(removed);
+            doc.editingNodes = [removed];
+
+            const node = new SketchNode({ document: doc, plane: Plane.XY });
+            SketchEditor.enter(node);
+            doc.modelManager.rootNode.remove(removed);
+            SketchEditor.exit();
+
+            expect(doc.editingNodes).toBeUndefined();
+        } finally {
+            if (SketchEditor.getActive()) SketchEditor.exit();
             restoreFactory();
         }
     });

@@ -11,8 +11,11 @@ export async function importFiles(application: IApplication, files: File[] | Fil
             await Transaction.executeAsync(document, "import model", async () => {
                 await document.application.dataExchange.import(document, files);
             });
+            // Frame the selection or the whole scene — not whatever an editing session
+            // owns, which is what "auto" would pick while a body or sketch is open.
             document.application.activeView?.cameraController.fitContent({
                 duration: CAMERA_FLY_DURATION,
+                scope: "selection",
             });
         },
         "toast.excuting{0}",

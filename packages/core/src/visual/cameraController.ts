@@ -3,6 +3,7 @@
 
 import type { IDisposable, IPropertyChanged } from "../foundation";
 import type { XYZ, XYZLike } from "../math";
+import type { INode } from "../model";
 
 export type CameraType = "perspective" | "orthographic";
 
@@ -13,9 +14,19 @@ export interface CameraTransitionOptions {
     /** Milliseconds to reach the pose; 0 or omitted puts the camera there at once. */
     duration?: number;
     /**
-     * What `fitContent` frames. "auto" (default) frames the selection when there is one and the
-     * whole scene otherwise; "all" ignores the selection; "selection" frames only the selection,
-     * falling back to everything when nothing is selected.
+     * Nodes to frame instead of what `scope` would pick. A caller that knows its target
+     * passes it here — a card that reveals the node it names, a capture that must be
+     * comparable. A non-empty list wins under every scope; otherwise "auto" consults the
+     * document's `editingNodes` and then the selection, while "all" and "selection" want
+     * exactly what they say. An empty list names no target and is treated as not specified.
+     * Only `fitContent` reads it.
+     */
+    nodes?: readonly INode[];
+    /**
+     * What `fitContent` frames. "auto" (default) frames the editing session's nodes (the
+     * document's `editingNodes`) or the selection when there is one and the whole scene
+     * otherwise; "all" ignores both; "selection" frames only the selection, falling back to
+     * everything when nothing is selected.
      */
     scope?: "auto" | "all" | "selection";
     /**

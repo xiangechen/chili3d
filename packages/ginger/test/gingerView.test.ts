@@ -5,6 +5,7 @@ import {
     Config,
     defaultFontService,
     EditableShapeNode,
+    type INode,
     type ISubShape,
     type IView,
     Logger,
@@ -86,7 +87,7 @@ function createScene() {
     };
 }
 
-function addSolid(context: GingerVisualContext, document: TestDocument) {
+function addSolid(context: GingerVisualContext, document: TestDocument, size = 1) {
     const solid = new MockShape({ id: "solid" });
     const face = Object.assign(new MockShape({ id: "face", shapeType: ShapeTypes.face }), {
         index: 0,
@@ -95,7 +96,7 @@ function addSolid(context: GingerVisualContext, document: TestDocument) {
     Object.defineProperty(solid, "mesh", {
         value: {
             faces: {
-                position: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+                position: new Float32Array([0, 0, 0, size, 0, 0, 0, size, 0]),
                 normal: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
                 uv: new Float32Array([0, 0, 1, 0, 0, 1]),
                 index: new Uint32Array([0, 1, 2]),
@@ -306,6 +307,91 @@ describe("GingerView", () => {
             expect(frames).toHaveLength(1);
         } finally {
             rs.unstubAllGlobals();
+            view.close();
+            scene.context.dispose();
+        }
+    });
+
+    test("fitContent frames the document's editing nodes before the selection", () => {
+        const scene = createScene();
+        const selected = addSolid(scene.context, scene.document);
+        const edited = addSolid(scene.context, scene.document, 100);
+        scene.document.selection.getSelectedNodes = () => [selected];
+        scene.document.editingNodes = [edited];
+        const view = scene.createView();
+        try {
+            view.cameraController.fitContent({ duration: 0, aspect: 1 });
+
+            // The 100-size edited body, not the selected 1-size one.
+            const radius = Math.sqrt(2 * 100 * 100) / 2;
+            const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+            expect(
+                view.cameraController.cameraPosition.distanceTo(view.cameraController.cameraTarget),
+            ).toBeCloseTo(expectedDistance);
+        } finally {
+            view.close();
+            scene.context.dispose();
+        }
+    });
+
+    test("fitContent names explicit nodes over the document's editing nodes", () => {
+        const scene = createScene();
+        const edited = addSolid(scene.context, scene.document, 1);
+        const named = addSolid(scene.context, scene.document, 100);
+        scene.document.selection.getSelectedNodes = () => [];
+        scene.document.editingNodes = [edited];
+        const view = scene.createView();
+        try {
+            view.cameraController.fitContent({ duration: 0, aspect: 1, nodes: [named] });
+
+            const radius = Math.sqrt(2 * 100 * 100) / 2;
+            const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+            expect(
+                view.cameraController.cameraPosition.distanceTo(view.cameraController.cameraTarget),
+            ).toBeCloseTo(expectedDistance);
+        } finally {
+            view.close();
+            scene.context.dispose();
+        }
+    });
+
+    test("fitContent treats an empty nodes list as unspecified", () => {
+        const scene = createScene();
+        const edited = addSolid(scene.context, scene.document, 1);
+        addSolid(scene.context, scene.document, 1000); // on screen, but not the target
+        scene.document.selection.getSelectedNodes = () => [];
+        scene.document.editingNodes = [edited];
+        const view = scene.createView();
+        try {
+            view.cameraController.fitContent({ duration: 0, aspect: 1, nodes: [] });
+
+            // The session's 1-size body, not the 1000-size body the scene fallback would take.
+            const radius = Math.sqrt(2) / 2;
+            const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+            expect(
+                view.cameraController.cameraPosition.distanceTo(view.cameraController.cameraTarget),
+            ).toBeCloseTo(expectedDistance);
+        } finally {
+            view.close();
+            scene.context.dispose();
+        }
+    });
+
+    test("fitContent falls back to the scene when the target has no visual", () => {
+        const scene = createScene();
+        addSolid(scene.context, scene.document, 100);
+        scene.document.selection.getSelectedNodes = () => [];
+        scene.document.editingNodes = [{ id: "ghost" } as unknown as INode];
+        const view = scene.createView();
+        try {
+            view.cameraController.fitContent({ duration: 0, aspect: 1 });
+
+            const radius = Math.sqrt(2 * 100 * 100) / 2;
+            const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+            expect(
+                view.cameraController.cameraPosition.distanceTo(view.cameraController.cameraTarget),
+            ).toBeCloseTo(expectedDistance);
+        } finally {
             view.close();
             scene.context.dispose();
         }

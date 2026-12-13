@@ -6,6 +6,7 @@ import {
     type CameraType,
     Config,
     type ICameraController,
+    type INode,
     type IVisualObject,
     isReferenceGeometryNode,
     MathUtils,
@@ -276,7 +277,7 @@ export class CameraController extends Observable implements ICameraController {
 
     fitContent(options?: CameraTransitionOptions): void {
         const context = this.view.document.visual.context as ThreeVisualContext;
-        const sphere = this.getBoundingSphere(context, options?.scope);
+        const sphere = this.getBoundingSphere(context, options);
         // The limiting half-angle: the vertical one for a landscape frame, the narrower horizontal
         // one for a portrait frame. `aspect` lets a capture fit the shape it is about to render
         // rather than the viewport the user happens to have.
@@ -300,38 +301,70 @@ export class CameraController extends Observable implements ICameraController {
         );
     }
 
-    private getBoundingSphere(context: ThreeVisualContext, scope: "auto" | "all" | "selection" = "auto") {
+    private getBoundingSphere(context: ThreeVisualContext, options?: CameraTransitionOptions) {
+        const scope = options?.scope ?? "auto";
         // "all" exists for captures that must be comparable: the user's current selection would
-        // otherwise decide the framing, so two frames of the same model could differ.
+        // otherwise decide the framing, so two frames of the same model could differ. An
+        // editing session likewise names the nodes it edits: Fit frames the body or sketch
+        // being edited, not the bodies its isolation may be hiding.
+        const nodes = this.resolveFitNodes(options, scope);
         const shapes = scope === "all" ? [] : this.view.document.selection.getSelectedVisualNodes();
 
         const box = new Box3();
-        if (shapes.length === 0) {
-            // Reference geometry (a datum plane's display square) is not model content:
-            // including it makes Fit frame a 500 mm helper square instead of the part.
-            // Recurse so a plane nested in a Group/Component visual is skipped too.
-            const visit = (object: Object3D) => {
-                const node = context.getNode(object as unknown as IVisualObject);
-                if (node !== undefined && isReferenceGeometryNode(node)) return;
-                if (object.children.length === 0) {
-                    this.expandValidBox(box, object);
-                    return;
+        for (const node of nodes ?? []) {
+            const visual = context.getVisual(node);
+            if (visual !== undefined) this.expandValidBox(box, visual as unknown as Object3D);
+        }
+        // A named target whose visual is not registered adds no box; fall back to what is
+        // on screen instead of framing the origin.
+        if (box.isEmpty()) {
+            if (shapes.length === 0) {
+                // Reference geometry (a datum plane's display square) is not model content:
+                // including it makes Fit frame a 500 mm helper square instead of the part.
+                // Recurse so a plane nested in a Group/Component visual is skipped too.
+                const visit = (object: Object3D) => {
+                    const node = context.getNode(object as unknown as IVisualObject);
+                    if (node !== undefined && isReferenceGeometryNode(node)) return;
+                    if (object.children.length === 0) {
+                        this.expandValidBox(box, object);
+                        return;
+                    }
+                    for (const child of object.children) visit(child);
+                };
+                for (const child of context.visualShapes.children) visit(child);
+            } else {
+                for (const shape of shapes) {
+                    this.expandValidBox(box, context.getVisual(shape) as ThreeGeometry);
                 }
-                for (const child of object.children) visit(child);
-            };
-            for (const child of context.visualShapes.children) visit(child);
-        } else {
-            for (const shape of shapes) {
-                this.expandValidBox(box, context.getVisual(shape) as ThreeGeometry);
             }
         }
 
         const sphere = new Sphere();
         box.getBoundingSphere(sphere);
-        if (sphere.radius < 0) {
+        // `makeEmpty` reports -1 for an empty box, and a zero-extent target gives a zero
+        // radius — neither leaves a direction to frame from. Both get the stand-in size the
+        // ginger backend uses, so the backends frame the same content the same way.
+        if (!(sphere.radius > 0)) {
             sphere.radius = SHAPE_EMPTY_SIZE;
         }
         return sphere;
+    }
+
+    /**
+     * What the fit frames besides the scene: nodes the caller named, else the nodes the
+     * document's editing session is editing. Only "auto" consults the session — "all" and
+     * "selection" are requests for exactly what they say. An explicit `nodes` still wins
+     * under either, because a caller that names nodes has already made the narrower choice.
+     */
+    private resolveFitNodes(
+        options: CameraTransitionOptions | undefined,
+        scope: "auto" | "all" | "selection",
+    ): readonly INode[] | undefined {
+        // An empty list names no target, so it reads as "not specified" rather than as an
+        // instruction to frame nothing.
+        if (options?.nodes !== undefined && options.nodes.length > 0) return options.nodes;
+        if (scope !== "auto") return undefined;
+        return this.view.document.editingNodes;
     }
 
     private expandValidBox(target: Box3, object: Object3D) {

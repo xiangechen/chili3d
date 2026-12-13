@@ -3,6 +3,7 @@
 
 import type { IApplication } from "./application";
 import type { History, IDisposable, IPropertyChanged, ObservableCollection } from "./foundation";
+import type { INode } from "./model";
 import type { ModelManager } from "./modelManager";
 import type { IVariableTable } from "./parameters/variableTable";
 import type { IPicker, ISelection } from "./selection";
@@ -24,6 +25,18 @@ export interface IDocument extends IPropertyChanged, IDisposable {
     readonly variables: IVariableTable;
     name: string;
     acts: ObservableCollection<Act>;
+    /**
+     * The nodes the document's editing session is editing — a body edited directly, a
+     * sketch. Fit's "auto" scope frames them instead of the whole scene, whose other bodies
+     * a hide isolation may have taken out of view. A temporary pick swapping
+     * `visual.eventHandler` does not disturb it: the session still owns the document.
+     *
+     * A session publishes it while it runs and clears — or hands back — the target when it
+     * ends. Untouched, the viewport's default — the selection when there is one, the whole
+     * scene otherwise — applies. A caller that must frame something else names its nodes on
+     * `fitContent`.
+     */
+    editingNodes: readonly INode[] | undefined;
     userData?: Record<string, unknown>;
     save(): Promise<void>;
     close(): Promise<void>;

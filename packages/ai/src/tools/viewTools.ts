@@ -569,7 +569,9 @@ function fitContentTool(): Tool {
         handler: async () => {
             const view = globalThis.app.activeView;
             if (!view) return textResult({ error: "no active view" });
-            view.cameraController.fitContent({ duration: CAMERA_FLY_DURATION });
+            // The tool's contract is selection-first: "auto" would frame an editing
+            // session's target instead of the selection it documents.
+            view.cameraController.fitContent({ duration: CAMERA_FLY_DURATION, scope: "selection" });
             view.update();
             return textResult({ ok: true });
         },

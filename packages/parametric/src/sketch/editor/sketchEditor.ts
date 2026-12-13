@@ -12,6 +12,7 @@ import {
     type IDisposable,
     type IDocument,
     type IEventHandler,
+    type INode,
     type IView,
     LENGTH_UNITS,
     Logger,
@@ -190,6 +191,10 @@ export class SketchEditor implements IDisposable {
 
     private readonly eventHandler: SketchEventHandler;
     private readonly savedHandler: IEventHandler;
+    /** The target the session found; returned to only while the node it names still exists. */
+    private readonly savedEditingNodes: IDocument["editingNodes"];
+    /** The `document.editingNodes` array this session published; used to clear only its own. */
+    private readonly editingTarget: readonly INode[];
     private readonly savedWorkplane: IView["workplane"];
     private readonly savedCamera: SavedCamera;
     private pickRequest?: PickRequest;
@@ -275,8 +280,13 @@ export class SketchEditor implements IDisposable {
             this.savedCamera = this.captureCamera();
             this.savedWorkplane = this.view.workplane;
             this.savedHandler = document.visual.eventHandler;
-            // queued before the camera move, so a throw mid-move still restores it
+            this.savedEditingNodes = document.editingNodes;
+            // Named before the camera move: the move frames what this session edits.
+            this.editingTarget = [this.node];
+            document.editingNodes = this.editingTarget;
+            // queued before the camera move, so a throw mid-move still restores them
             teardown.push(() => this.restoreViewState());
+            teardown.push(() => this.restoreEditingTarget());
             this.lockCameraOntoPlane(this.view);
 
             this.eventHandler = this.installEventHandler();
@@ -695,6 +705,8 @@ export class SketchEditor implements IDisposable {
         controller.lookAt(plane.origin.add(plane.normal.multiply(distance)), plane.origin, plane.yvec, {
             duration: CAMERA_FLY_DURATION,
         });
+        // The session named the sketch as its editing target before this move, so "auto"
+        // frames the sketch, not the model it sits on.
         controller.fitContent({ duration: CAMERA_FLY_DURATION });
         view.workplane = plane;
     }
@@ -1367,11 +1379,33 @@ export class SketchEditor implements IDisposable {
         this.eventHandler.dispose();
         this.annotations.dispose();
         this.document.visual.eventHandler = this.savedHandler;
+        this.restoreEditingTarget();
         this.restoreViewState();
         this.setCanRotate(true);
         this.solver.dispose();
         PubSub.default.pub("clearStatusBarTip");
         PubSub.default.remove("activeViewChanged", this.onActiveViewChanged);
+    }
+
+    /**
+     * Hands the Fit target back to the session the sketch found — a body edit underneath it
+     * — but only while this sketch still owns the field and that session's node is still in
+     * the document. `findNodeDeep` reaches a node a Component owns outside the tree (a
+     * grouped source edited through its instance); `findNode` would read it as deleted. A
+     * node that was really removed is not restored, and a target another session has since
+     * published is left alone.
+     *
+     * Known limit: the engine cannot see the Pro editor stack, so an under-session that
+     * *ends* while the sketch is open is still restored if its node survives. Two sessions
+     * running over one document are not otherwise supported either.
+     */
+    private restoreEditingTarget(): void {
+        if (this.document.editingNodes !== this.editingTarget) return;
+        const saved = this.savedEditingNodes;
+        const alive =
+            saved !== undefined &&
+            saved.every((node) => this.document.modelManager.findNodeDeep((n) => n === node) !== undefined);
+        this.document.editingNodes = alive ? saved : undefined;
     }
 
     private restoreViewState(): void {

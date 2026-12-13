@@ -1093,9 +1093,10 @@ describe("ChatPanel", () => {
         expect(link.textContent).toBe("ai.tool.created");
         link.click();
 
-        // One click from "it made a box" to the box being selected and framed.
+        // One click from "it made a box" to the box being selected and framed. The nodes are
+        // named, so an editing session cannot redirect the fit to the body it edits.
         expect(selected).toEqual([["node-1"]]);
-        expect(fitContent).toHaveBeenCalledTimes(1);
+        expect(fitContent).toHaveBeenCalledWith(expect.objectContaining({ nodes: [box] }));
     });
 
     test("leaves removed nodes unclickable, since they no longer exist", async () => {

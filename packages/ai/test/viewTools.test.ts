@@ -279,7 +279,9 @@ describe("fit_content tool", () => {
 
         const result = (await getTool().handler({})) as { content: string };
 
-        expect(fitContent).toHaveBeenCalledTimes(1);
+        // Selection-first, as the tool's description promises: "auto" would frame an
+        // editing session's target instead.
+        expect(fitContent).toHaveBeenCalledWith(expect.objectContaining({ scope: "selection" }));
         expect(update).toHaveBeenCalledTimes(1);
         expect(JSON.parse(result.content)).toEqual({ ok: true });
     });

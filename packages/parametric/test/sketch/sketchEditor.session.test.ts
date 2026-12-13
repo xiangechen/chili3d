@@ -536,6 +536,10 @@ describe("SketchEditor session statics", () => {
             };
             const oldWorkplane = view.workplane;
 
+            // a body edit under the sketch owns the Fit target; the failed sketch must
+            // hand it back rather than strand its own
+            doc.editingNodes = [body];
+
             // solve() is the last stateful constructor step; activeEditor is never
             // published, so the constructor itself must undo every earlier step.
             expect(() => SketchEditor.enter(node)).toThrow("solver exploded");
@@ -546,6 +550,7 @@ describe("SketchEditor session statics", () => {
             expect(camera.cameraType).toBe("perspective");
             expect(view.workplane).toBe(oldWorkplane);
             expect(doc.visual.eventHandler).toBe(oldHandler);
+            expect(doc.editingNodes).toEqual([body]);
             expect((doc.visual.viewHandler as any).canRotate).toBe(true);
             expect(setNodeOnTop).toHaveBeenLastCalledWith([node], false);
             expect(node.visible).toBe(false);
@@ -589,6 +594,7 @@ describe("SketchEditor session statics", () => {
             expect(node.showProfileFaces).toBe(true);
             expect(node.visible).toBe(false);
             expect(doc.visual.eventHandler).toBe(oldHandler);
+            expect(doc.editingNodes).toBeUndefined();
         } finally {
             SketchEditor.exit();
             restoreFactory();

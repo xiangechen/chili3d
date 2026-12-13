@@ -921,14 +921,24 @@ export class GingerView extends Observable implements IView {
     }
 
     private fitBounds(options?: CameraTransitionOptions): { center: XYZ; radius: number } | undefined {
+        // A caller's explicit nodes (an empty list names none), or — in "auto" scope only —
+        // the nodes the document's editing session is editing (the body or sketch), come
+        // before the selection. "all"/"selection" ask for exactly what they say.
+        const explicit = options?.nodes !== undefined && options.nodes.length > 0 ? options.nodes : undefined;
+        const targets =
+            explicit ??
+            (options?.scope === undefined || options.scope === "auto"
+                ? this.document.editingNodes
+                : undefined);
         const selected = this.document.selection.getSelectedNodes();
         const useSelection =
             options?.scope === "selection" || (options?.scope !== "all" && selected.length > 0);
-        const nodes =
+        const fallback =
             useSelection && selected.length ? selected : this.context.visuals().map((visual) => visual.node);
-        const boxes = nodes
-            .map((node) => this.context.getVisual(node)?.worldBoundingBox())
-            .filter((box) => box !== undefined);
+        // A named target whose visual is not registered adds no box; frame what is on
+        // screen — the selection, else the whole scene — as the three backend does.
+        let boxes = targets !== undefined && targets.length > 0 ? this.worldBoxes(targets) : [];
+        if (boxes.length === 0) boxes = this.worldBoxes(fallback);
         if (!boxes.length) return undefined;
         const min = { x: Infinity, y: Infinity, z: Infinity };
         const max = { x: -Infinity, y: -Infinity, z: -Infinity };
@@ -938,6 +948,12 @@ export class GingerView extends Observable implements IView {
             center: BoundingBox.center(bounds),
             radius: Math.sqrt((max.x - min.x) ** 2 + (max.y - min.y) ** 2 + (max.z - min.z) ** 2) / 2,
         };
+    }
+
+    private worldBoxes(nodes: readonly INode[]): BoundingBox[] {
+        return nodes
+            .map((node) => this.context.getVisual(node)?.worldBoundingBox())
+            .filter((box) => box !== undefined);
     }
 
     private expandBounds(min: XYZLike, max: XYZLike, box: BoundingBox): void {

@@ -31,6 +31,7 @@ export interface MockDocumentOverrides {
     application?: IApplication;
     storage?: Partial<IStorage>;
     variables?: Partial<IVariableTable>;
+    editingNodes?: readonly INode[];
 }
 
 /**
@@ -155,6 +156,7 @@ export function createMockDocument(overrides: MockDocumentOverrides = {}): IDocu
             remove: () => {},
             dispose: () => {},
         } as unknown as ObservableCollection<any>,
+        editingNodes: overrides.editingNodes,
         userData: {},
         variables: {
             document: doc,

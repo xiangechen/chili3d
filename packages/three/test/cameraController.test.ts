@@ -1,7 +1,7 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { Config, type IDocument, type OrbitMode } from "@chili3d/core";
+import { Config, type IDocument, type INode, type OrbitMode } from "@chili3d/core";
 import { createMockSelection } from "@chili3d/core/test-utils";
 import {
     BufferAttribute,
@@ -386,6 +386,260 @@ describe("CameraController — fitContent", () => {
 
         // "all" frames the 100-half-size body; "auto" would frame only the selected 1-half-size one.
         expect(allDistance).toBeGreaterThan(autoDistance * 10);
+    });
+
+    test("fitContent auto frames the editing session's nodes", () => {
+        const visualShapes = new Object3D();
+        const target = addMesh(visualShapes, 1);
+        addMesh(visualShapes, 100);
+        const node = { id: "edited" } as unknown as INode;
+        const context = {
+            visualShapes,
+            getVisual: (value: unknown) => (value === node ? target : undefined),
+            getNode: () => undefined,
+        };
+        const view = createFakeView({
+            document: {
+                selection: createMockSelection(),
+                visual: { context },
+                editingNodes: [node],
+            } as unknown as IDocument,
+            content: context as unknown as ThreeVisualContext,
+        });
+
+        const cc = new CameraController(view);
+        cc.fitContent({ duration: 0 });
+
+        // The 1-half-size target, not the 100-half-size body beside it.
+        const radius = Math.sqrt(3);
+        const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+        expect(cc.cameraPosition.distanceTo(cc.cameraTarget)).toBeCloseTo(expectedDistance);
+    });
+
+    test("fitContent nodes option wins over the selection and the session's nodes", () => {
+        const visualShapes = new Object3D();
+        const small = addMesh(visualShapes, 1);
+        const big = addMesh(visualShapes, 100);
+        const selectedNode = { id: "selected" } as unknown as INode;
+        const targetNode = { id: "edited" } as unknown as INode;
+        const context = {
+            visualShapes,
+            getVisual: (value: unknown) =>
+                value === selectedNode ? small : value === targetNode ? big : undefined,
+            getNode: () => undefined,
+        };
+        const view = createFakeView({
+            document: {
+                selection: { ...createMockSelection(), getSelectedVisualNodes: () => [small] },
+                visual: { context },
+                editingNodes: [selectedNode],
+            } as unknown as IDocument,
+            content: context as unknown as ThreeVisualContext,
+        });
+
+        const cc = new CameraController(view);
+        cc.fitContent({ duration: 0, nodes: [targetNode] });
+
+        // The 100-half-size node the caller named wins over both smaller candidates — and
+        // the session names the same small node, so a reversed precedence would fail here.
+        const radius = Math.sqrt(3 * 100 * 100);
+        const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+        expect(cc.cameraPosition.distanceTo(cc.cameraTarget)).toBeCloseTo(expectedDistance);
+    });
+
+    test("fitContent auto frames the session's nodes before a non-empty selection", () => {
+        const visualShapes = new Object3D();
+        const small = addMesh(visualShapes, 1);
+        const big = addMesh(visualShapes, 100);
+        const selectedNode = { id: "selected" } as unknown as INode;
+        const editedNode = { id: "edited" } as unknown as INode;
+        const context = {
+            visualShapes,
+            getVisual: (value: unknown) =>
+                value === selectedNode ? small : value === editedNode ? big : undefined,
+            getNode: () => undefined,
+        };
+        const view = createFakeView({
+            document: {
+                selection: { ...createMockSelection(), getSelectedVisualNodes: () => [small] },
+                visual: { context },
+                editingNodes: [editedNode],
+            } as unknown as IDocument,
+            content: context as unknown as ThreeVisualContext,
+        });
+
+        const cc = new CameraController(view);
+        cc.fitContent({ duration: 0 });
+
+        const radius = Math.sqrt(3 * 100 * 100);
+        const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+        expect(cc.cameraPosition.distanceTo(cc.cameraTarget)).toBeCloseTo(expectedDistance);
+    });
+
+    test("an empty nodes list leaves the session's nodes to decide", () => {
+        const visualShapes = new Object3D();
+        const target = addMesh(visualShapes, 1);
+        addMesh(visualShapes, 100);
+        const node = { id: "edited" } as unknown as INode;
+        const context = {
+            visualShapes,
+            getVisual: (value: unknown) => (value === node ? target : undefined),
+            getNode: () => undefined,
+        };
+        const view = createFakeView({
+            document: {
+                selection: createMockSelection(),
+                visual: { context },
+                editingNodes: [node],
+            } as unknown as IDocument,
+            content: context as unknown as ThreeVisualContext,
+        });
+
+        const cc = new CameraController(view);
+        cc.fitContent({ duration: 0, nodes: [] });
+
+        const radius = Math.sqrt(3);
+        const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+        expect(cc.cameraPosition.distanceTo(cc.cameraTarget)).toBeCloseTo(expectedDistance);
+    });
+
+    test("a session target with no visual falls back to the scene", () => {
+        const visualShapes = new Object3D();
+        addMesh(visualShapes, 100);
+        const node = { id: "edited" } as unknown as INode;
+        const context = {
+            visualShapes,
+            getVisual: () => undefined,
+            getNode: () => undefined,
+        };
+        const view = createFakeView({
+            document: {
+                selection: createMockSelection(),
+                visual: { context },
+                editingNodes: [node],
+            } as unknown as IDocument,
+            content: context as unknown as ThreeVisualContext,
+        });
+
+        const cc = new CameraController(view);
+        cc.fitContent({ duration: 0 });
+
+        // The 100-half-size body that is on screen, not an empty frame at the origin.
+        const radius = Math.sqrt(3 * 100 * 100);
+        const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+        expect(cc.cameraPosition.distanceTo(cc.cameraTarget)).toBeCloseTo(expectedDistance);
+    });
+
+    test("fitContent scope all ignores the editing session's nodes", () => {
+        const visualShapes = new Object3D();
+        const target = addMesh(visualShapes, 1);
+        addMesh(visualShapes, 100);
+        const node = { id: "edited" } as unknown as INode;
+        const context = {
+            visualShapes,
+            getVisual: (value: unknown) => (value === node ? target : undefined),
+            getNode: () => undefined,
+        };
+        const view = createFakeView({
+            document: {
+                selection: createMockSelection(),
+                visual: { context },
+                editingNodes: [node],
+            } as unknown as IDocument,
+            content: context as unknown as ThreeVisualContext,
+        });
+
+        const cc = new CameraController(view);
+        cc.fitContent({ duration: 0, scope: "all" });
+
+        const radius = Math.sqrt(3 * 100 * 100);
+        const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+        expect(cc.cameraPosition.distanceTo(cc.cameraTarget)).toBeCloseTo(expectedDistance);
+    });
+
+    test("fitContent scope selection frames the selection, not the session's nodes", () => {
+        const visualShapes = new Object3D();
+        const small = addMesh(visualShapes, 1);
+        const big = addMesh(visualShapes, 100);
+        const selectedNode = { id: "selected" } as unknown as INode;
+        const node = { id: "edited" } as unknown as INode;
+        const context = {
+            visualShapes,
+            getVisual: (value: unknown) =>
+                value === node ? big : value === selectedNode ? small : undefined,
+            getNode: () => undefined,
+        };
+        const view = createFakeView({
+            document: {
+                selection: {
+                    ...createMockSelection(),
+                    getSelectedVisualNodes: () => [selectedNode],
+                },
+                visual: { context },
+                editingNodes: [node],
+            } as unknown as IDocument,
+            content: context as unknown as ThreeVisualContext,
+        });
+
+        const cc = new CameraController(view);
+        cc.fitContent({ duration: 0, scope: "selection" });
+
+        const radius = Math.sqrt(3);
+        const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+        expect(cc.cameraPosition.distanceTo(cc.cameraTarget)).toBeCloseTo(expectedDistance);
+    });
+
+    test("explicit nodes win under scope all as well", () => {
+        const visualShapes = new Object3D();
+        const small = addMesh(visualShapes, 1);
+        addMesh(visualShapes, 100);
+        const node = { id: "named" } as unknown as INode;
+        const context = {
+            visualShapes,
+            getVisual: (value: unknown) => (value === node ? small : undefined),
+            getNode: () => undefined,
+        };
+        const view = createFakeView({
+            document: {
+                selection: createMockSelection(),
+                visual: { context },
+            } as unknown as IDocument,
+            content: context as unknown as ThreeVisualContext,
+        });
+
+        const cc = new CameraController(view);
+        cc.fitContent({ duration: 0, scope: "all", nodes: [node] });
+
+        const radius = Math.sqrt(3);
+        const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+        expect(cc.cameraPosition.distanceTo(cc.cameraTarget)).toBeCloseTo(expectedDistance);
+    });
+
+    test("a zero-size session target gets the stand-in size", () => {
+        const visualShapes = new Object3D();
+        const zero = addMesh(visualShapes, 0);
+        addMesh(visualShapes, 100);
+        const node = { id: "edited" } as unknown as INode;
+        const context = {
+            visualShapes,
+            getVisual: (value: unknown) => (value === node ? zero : undefined),
+            getNode: () => undefined,
+        };
+        const view = createFakeView({
+            document: {
+                selection: createMockSelection(),
+                visual: { context },
+                editingNodes: [node],
+            } as unknown as IDocument,
+            content: context as unknown as ThreeVisualContext,
+        });
+
+        const cc = new CameraController(view);
+        cc.fitContent({ duration: 0 });
+
+        // No direction to frame a zero-extent box from; 800 keeps the pose valid.
+        const expectedDistance = 800 / Math.sin((25 * Math.PI) / 180);
+        expect(cc.cameraPosition.distanceTo(cc.cameraTarget)).toBeCloseTo(expectedDistance);
     });
 
     test("fitContent uses the requested aspect to pick the limiting field of view", () => {
