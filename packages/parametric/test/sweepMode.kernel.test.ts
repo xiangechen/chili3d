@@ -195,7 +195,7 @@ function setup(profileControl?: string) {
         plane: PROFILE_PLANE,
         data: profileRect,
     });
-    doc.modelManager.addNode(pathSketch, profileSketch);
+    doc.modelManager.addNode([pathSketch, profileSketch]);
     const pathBody = new ParametricBodyNode({
         document: doc,
         id: "pb1",

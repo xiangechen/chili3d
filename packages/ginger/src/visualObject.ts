@@ -275,6 +275,16 @@ export class GingerVisualObject implements INodeVisual {
             return positions?.length ? BoundingBox.fromNumbers(positions) : undefined;
         }
         if (!(this.node instanceof ShapeNode)) return undefined;
+        // `fit`, selection bounds, box selection and the section offset all ask for a box before the
+        // frame that prepares meshes: reading `node.mesh` here would run the synchronous mesher on the
+        // main thread for every shape of a fresh batch. A shape the Worker pool has not filled in yet
+        // answers with the kernel's own box (`kernelBoundingBox`, which never tessellates); once the
+        // mesh exists the reading goes back to it (it carries the node's extra display edges).
+        const shape = this.node.shape;
+        if (shape.isOk && shape.value.hasMesh === false) {
+            const box = shape.value.kernelBoundingBox?.();
+            if (box) return box;
+        }
         const mesh = this.node.mesh;
         const positions = mesh.faces?.position.length
             ? mesh.faces.position

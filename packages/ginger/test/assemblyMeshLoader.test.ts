@@ -6,19 +6,23 @@ import { createMockApplication, TestDocument } from "@chili3d/core/test-utils";
 import { AssemblyMeshLoader, AssemblyWorkerClient } from "../src/assemblyMeshLoader";
 import {
     ASSEMBLY_MESH_FORMAT_VERSION,
+    type AssemblyMeshBatchRequest,
+    type AssemblyMeshBatchResponse,
+    type AssemblyMeshBatchResult,
     type AssemblyMeshPayload,
     type AssemblyMeshRequest,
     type AssemblyMeshResponse,
 } from "../src/assemblyProtocol";
 
 class FakeWorker {
-    onmessage: ((event: MessageEvent<AssemblyMeshResponse>) => void) | null = null;
+    onmessage: ((event: MessageEvent<AssemblyMeshResponse | AssemblyMeshBatchResponse>) => void) | null =
+        null;
     onerror: ((event: ErrorEvent) => void) | null = null;
     onmessageerror: ((event: MessageEvent) => void) | null = null;
-    readonly posted: AssemblyMeshRequest[] = [];
+    readonly posted: (AssemblyMeshRequest | AssemblyMeshBatchRequest)[] = [];
     terminated = false;
 
-    postMessage(message: AssemblyMeshRequest): void {
+    postMessage(message: AssemblyMeshRequest | AssemblyMeshBatchRequest): void {
         this.posted.push(message);
     }
 
@@ -28,7 +32,7 @@ class FakeWorker {
 
     /// Simulates a Worker returning a mesh for the index-th posted request.
     respond(index: number): void {
-        const request = this.posted[index];
+        const request = this.posted[index] as AssemblyMeshRequest;
         this.onmessage?.({
             data: {
                 requestId: request.requestId,
@@ -42,6 +46,14 @@ class FakeWorker {
             },
         } as MessageEvent<AssemblyMeshResponse>);
     }
+
+    /// Simulates a Worker answering a batch: one result per part, in the order asked.
+    respondBatch(index: number, results: AssemblyMeshBatchResult[]): void {
+        const request = this.posted[index] as AssemblyMeshBatchRequest;
+        this.onmessage?.({
+            data: { requestId: request.requestId, results },
+        } as MessageEvent<AssemblyMeshBatchResponse>);
+    }
 }
 
 function fakeFactory() {
@@ -54,9 +66,25 @@ function fakeFactory() {
     return { workers, createWorker };
 }
 
+/// The part ids of the single-part messages a Worker was sent (a batch carries its ids per part).
+function singleRequests(worker: FakeWorker): string[] {
+    return worker.posted.map((request) => (request as AssemblyMeshRequest).partId);
+}
+
 function part(id: string): AssemblyPart {
     return new AssemblyPart({ id, brep: id, bounds: [0, 0, 0, 1, 1, 1] });
 }
+
+/// Pins the host core count. The pool size is derived from it — `min = min(6, max(1, cores - 2))`,
+/// `max = max(min, cores - 2)` — and happy-dom otherwise reports the machine's own count, which
+/// would make every expected size below depend on where the tests run.
+function stubCores(cores: number): void {
+    rs.stubGlobal("navigator", { hardwareConcurrency: cores });
+}
+
+afterEach(() => {
+    rs.unstubAllGlobals();
+});
 
 describe("AssemblyWorkerClient", () => {
     test("with size=2, two concurrent requests are handled in parallel by two Workers and resolved separately", async () => {
@@ -68,13 +96,56 @@ describe("AssemblyWorkerClient", () => {
         const second = client.mesh(part("b"));
 
         expect(workers.length).toBe(2);
-        expect(workers[0].posted.map((request) => request.partId)).toEqual(["a"]);
-        expect(workers[1].posted.map((request) => request.partId)).toEqual(["b"]);
+        expect(singleRequests(workers[0])).toEqual(["a"]);
+        expect(singleRequests(workers[1])).toEqual(["b"]);
 
         workers[0].respond(0);
         workers[1].respond(0);
         expect((await first).partId).toBe("a");
         expect((await second).partId).toBe("b");
+        client.dispose();
+    });
+
+    test("meshBatch sends one message for all parts and keeps each part's own outcome", async () => {
+        const { workers, createWorker } = fakeFactory();
+        const client = new AssemblyWorkerClient({ size: 1, createWorker });
+
+        const pending = client.meshBatch([
+            { partId: "a", revision: 0, brep: "a" },
+            { partId: "b", revision: 0, brep: "b" },
+        ]);
+
+        expect(workers).toHaveLength(1);
+        expect(workers[0].posted).toHaveLength(1);
+        workers[0].respondBatch(0, [
+            {
+                partId: "a",
+                payload: {
+                    version: ASSEMBLY_MESH_FORMAT_VERSION,
+                    partId: "a",
+                    revision: 0,
+                    byteLength: 8,
+                    workerMeshMs: 1,
+                },
+            },
+            { partId: "b", error: "kernel refused" },
+        ]);
+
+        const results = await pending;
+        expect(results.map((result) => result.partId)).toEqual(["a", "b"]);
+        expect(results[0].payload?.partId).toBe("a");
+        // One part failing does not sink the batch; the caller falls back for that part alone.
+        expect(results[1].error).toBe("kernel refused");
+        client.dispose();
+    });
+
+    test("meshBatch with no parts posts nothing", async () => {
+        const { workers, createWorker } = fakeFactory();
+        const client = new AssemblyWorkerClient({ size: 1, createWorker });
+
+        await expect(client.meshBatch([])).resolves.toEqual([]);
+
+        expect(workers).toHaveLength(0);
         client.dispose();
     });
 
@@ -91,7 +162,7 @@ describe("AssemblyWorkerClient", () => {
         });
 
         expect(workers.length).toBe(1);
-        expect(workers[0].posted.map((request) => request.partId)).toEqual(["a", "b"]);
+        expect(singleRequests(workers[0])).toEqual(["a", "b"]);
 
         workers[0].respond(0);
         expect((await first).partId).toBe("a");
@@ -182,16 +253,15 @@ describe("AssemblyWorkerClient", () => {
         client.dispose();
     });
 
-    test("an invalid pool size falls back to the default and is capped", async () => {
+    test("an unusable pool size takes the core-derived default, a usable one is honoured in range", async () => {
+        // 10 cores: default = min(6, 8) = 6, max = max(6, 8) = 8.
+        stubCores(10);
         const nan = fakeFactory();
         const nanClient = new AssemblyWorkerClient({ size: Number.NaN, createWorker: nan.createWorker });
-        // The default pool falls back within the cap, so the size getter must return the resolved
-        // value rather than the raw NaN.
-        expect(nanClient.size).toBe(4);
-        const fallback = Array.from({ length: 4 }, (_, index) => nanClient.mesh(part(`n${index}`)));
-        // happy-dom reports 8 cores, so the default pool is min(4, 8 - 1) = 4; NaN must fall back
-        // to this value.
-        expect(nan.workers.length).toBe(4);
+        // The size getter must return the resolved value rather than the raw NaN.
+        expect(nanClient.size).toBe(6);
+        const fallback = Array.from({ length: 6 }, (_, index) => nanClient.mesh(part(`n${index}`)));
+        expect(nan.workers.length).toBe(6);
         for (const worker of nan.workers) {
             worker.posted.forEach((_, index) => {
                 worker.respond(index);
@@ -212,6 +282,20 @@ describe("AssemblyWorkerClient", () => {
         }
         await Promise.all(requests);
         bigClient.dispose();
+
+        // A caller may ask for a smaller pool than the default, and a fraction is not a Worker count.
+        const small = fakeFactory();
+        const smallClient = new AssemblyWorkerClient({ size: 1, createWorker: small.createWorker });
+        expect(smallClient.size).toBe(1);
+        smallClient.dispose();
+
+        const fractional = fakeFactory();
+        const fractionClient = new AssemblyWorkerClient({
+            size: 4.5,
+            createWorker: fractional.createWorker,
+        });
+        expect(fractionClient.size).toBe(4);
+        fractionClient.dispose();
     });
 
     test("a message deserialization failure resets only that slot", async () => {
@@ -241,16 +325,19 @@ describe("AssemblyWorkerClient", () => {
 });
 
 describe("AssemblyMeshLoader's workerPoolSize option", () => {
-    test("accepts only positive integers, clamps to 8, and falls back to the default pool otherwise", () => {
-        const defaultPool = expectedDefaultPool();
+    test("clamps to the core-derived pool range and takes the default for anything unusable", () => {
+        // 10 cores: min = min(6, 8) = 6 (the default), max = max(6, 8) = 8.
+        stubCores(10);
         const cases: [number | undefined, number][] = [
-            [undefined, defaultPool],
-            [0, defaultPool],
-            // 4.5 is not an integer, so it falls back to the default pool rather than truncating.
-            [4.5, defaultPool],
-            [Number.NaN, defaultPool],
+            [undefined, 6],
+            // Unusable values take the default; a usable one is honoured down to 1 and up to the cap.
+            [0, 6],
+            [Number.NaN, 6],
+            [1, 1],
+            // A fraction is floored, not rounded up to a Worker the caller did not ask for.
+            [4.5, 4],
             [999, 8],
-            [3, 3],
+            [7, 7],
         ];
         for (const [value, expected] of cases) {
             const loader = new AssemblyMeshLoader(
@@ -264,13 +351,6 @@ describe("AssemblyMeshLoader's workerPoolSize option", () => {
         }
     });
 });
-
-/// Same rule as defaultWorkerSize: keep one core in reserve by default and clamp to 1..4.
-function expectedDefaultPool(): number {
-    const hardware = globalThis.navigator?.hardwareConcurrency;
-    const cores = typeof hardware === "number" && Number.isFinite(hardware) ? Math.floor(hardware) : 1;
-    return Math.min(4, Math.max(1, cores - 1));
-}
 
 class TestStorage implements IStorage {
     private readonly rows = new Map<string, unknown>();

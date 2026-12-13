@@ -52,6 +52,10 @@ export interface TransientLineOverlay {
     /// Per-run line width in CSS pixels; absent means the scene-wide uniform width. Matches the document
     /// line mesh's `lineWidth`, so the overlay remains aligned with the document line it covers.
     readonly width?: number;
+    /// Drawn at the near plane like the document line it covers. A sketch being edited is on-top, and
+    /// its document lines are drawn at the near plane; an overlay at the true depth would lose to them
+    /// and the per-segment colour would never show.
+    readonly onTop: boolean;
 }
 
 /// Semi-transparent original geometry (Three's `faceTransparent`/ghost): world-transformed face geometry
@@ -371,7 +375,7 @@ export class GingerTransientRenderer {
                 edge.segments,
                 edge.color,
                 1,
-                false,
+                edge.onTop,
                 edge.dashed,
                 lineWidthPx(edge.width, pixelRatio),
             );

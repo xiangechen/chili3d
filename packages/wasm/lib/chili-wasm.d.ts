@@ -871,6 +871,7 @@ interface EmbindModule {
     clone(_0: TopoDS_Shape): TopoDS_Shape;
     transformed(_0: TopoDS_Shape, _1: gp_Trsf): TopoDS_Shape;
     transformedGeneral(_0: TopoDS_Shape, _1: number, _2: number, _3: number, _4: number, _5: number, _6: number, _7: number, _8: number, _9: number, _10: number, _11: number, _12: number): TopoDS_Shape;
+    subShapeMeasures(_0: TopoDS_Shape, _1: TopAbs_ShapeEnum): any;
     sectionSS(_0: TopoDS_Shape, _1: TopoDS_Shape): TopoDS_Shape;
     isClosed(_0: TopoDS_Shape): boolean;
     check(_0: TopoDS_Shape): boolean;
@@ -883,6 +884,7 @@ interface EmbindModule {
     getDirectSubShapes(_0: TopoDS_Shape): Array<TopoDS_Shape>;
     splitShapes(_0: Array<TopoDS_Shape>, _1: Array<TopoDS_Shape>, _2: number): TopoDS_Shape;
     boundingBox(_0: TopoDS_Shape, _1: boolean): BoundingBox;
+    optimalBoundingBox(_0: TopoDS_Shape): BoundingBox;
     orientedBoundingBox(_0: TopoDS_Shape, _1: boolean): OrientedBoundingBox;
     sectionSP(_0: TopoDS_Shape, _1: Pln): TopoDS_Shape;
     checkFaces(_0: TopoDS_Shape): FaceCheckResultVector;

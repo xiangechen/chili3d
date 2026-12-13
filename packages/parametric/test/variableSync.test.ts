@@ -29,10 +29,10 @@ describe("ensureVariableSync", () => {
     test("applies the consumers in role order, lowest first", () => {
         const document = new TestDocument();
         const applied: string[] = [];
-        document.modelManager.rootNode.add(
+        document.modelManager.rootNode.add([
             new Consumer(document, 1, () => applied.push("body")),
             new Consumer(document, 0, () => applied.push("sketch")),
-        );
+        ]);
         ensureVariableSync(document);
 
         tableWrite(document);
@@ -46,13 +46,13 @@ describe("ensureVariableSync", () => {
     test("one consumer failing does not stop the rest", () => {
         const document = new TestDocument();
         const applied: string[] = [];
-        document.modelManager.rootNode.add(
+        document.modelManager.rootNode.add([
             new Consumer(document, 0, () => {
                 applied.push("sketch");
                 throw new Error("solve failed");
             }),
             new Consumer(document, 1, () => applied.push("body")),
-        );
+        ]);
         ensureVariableSync(document);
 
         tableWrite(document);

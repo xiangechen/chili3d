@@ -1017,6 +1017,45 @@ describe("OccShape — shellSewing & hlr", () => {
 });
 
 // ============================================================================
+// OccShape — bounding box before a mesh exists
+// ============================================================================
+
+describe("OccShape — kernel bounding box before a mesh exists", () => {
+    test("answers from the kernel without meshing the shape", () => {
+        // `fit`, selection bounds and the section offset ask for a box before the Worker pool has
+        // filled the shape in. Meshing here would block the frame and mark `hasMesh`, which keeps
+        // the shape off the Worker path for the rest of the session.
+        const box = createBox(factory, 10, 20, 30);
+        expect(box.hasMesh).toBe(false);
+
+        // The kernel's box carries the shape tolerance (1e-7), so the corners are read approximately.
+        const bounds = box.kernelBoundingBox!();
+
+        expect(bounds.min.x).toBeCloseTo(0);
+        expect(bounds.min.y).toBeCloseTo(0);
+        expect(bounds.min.z).toBeCloseTo(0);
+        expect(bounds.max.x).toBeCloseTo(10);
+        expect(bounds.max.y).toBeCloseTo(20);
+        expect(bounds.max.z).toBeCloseTo(30);
+        expect(box.hasMesh).toBe(false);
+    });
+
+    test("bounds the geometry, not a b-spline's control net", () => {
+        // A transformed circle is rebuilt as a b-spline whose poles reach twice the radius, so
+        // `BRepBndLib::Add` alone would answer with a box twice the footprint.
+        const cylinder = unwrapOk(factory.cylinder(XYZ.unitZ, XYZ.zero, 5, 10));
+        const scaled = cylinder.transformedMul(Matrix4.fromScale(1, 1, 3));
+
+        const bounds = scaled.kernelBoundingBox!();
+
+        expect(new XYZ(bounds.max).x).toBeCloseTo(5, 1);
+        expect(new XYZ(bounds.min).x).toBeCloseTo(-5, 1);
+        expect(new XYZ(bounds.max).z).toBeCloseTo(30);
+        expect(scaled.hasMesh).toBe(false);
+    });
+});
+
+// ============================================================================
 // OccShape — dispose
 // ============================================================================
 

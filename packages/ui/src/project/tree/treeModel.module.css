@@ -1,9 +1,11 @@
 .panel {
-    /* Off-screen rows skip layout; `contain-intrinsic-size` is a CONTENT-box size, so it must
-       match the 16px row content (the icon), not the 24px border box — a 24 here makes skipped
-       rows 32px tall and `scrollIntoView` overshoots in long documents. */
-    content-visibility: auto;
-    contain-intrinsic-size: auto 16px;
+    /* `content-visibility: auto` must not go back on tree rows: Chrome tracks every skipped
+       row with an IntersectionObserver, and a tree of tens of thousands of rows (the
+       performance-test boxes, a big STEP assembly) then spends ~100 ms per frame recomputing
+       intersections — enough to drag the whole main thread, and every renderer that waits on
+       a frame, down to a handful of FPS. Plain rows are cheap here: the scroll container
+       already clips paint and layout only runs while rows are dirty. `line-height` keeps the
+       row a uniform 24 px border box without intrinsic sizing. */
     line-height: 16px;
     display: flex;
     flex-direction: row;

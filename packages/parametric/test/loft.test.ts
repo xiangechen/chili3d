@@ -132,7 +132,7 @@ describe("loft feature", () => {
         mocks = setupMocks();
         sketch1 = new SketchNode({ document: doc, plane: Plane.XY, data: SQUARE });
         sketch2 = new SketchNode({ document: doc, plane: Plane.XY, data: OFFSET_SQUARE });
-        doc.modelManager.addNode(sketch1, sketch2);
+        doc.modelManager.addNode([sketch1, sketch2]);
     });
 
     afterEach(() => mocks.restore());

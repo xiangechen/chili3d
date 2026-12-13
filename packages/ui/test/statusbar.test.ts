@@ -104,6 +104,11 @@ describe("Statusbar", () => {
             new Statusbar("test-bar");
             expect(pubSubRecorder.handlers.has("assemblyMeshProgress")).toBe(true);
         });
+
+        test("should subscribe to the document's own mesh progress", () => {
+            new Statusbar("test-bar");
+            expect(pubSubRecorder.handlers.has("meshProgress")).toBe(true);
+        });
     });
 
     describe("tip updates", () => {
@@ -216,6 +221,43 @@ describe("Statusbar", () => {
             mustQuery(bar, ".sb-progress");
             progress(0, 0);
             expect(bar.querySelector(".sb-progress")).toBeNull();
+        });
+
+        test("should show a batch being meshed for the frame with its own bar", () => {
+            const bar = new Statusbar("test-bar");
+            const mesh = pubSubRecorder.handlers.get("meshProgress");
+            expect(mesh).toBeDefined();
+            if (!mesh) throw new Error("the status bar does not listen for the mesh progress");
+            i18nSetMock.mockClear();
+
+            mesh(3, 8000);
+
+            const container = mustQuery(bar, ".sb-progress");
+            expect(mustQuery<HTMLElement>(container, ".sb-progress-fill").style.width).toBe("0%");
+            expect(i18nSetMock).toHaveBeenCalledWith(
+                mustQuery(container, ".sb-progress-text"),
+                "textContent",
+                "statusBar.meshing{0}{1}",
+                3,
+                8000,
+            );
+        });
+
+        test("should keep the two sources' bars apart", () => {
+            const bar = new Statusbar("test-bar");
+            const mesh = pubSubRecorder.handlers.get("meshProgress");
+            expect(mesh).toBeDefined();
+            if (!mesh) throw new Error("the status bar does not listen for the mesh progress");
+
+            progressHandler()(2, 4);
+            mesh(3, 8000);
+            expect(bar.querySelectorAll(".sb-progress").length).toBe(2);
+
+            // An assembly finishing must not take the batch's reading down, or the reverse.
+            mesh(8000, 8000);
+            const bars = bar.querySelectorAll(".sb-progress");
+            expect(bars.length).toBe(1);
+            expect(mustQuery<HTMLElement>(bars[0], ".sb-progress-fill").style.width).toBe("50%");
         });
 
         test("should drop the bar when the window moves to another document", () => {

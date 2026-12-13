@@ -156,17 +156,22 @@ export class ModelManager extends Observable {
         if (detached) this.currentNode = this.rootNode;
     }
 
-    addNode(...nodes: INode[]): void {
+    /**
+     * Adds a node, or a whole batch as one array. Batches are never spread into the call:
+     * an array pattern or an import can hand over a document-sized list, and an argument
+     * list that long overflows the stack (`RangeError: Maximum call stack size exceeded`).
+     */
+    addNode(nodes: INode | INode[]): void {
         const current = this.currentNode;
         if (current === undefined || !isSelfOrDescendant(current, this.rootNode)) {
             // No folder chosen, or one that left the tree (undone creation, deletion, a
             // component): new nodes cannot go there — they would be invisible. Only a stale
             // node is cleared; an absent one stays absent, so the root is not marked current.
             if (current !== undefined) this.currentNode = this.rootNode;
-            this.rootNode.add(...nodes);
+            this.rootNode.add(nodes);
             return;
         }
-        current.add(...nodes);
+        current.add(nodes);
     }
 
     findNode(predicate: (value: INode) => boolean) {

@@ -68,7 +68,7 @@ test("should serialize and deserialize nodes", async () => {
     const n2 = new FolderNode({ document: doc, name: "n2" });
     const n3 = new FolderNode({ document: doc, name: "n3" });
     const n4 = new FolderNode({ document: doc, name: "n4" });
-    n1.add(n2, n3);
+    n1.add([n2, n3]);
     n2.add(n4);
     const s = NodeUtils.serializeNode(n1);
 

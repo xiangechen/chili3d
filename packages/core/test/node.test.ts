@@ -48,10 +48,10 @@ describe("node", () => {
         // ---n9
         // ---n10
         //    ---n11
-        n1.add(n2, n3, n9, n10);
+        n1.add([n2, n3, n9, n10]);
         n2.add(n4);
-        n3.add(n5, n6);
-        n6.add(n7, n8);
+        n3.add([n5, n6]);
+        n6.add([n7, n8]);
         n10.add(n11);
         let nodes = NodeUtils.getNodesBetween(n2, n4);
         expect(nodes.length).toBe(2);
@@ -84,7 +84,7 @@ describe("node utils", () => {
             const child3 = newNode("targetChild");
             const child4 = newNode("targetChild2");
 
-            parentNode.add(child1, child2, child3);
+            parentNode.add([child1, child2, child3]);
             child2.add(child4);
 
             const foundNode = NodeUtils.findNode(parentNode, (node) => node.name === "targetChild");
@@ -104,7 +104,7 @@ describe("node utils", () => {
             const child3 = newNode("specialChild");
             const child4 = newNode("specialChild2");
 
-            parentNode.add(child1, child2, child3);
+            parentNode.add([child1, child2, child3]);
             child2.add(child4);
 
             const allNodes = NodeUtils.findNodes(parentNode);
@@ -123,7 +123,7 @@ describe("node utils", () => {
         test("NodeUtils findNodes handles wide siblings in document order", () => {
             const parentNode = new FolderNode({ document: doc, name: "parent" });
             const nodes = Array.from({ length: 12000 }, (_, index) => newNode(`child-${index}`));
-            parentNode.add(...nodes);
+            parentNode.add(nodes);
 
             expect(NodeUtils.findNodes(parentNode)).toEqual(nodes);
         });
@@ -131,7 +131,7 @@ describe("node utils", () => {
         test("NodeUtils findNode reaches the end of a wide sibling list", () => {
             const parentNode = new FolderNode({ document: doc, name: "parent" });
             const nodes = Array.from({ length: 12000 }, (_, index) => newNode(`child-${index}`));
-            parentNode.add(...nodes);
+            parentNode.add(nodes);
 
             // The recursive form descended into `nextSibling`: this depth overflowed the stack.
             expect(NodeUtils.findNode(parentNode, (node) => node.name === "child-11999")).toBe(nodes.at(-1));
@@ -141,8 +141,8 @@ describe("node utils", () => {
         test("NodeUtils findNode visits in the same order as findNodes", () => {
             const parentNode = new FolderNode({ document: doc, name: "parent" });
             const child2 = new FolderNode({ document: doc, name: "child2" });
-            parentNode.add(newNode("child1"), child2, newNode("child3"));
-            child2.add(newNode("grand1"), newNode("grand2"));
+            parentNode.add([newNode("child1"), child2, newNode("child3")]);
+            child2.add([newNode("grand1"), newNode("grand2")]);
 
             const visited: string[] = [];
             NodeUtils.findNode(parentNode, (node) => {
@@ -159,7 +159,7 @@ describe("node utils", () => {
                 { length: 12000 },
                 (_, index) => new FolderNode({ document: doc, name: `child-${index}` }),
             );
-            root.add(...nodes);
+            root.add(nodes);
 
             const serialized = NodeUtils.serializeNode(root);
             const last = serialized.at(-1);
@@ -178,8 +178,8 @@ describe("node utils", () => {
             const grandChild2 = newNode("grandChild2");
             const child3 = newNode("child3");
 
-            root.add(child1, child2, child3);
-            child2.add(grandChild1, grandChild2);
+            root.add([child1, child2, child3]);
+            child2.add([grandChild1, grandChild2]);
 
             expect(Array.from(NodeUtils.children(root))).toEqual([
                 child1,

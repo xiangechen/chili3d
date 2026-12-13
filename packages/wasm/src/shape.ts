@@ -289,6 +289,16 @@ export class OccShape implements IShape {
         return this._boundingBox;
     }
 
+    /// The tight box from the kernel alone, without building the mesh. `boundingBox` reads the
+    /// tessellation when the shape has one, which means asking it before the Worker pool has filled
+    /// the shape in tessellates on the spot; readers that must not (`fit`, selection bounds, the
+    /// section offset) use this instead. It goes through `AddOptimal`, not `Add`: the latter reads a
+    /// b-spline surface by its poles, which lie outside it (a transformed circle's poles reach twice
+    /// its radius).
+    kernelBoundingBox(): BoundingBox {
+        return wasm.Shape.optimalBoundingBox(this.shape);
+    }
+
     orientedBoundingBox(): OrientedBoundingBox {
         if (!this._orientedBoundingBox) {
             this._orientedBoundingBox = wasm.Shape.orientedBoundingBox(this.shape, this._mesh !== undefined);
@@ -391,6 +401,14 @@ export class OccShape implements IShape {
 
     findSubShapes(subshapeType: ShapeType): IShape[] {
         return wasm.Shape.findSubShapes(this.shape, getShapeEnum(subshapeType)).map((x) => OccShape.wrap(x));
+    }
+
+    /// The kernel's reading for every sub-shape of `type` — face area, edge length — in
+    /// `findSubShapes` order, but without a wrapper per sub-shape: one boundary crossing for the
+    /// whole set. A caller that only compares the numbers (the Worker-path mesh check) reads them
+    /// this way; one that needs the sub-shapes themselves uses `findSubShapes`.
+    subShapeMeasures(type: ShapeType): Float64Array {
+        return Float64Array.from(wasm.Shape.subShapeMeasures(this.shape, getShapeEnum(type)));
     }
 
     directSubShapes(): IShape[] {

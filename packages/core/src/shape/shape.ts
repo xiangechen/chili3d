@@ -14,6 +14,11 @@ export interface IShape extends IDisposable {
     readonly shapeType: ShapeType;
     get id(): string;
     get mesh(): IShapeMeshData;
+    /**
+     * Whether a mesh is already installed, so reading `mesh` will not tessellate. `undefined` on a
+     * shape that does not track it — readers must treat that as "unknown", never as "missing".
+     */
+    readonly hasMesh?: boolean;
     transformed(matrix: Matrix4): IShape;
     transformedMul(matrix: Matrix4): IShape;
     edgesMeshPosition(): EdgeMeshData;
@@ -42,6 +47,12 @@ export interface IShape extends IDisposable {
     clone(): IShape;
     hlr(position: XYZLike, direction: XYZLike, xDir: XYZLike): IShape;
     boundingBox(): BoundingBox;
+    /**
+     * The tight box computable without tessellating, for readers that run before a Worker-meshed
+     * shape has its mesh (`fit`, selection bounds, the section offset) — `boundingBox` may build
+     * one. `undefined` on a shape that cannot answer without its mesh.
+     */
+    kernelBoundingBox?(): BoundingBox;
     orientedBoundingBox(): OrientedBoundingBox;
     extremaDistance(other: IShape): number;
     /**

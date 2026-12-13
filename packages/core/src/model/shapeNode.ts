@@ -5,7 +5,7 @@ import { VisualConfig } from "../config";
 import type { IDocument } from "../document";
 import { type IEqualityComparer, Logger, PubSub, Result } from "../foundation";
 import { I18n, type I18nKeys } from "../i18n";
-import { Matrix4 } from "../math";
+import { BoundingBox, Matrix4 } from "../math";
 import { property } from "../property";
 import { serializable, serialize } from "../serialize";
 import {
@@ -70,6 +70,23 @@ export abstract class ShapeNode extends GeometryNode {
 
         this.invalidateMesh();
         this.setProperty("shape", shape);
+    }
+
+    /**
+     * The node's box. A shape whose mesh has not been built yet answers from the kernel: the
+     * inherited reading would run the synchronous mesher here, and this method is what `fit`,
+     * selection bounds and `Component` creation (its origin) call. The kernel reading is
+     * `kernelBoundingBox`, which never tessellates; once the mesh exists — adopted from the Worker
+     * pool or built on this thread — the reading goes back to it, so the node's extra display edges
+     * are included again.
+     */
+    override boundingBox(): BoundingBox | undefined {
+        const shape = this._shape;
+        if (shape.isOk && shape.value.hasMesh === false) {
+            const box = shape.value.kernelBoundingBox?.();
+            if (box) return BoundingBox.transformed(box, this.transform);
+        }
+        return super.boundingBox();
     }
 
     /**

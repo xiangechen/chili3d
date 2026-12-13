@@ -63,7 +63,7 @@ describe("ConvertToWire undo then redo conversion (real wasm)", () => {
         const doc = createDocument();
         const n1 = lineNode(doc, "l1", 0, 0, 10, 0);
         const n2 = lineNode(doc, "l2", 10, 0, 10, 10);
-        doc.modelManager.rootNode.add(n1, n2);
+        doc.modelManager.rootNode.add([n1, n2]);
 
         doc.selection.setSelectedNodes([n1, n2], false);
         await runConvertToWire(doc);
@@ -91,7 +91,7 @@ describe("ConvertToWire undo then redo conversion (real wasm)", () => {
         const n1 = lineNode(doc, "l1", 0, 0, 10, 0);
         const n2 = lineNode(doc, "l2", 10, 0, 10, 10);
         const n3 = lineNode(doc, "l3", 10, 10, 20, 10);
-        doc.modelManager.rootNode.add(n1, n2, n3);
+        doc.modelManager.rootNode.add([n1, n2, n3]);
 
         // l1 + l2 -> W12
         doc.selection.setSelectedNodes([n1, n2], false);

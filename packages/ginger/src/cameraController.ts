@@ -20,6 +20,11 @@ const ROTATE_SPEED_FACTOR = 0.5;
 const PAN_SPEED_FACTOR = 0.002;
 const MIN_CARME_TO_TARGET = 50;
 const MAX_TRANSITION_STEP_MS = 100;
+/// The radius Three frames when there is nothing to fit (its `SHAPE_EMPTY_SIZE`). A sketch's empty
+/// content reaches `fitContent` as a zero-sized box until its visual has been expanded (afterwards
+/// it reports no bounds at all and the fit leaves the camera where it is), and framing that box at
+/// zero would put the eye on the target — a pose the engine refuses.
+const SHAPE_EMPTY_SIZE = 800;
 
 interface GingerCameraPose {
     position: XYZ;
@@ -30,8 +35,12 @@ interface GingerCameraPose {
 interface GingerCameraTransition {
     readonly from: GingerCameraPose;
     readonly to: GingerCameraPose;
-    readonly upAxis?: XYZ;
-    readonly upAngle: number;
+    /// Shortest-arc rotation turning the eye direction (target → eye) of `from` into `to`'s. The up
+    /// vector turns with it, so the camera keeps its orientation relative to the scene.
+    readonly orbitAxis?: XYZ;
+    readonly orbitAngle: number;
+    /// What is left of the up change once the orbit has turned it — a roll about the view axis.
+    readonly rollAngle: number;
     elapsed: number;
     readonly duration: number;
 }
@@ -52,6 +61,19 @@ function upRotation(from: XYZ, to: XYZ): { axis?: XYZ; angle: number } {
     if (axis) return { axis, angle };
     const fallback = Math.abs(from.x) < 0.9 ? XYZ.unitX : XYZ.unitY;
     return { axis: from.cross(fallback).normalize(), angle };
+}
+
+/**
+ * Unit eye direction (target → eye) of a pose. A zero offset means the caller's pose was already
+ * degenerate; +Z keeps the interpolation going rather than producing a zero vector.
+ */
+function eyeDirection(pose: GingerCameraPose): XYZ {
+    return pose.position.sub(pose.target).normalize() ?? XYZ.unitZ;
+}
+
+/** Signed angle about `axis` turning `from` into `to`, both perpendicular to `axis`. */
+function signedAngle(axis: XYZ, from: XYZ, to: XYZ): number {
+    return Math.atan2(axis.dot(from.cross(to)), from.dot(to));
 }
 
 export interface GingerCameraProbe {
@@ -125,7 +147,7 @@ export class GingerCameraController extends Observable implements ICameraControl
         const bounds = this.fitBounds(options);
         if (!bounds) return;
         const center = bounds.center;
-        const radius = Math.max(bounds.radius, 1e-6);
+        const radius = bounds.radius > 0 ? bounds.radius : SHAPE_EMPTY_SIZE;
         let halfFov = this.fovDegrees / 2;
         const aspect = options?.aspect ?? this.aspect;
         if (aspect < 1) halfFov *= aspect;
@@ -169,11 +191,30 @@ export class GingerCameraController extends Observable implements ICameraControl
         transition.elapsed += Math.min(Math.max(deltaMs, 0), MAX_TRANSITION_STEP_MS);
         const t = Math.min(1, transition.elapsed / transition.duration);
         const k = easeInOutCubic(t);
-        this.position = lerp(transition.from.position, transition.to.position, k);
-        this.target = lerp(transition.from.target, transition.to.target, k);
+        const from = transition.from;
+        // The eye orbits the (also interpolated) target at the interpolated distance instead of
+        // sliding along the straight line between the two eyes: that line runs through the target
+        // whenever the flight crosses the plane the camera was looking at, and a camera whose eye
+        // coincides with the target is one the engine refuses.
+        const fromOffset = from.position.sub(from.target);
+        const toOffset = transition.to.position.sub(transition.to.target);
+        const distance = fromOffset.length() + (toOffset.length() - fromOffset.length()) * k;
+        const fromDirection = eyeDirection(from);
+        const direction = transition.orbitAxis
+            ? (fromDirection.rotate(transition.orbitAxis, transition.orbitAngle * k) ?? fromDirection)
+            : fromDirection;
+        this.target = lerp(from.target, transition.to.target, k);
+        this.position = this.target.add(direction.multiply(distance));
+        // The up vector turns with the eye direction and only then rolls about the view axis — up
+        // and view stay perpendicular every frame. Interpolating up on its own lets it cross the
+        // view direction when both flip 180° (bottom view → sketch on XY), which the engine refuses.
+        const orbitedUp = transition.orbitAxis
+            ? (from.up.rotate(transition.orbitAxis, transition.orbitAngle * k) ?? from.up)
+            : from.up;
         this.up =
-            (transition.upAxis && transition.from.up.rotate(transition.upAxis, transition.upAngle * k)) ??
-            transition.from.up;
+            transition.rollAngle === 0
+                ? orbitedUp
+                : (orbitedUp.rotate(direction, transition.rollAngle * k) ?? orbitedUp);
         if (t >= 1) {
             this.up = transition.to.up;
             this.transition = undefined;
@@ -189,12 +230,15 @@ export class GingerCameraController extends Observable implements ICameraControl
             return;
         }
         const from = this.currentPose();
-        const rotation = upRotation(from.up, to.up);
+        const toDirection = eyeDirection(to);
+        const orbit = upRotation(eyeDirection(from), toDirection);
+        const orbitedUp = orbit.axis ? (from.up.rotate(orbit.axis, orbit.angle) ?? from.up) : from.up;
         this.transition = {
             from,
             to,
-            upAxis: rotation.axis,
-            upAngle: rotation.angle,
+            orbitAxis: orbit.axis,
+            orbitAngle: orbit.angle,
+            rollAngle: signedAngle(toDirection, orbitedUp, to.up),
             elapsed: 0,
             duration,
         };

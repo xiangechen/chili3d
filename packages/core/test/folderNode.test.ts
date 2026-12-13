@@ -54,7 +54,7 @@ describe("FolderNode", () => {
             const child2 = createPlainNode("child2");
             const child3 = createPlainNode("child3");
 
-            parent.add(child1, child2, child3);
+            parent.add([child1, child2, child3]);
 
             expect(parent.count).toBe(3);
             expect(parent.firstChild).toBe(child1);
@@ -76,7 +76,7 @@ describe("FolderNode", () => {
             const child1 = createPlainNode("child1");
             const child2 = createPlainNode("child2");
 
-            parent.add(child1, child2);
+            parent.add([child1, child2]);
 
             expect(records.length).toBe(2);
             expect(records[0].newPrevious).toBe(existing);
@@ -108,7 +108,7 @@ describe("FolderNode", () => {
             const parent = new FolderNode({ document: doc, name: "parent" });
             const child1 = createPlainNode("child1");
             const child2 = createPlainNode("child2");
-            parent.add(child1, child2);
+            parent.add([child1, child2]);
 
             const result = parent.children();
 
@@ -128,7 +128,7 @@ describe("FolderNode", () => {
             const parent = new FolderNode({ document: doc, name: "parent" });
             const child1 = createPlainNode("child1");
             const child2 = createPlainNode("child2");
-            parent.add(child1, child2);
+            parent.add([child1, child2]);
 
             parent.remove(child1);
 
@@ -143,7 +143,7 @@ describe("FolderNode", () => {
             const parent = new FolderNode({ document: doc, name: "parent" });
             const child1 = createPlainNode("child1");
             const child2 = createPlainNode("child2");
-            parent.add(child1, child2);
+            parent.add([child1, child2]);
 
             parent.remove(child2);
 
@@ -158,7 +158,7 @@ describe("FolderNode", () => {
             const child1 = createPlainNode("child1");
             const child2 = createPlainNode("child2");
             const child3 = createPlainNode("child3");
-            parent.add(child1, child2, child3);
+            parent.add([child1, child2, child3]);
 
             parent.remove(child2);
 
@@ -229,7 +229,7 @@ describe("FolderNode", () => {
             const parent = new FolderNode({ document: doc, name: "parent" });
             const child1 = createPlainNode("child1");
             const child2 = createPlainNode("child2");
-            parent.add(child1, child2);
+            parent.add([child1, child2]);
             const childMid = createPlainNode("childMid");
 
             parent.insertBefore(child2, childMid);
@@ -282,7 +282,7 @@ describe("FolderNode", () => {
             const parent = new FolderNode({ document: doc, name: "parent" });
             const child1 = createPlainNode("child1");
             const child3 = createPlainNode("child3");
-            parent.add(child1, child3);
+            parent.add([child1, child3]);
             const child2 = createPlainNode("child2");
 
             parent.insertAfter(child1, child2);
@@ -365,7 +365,7 @@ describe("FolderNode", () => {
             const folder = new FolderNode({ document: doc, name: "folder" });
             const a = createPlainNode("a");
             const x = createPlainNode("x");
-            folder.add(a, x);
+            folder.add([a, x]);
 
             folder.move(x, folder, x);
 

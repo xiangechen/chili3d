@@ -165,7 +165,7 @@ describe("MeshInstanceNode", () => {
             shape: createMockShape(),
         });
         const mesh = new MeshNode({ document: doc, name: "mesh", mesh: surface(), materialId: "mat-a" });
-        doc.modelManager.addNode(solid, mesh);
+        doc.modelManager.addNode([solid, mesh]);
         // Copying N nodes over a document of N nodes used to resolve each source with a
         // full tree walk — quadratic, and a stack overflow once the list got long.
         const bodies = Array.from({ length: 200 }, () =>
@@ -174,7 +174,7 @@ describe("MeshInstanceNode", () => {
         const meshes = Array.from({ length: 200 }, () =>
             MeshInstanceNode.fromSource(mesh, Matrix4.identity()),
         );
-        doc.modelManager.addNode(...bodies, ...meshes);
+        doc.modelManager.addNode([...bodies, ...meshes]);
 
         const walk = rs.spyOn(NodeUtils, "findNode");
         try {
@@ -190,7 +190,7 @@ describe("MeshInstanceNode", () => {
         const doc = new TestDocument();
         const solid = new EditableShapeNode({ document: doc, name: "solid", shape: createMockShape() });
         const mesh = new MeshNode({ document: doc, name: "mesh", mesh: surface(), materialId: "mat-a" });
-        doc.modelManager.addNode(solid, mesh);
+        doc.modelManager.addNode([solid, mesh]);
         const before = doc.history.undoCount();
 
         const body = BodyInstanceNode.fromSource(solid, Matrix4.fromTranslation(0, 3, 0));

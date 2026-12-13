@@ -91,7 +91,8 @@ export function wireCommand<C>(cmd: C): { doc: IDocument; addedNodes: unknown[] 
     const addedNodes: unknown[] = [];
     const doc = {
         modelManager: {
-            addNode: (...nodes: unknown[]) => addedNodes.push(...nodes),
+            addNode: (nodes: unknown | unknown[]) =>
+                addedNodes.push(...(Array.isArray(nodes) ? nodes : [nodes])),
             // Node constructors derive their name from the nodes already in the
             // document; the stub holds none, so every name takes index 1.
             findNode: () => undefined,
@@ -226,14 +227,14 @@ export function makeParent(opts: Partial<TrackingParent> = {}): TrackingParent {
         added: [],
         removed: [],
         insertedAfter: [],
-        add(...items: INode[]) {
-            parent.added.push(...items);
+        add(items: INode | INode[]) {
+            parent.added.push(...(Array.isArray(items) ? items : [items]));
         },
-        remove(...items: INode[]) {
-            parent.removed.push(...items);
+        remove(items: INode | INode[]) {
+            parent.removed.push(...(Array.isArray(items) ? items : [items]));
         },
-        transfer(...items: INode[]) {
-            parent.added.push(...items);
+        transfer(items: INode | INode[]) {
+            parent.added.push(...(Array.isArray(items) ? items : [items]));
         },
         insertAfter(target: INode | undefined, node: INode) {
             parent.insertedAfter.push({ target, node });

@@ -393,7 +393,7 @@ describe("History", () => {
         const folderG = new FolderNode({ document: doc, name: "G" });
         const p = createPlainNode("p");
         const a = createPlainNode("a");
-        folderF.add(p, a);
+        folderF.add([p, a]);
 
         Transaction.execute(doc, "move node", () => {
             folderF.move(a, folderG);

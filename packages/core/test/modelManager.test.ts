@@ -225,7 +225,7 @@ describe("ModelManager", () => {
         test("should add multiple nodes", () => {
             const child1 = newNode("child1");
             const child2 = newNode("child2");
-            modelManager.addNode(child1, child2);
+            modelManager.addNode([child1, child2]);
 
             const children = getChildren(modelManager.rootNode);
             expect(children).toContain(child1);
@@ -331,7 +331,7 @@ describe("ModelManager", () => {
             const parent = new FolderNode({ document: doc, name: "parent" });
             const child1 = newNode("child1");
             const child2 = newNode("child2");
-            parent.add(child1, child2);
+            parent.add([child1, child2]);
             modelManager.rootNode = parent;
 
             const nodes = modelManager.findNodes();
@@ -343,7 +343,7 @@ describe("ModelManager", () => {
             const special1 = newNode("special1");
             const special2 = newNode("special2");
             const normal = newNode("normal");
-            parent.add(special1, special2, normal);
+            parent.add([special1, special2, normal]);
             modelManager.rootNode = parent;
 
             const specialNodes = modelManager.findNodes((node) => node.name.includes("special"));
@@ -477,7 +477,7 @@ describe("ModelManager", () => {
             const from = new FolderNode({ document: doc, name: "from" });
             const to = new FolderNode({ document: doc, name: "to" });
             const node = new FolderNode({ document: doc, name: "moving" });
-            modelManager.addNode(from, to);
+            modelManager.addNode([from, to]);
             from.add(node);
             expect(modelManager.findNodeById(node.id)).toBe(node);
 

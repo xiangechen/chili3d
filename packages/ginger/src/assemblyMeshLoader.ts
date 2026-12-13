@@ -2,9 +2,13 @@
 // See LICENSE file in the project root for full license information.
 
 import type { AssemblyPart, IDocument, IShapeMeshData, ShapeMeshRange } from "@chili3d/core";
-import { ShapeTypes, VisualConfig } from "@chili3d/core";
+import { MathUtils, ShapeTypes, VisualConfig } from "@chili3d/core";
 import { AssemblyMeshCache } from "./assemblyMeshCache";
 import type {
+    AssemblyMeshBatchPart,
+    AssemblyMeshBatchRequest,
+    AssemblyMeshBatchResponse,
+    AssemblyMeshBatchResult,
     AssemblyMeshPayload,
     AssemblyMeshRequest,
     AssemblyMeshResponse,
@@ -26,7 +30,7 @@ export interface IAssemblyMeshLoader {
 }
 
 interface PendingRequest {
-    resolve: (payload: AssemblyMeshPayload) => void;
+    resolve: (response: AssemblyMeshResponse | AssemblyMeshBatchResponse) => void;
     reject: (error: Error) => void;
 }
 
@@ -42,24 +46,24 @@ export interface AssemblyWorkerClientOptions {
 }
 
 export interface AssemblyMeshLoaderOptions {
-    /// Mesh worker pool size (positive integer, clamped to MAX_WORKER_POOL); absent or invalid means
-    /// the engine default.
+    /// Mesh worker pool size, clamped to `1..(cores - 2)`; absent or invalid means the engine default
+    /// (`min(6, cores - 2)`). A caller may ask for a smaller pool than the default.
     workerPoolSize?: number;
 }
 
 const WORKER_REQUEST_TIMEOUT_MS = 120_000;
-const MAX_WORKER_SIZE = 4;
-const MAX_WORKER_POOL = 8;
-
-function defaultWorkerSize(): number {
-    const hardware = globalThis.navigator?.hardwareConcurrency;
-    const cores = typeof hardware === "number" && Number.isFinite(hardware) ? Math.floor(hardware) : 1;
-    return Math.min(MAX_WORKER_SIZE, Math.max(1, cores - 1));
-}
 
 function resolveWorkerSize(value: number | undefined): number {
-    if (value === undefined || !Number.isFinite(value)) return defaultWorkerSize();
-    return Math.min(MAX_WORKER_POOL, Math.max(1, Math.floor(value)));
+    const hardware = globalThis.navigator?.hardwareConcurrency;
+    const cores = typeof hardware === "number" && Number.isFinite(hardware) ? Math.floor(hardware) : 1;
+    const defaultSize = Math.min(6, Math.max(1, cores - 2));
+    // No more than `cores - 2`, never below one. The caller's value is honoured down to 1: the
+    // default is what an absent option means, not a floor.
+    const max = Math.max(defaultSize, cores - 2);
+    if (value === undefined || !Number.isFinite(value) || value < 1) return defaultSize;
+    // A fractional size would create `ceil(size)` Workers and read back as a fraction downstream
+    // (the residency queue widens by it).
+    return MathUtils.clamp(Math.floor(value), 1, max);
 }
 
 function createAssemblyWorker(): Worker {
@@ -86,19 +90,44 @@ export class AssemblyWorkerClient {
     }
 
     async mesh(part: Pick<AssemblyPart, "id" | "revision" | "brep">): Promise<AssemblyMeshPayload> {
+        const request: AssemblyMeshRequest = {
+            requestId: this.nextRequestId++,
+            partId: part.id,
+            revision: part.revision,
+            brep: part.brep,
+        };
+        const response = await this.post(request, part.id);
+        if ("results" in response) throw new Error("Assembly Worker answered a single request with a batch");
+        if (!response.payload) throw new Error(response.error ?? "Assembly Worker returned no mesh");
+        return response.payload;
+    }
+
+    /// Meshes several parts in one message. The results keep the order they were asked in; a part
+    /// that failed carries its own error, so the caller can fall back for that one alone.
+    async meshBatch(parts: AssemblyMeshBatchPart[]): Promise<AssemblyMeshBatchResult[]> {
+        if (parts.length === 0) return [];
+        const request: AssemblyMeshBatchRequest = { requestId: this.nextRequestId++, parts };
+        const response = await this.post(request, `${parts.length} parts`);
+        if (!("results" in response)) throw new Error(response.error ?? "Assembly Worker returned no meshes");
+        return response.results;
+    }
+
+    private post(
+        request: AssemblyMeshRequest | AssemblyMeshBatchRequest,
+        label: string,
+    ): Promise<AssemblyMeshResponse | AssemblyMeshBatchResponse> {
         if (this.disposed) throw new Error("Assembly Worker is closed");
-        const requestId = this.nextRequestId++;
         const slot = this.selectSlot();
-        const result = new Promise<AssemblyMeshPayload>((resolve, reject) => {
+        const result = new Promise<AssemblyMeshResponse | AssemblyMeshBatchResponse>((resolve, reject) => {
             const timer = setTimeout(() => {
                 // A stuck Worker cannot just drop a single request: terminate that slot and settle its
                 // pending requests, so later requests do not hang forever.
-                this.resetSlot(slot, new Error(`Assembly Worker request timed out: ${part.id}`));
+                this.resetSlot(slot, new Error(`Assembly Worker request timed out: ${label}`));
             }, this.timeoutMs);
-            slot.pending.set(requestId, {
-                resolve: (payload) => {
+            slot.pending.set(request.requestId, {
+                resolve: (response) => {
                     clearTimeout(timer);
-                    resolve(payload);
+                    resolve(response);
                 },
                 reject: (error) => {
                     clearTimeout(timer);
@@ -106,12 +135,6 @@ export class AssemblyWorkerClient {
                 },
             });
         });
-        const request: AssemblyMeshRequest = {
-            requestId,
-            partId: part.id,
-            revision: part.revision,
-            brep: part.brep,
-        };
         try {
             slot.worker.postMessage(request);
         } catch (error) {
@@ -151,7 +174,8 @@ export class AssemblyWorkerClient {
     private createSlot(): WorkerSlot {
         const worker = this.createWorker();
         const slot: WorkerSlot = { worker, pending: new Map() };
-        worker.onmessage = (event: MessageEvent<AssemblyMeshResponse>) => this.handleMessage(slot, event);
+        worker.onmessage = (event: MessageEvent<AssemblyMeshResponse | AssemblyMeshBatchResponse>) =>
+            this.handleMessage(slot, event);
         // A Worker crash / message deserialization failure resets only the current slot; other slots keep
         // processing their own requests.
         worker.onerror = (event) =>
@@ -162,16 +186,18 @@ export class AssemblyWorkerClient {
         return slot;
     }
 
-    private handleMessage(slot: WorkerSlot, event: MessageEvent<AssemblyMeshResponse>): void {
+    private handleMessage(
+        slot: WorkerSlot,
+        event: MessageEvent<AssemblyMeshResponse | AssemblyMeshBatchResponse>,
+    ): void {
         // A malformed message from a non-owned Worker must not throw an uncaught exception; when no
         // matching request is found, it is simply ignored.
-        const data = event.data as AssemblyMeshResponse | null | undefined;
+        const data = event.data as AssemblyMeshResponse | AssemblyMeshBatchResponse | null | undefined;
         if (!data || typeof data.requestId !== "number") return;
         const request = slot.pending.get(data.requestId);
         if (!request) return;
         slot.pending.delete(data.requestId);
-        if (data.payload) request.resolve(data.payload);
-        else request.reject(new Error(data.error ?? "Assembly Worker returned no mesh"));
+        request.resolve(data);
     }
 
     private resetSlot(slot: WorkerSlot, error: Error): void {
@@ -191,7 +217,7 @@ export class AssemblyMeshLoader implements IAssemblyMeshLoader {
 
     constructor(document: IDocument, options: AssemblyMeshLoaderOptions = {}) {
         this.cache = new AssemblyMeshCache(document.application.storage);
-        this.worker = new AssemblyWorkerClient({ size: workerSizeOption(options.workerPoolSize) });
+        this.worker = new AssemblyWorkerClient({ size: options.workerPoolSize });
     }
 
     get workerPoolSize(): number {
@@ -241,13 +267,6 @@ export class AssemblyMeshLoader implements IAssemblyMeshLoader {
         const hydrateMs = performance.now() - hydrateStarted;
         return { mesh, payload, source, hydrateMs, loadMs: performance.now() - started };
     }
-}
-
-/// An option takes effect only when it is a positive integer; a larger value is clamped to the pool
-/// cap, and anything else falls back to the engine default (not the integer part of a fraction).
-export function workerSizeOption(value: number | undefined): number | undefined {
-    if (value === undefined || !Number.isInteger(value) || value <= 0) return undefined;
-    return Math.min(MAX_WORKER_POOL, value);
 }
 
 function hydrateMesh(part: AssemblyPart, payload: AssemblyMeshPayload): IShapeMeshData {

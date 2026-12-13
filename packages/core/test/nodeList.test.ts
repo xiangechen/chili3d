@@ -114,7 +114,7 @@ describe("NodeLinkedList", () => {
         const l5 = new FolderNode({ document: doc, name: "l5" });
         const l6 = new FolderNode({ document: doc, name: "l6" });
 
-        l1.add(l2, l4);
+        l1.add([l2, l4]);
         l2.add(l3);
         l1.move(l2, l5);
         expect(l1.count).toBe(1);
@@ -159,7 +159,7 @@ describe("NodeLinkedList", () => {
         const l2 = new FolderNode({ document: doc, name: "l2" });
         const l3 = new FolderNode({ document: doc, name: "l3" });
         // insertAfter undo redo
-        doc.modelManager.rootNode.add(l1, l3);
+        doc.modelManager.rootNode.add([l1, l3]);
         doc.modelManager.rootNode.insertAfter(l1, l2);
         expect(l1.nextSibling).toBe(l2);
         expect(l2.previousSibling).toBe(l1);
@@ -174,10 +174,10 @@ describe("NodeLinkedList", () => {
         expect(l2.previousSibling).toBe(l1);
         expect(l2.nextSibling).toBe(l3);
         expect(l3.previousSibling).toBe(l2);
-        doc.modelManager.rootNode.remove(l1, l2, l3);
+        doc.modelManager.rootNode.remove([l1, l2, l3]);
 
         // insertBefore undo redo
-        doc.modelManager.rootNode.add(l3, l1);
+        doc.modelManager.rootNode.add([l3, l1]);
         doc.modelManager.rootNode.insertBefore(l1, l2);
         expect(l3.nextSibling).toBe(l2);
         expect(l2.previousSibling).toBe(l3);
@@ -192,10 +192,10 @@ describe("NodeLinkedList", () => {
         expect(l2.previousSibling).toBe(l3);
         expect(l2.nextSibling).toBe(l1);
         expect(l1.previousSibling).toBe(l2);
-        doc.modelManager.rootNode.remove(l1, l2, l3);
+        doc.modelManager.rootNode.remove([l1, l2, l3]);
 
         // move undo redo
-        doc.modelManager.rootNode.add(l1, l2);
+        doc.modelManager.rootNode.add([l1, l2]);
         doc.modelManager.rootNode.move(l1, doc.modelManager.rootNode, l2);
         expect(l2.nextSibling).toBe(l1);
         expect(l1.previousSibling).toBe(l2);
@@ -205,13 +205,13 @@ describe("NodeLinkedList", () => {
         doc.history.redo();
         expect(l2.nextSibling).toBe(l1);
         expect(l1.previousSibling).toBe(l2);
-        doc.modelManager.rootNode.remove(l1, l2);
+        doc.modelManager.rootNode.remove([l1, l2]);
 
         const l4 = new FolderNode({ document: doc, name: "l4" });
         const l5 = new FolderNode({ document: doc, name: "l5" });
         const l6 = new FolderNode({ document: doc, name: "l6" });
-        doc.modelManager.rootNode.add(l1, l2);
-        l1.add(l3, l4);
+        doc.modelManager.rootNode.add([l1, l2]);
+        l1.add([l3, l4]);
         l2.add(l5);
         l5.add(l6);
         l2.move(l5, l1, l3);

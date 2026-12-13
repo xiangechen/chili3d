@@ -614,7 +614,7 @@ export class ArrayCommand extends MultistepCommand {
                         }),
                     );
                 } else {
-                    this.document.modelManager.addNode(...nodes);
+                    this.document.modelManager.addNode(nodes);
                 }
             }
             this.models?.forEach((model) => {

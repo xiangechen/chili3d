@@ -135,7 +135,7 @@ function setup() {
         plane: PROFILE_PLANE,
         data: profileRect(false),
     });
-    doc.modelManager.addNode(pathSketch, profileSketch);
+    doc.modelManager.addNode([pathSketch, profileSketch]);
     const pathBody = new ParametricBodyNode({
         document: doc,
         id: "pb1",
@@ -244,7 +244,7 @@ describe("sweep ids from the tracked kernel (real kernel)", () => {
                 constraints: [],
             },
         });
-        doc.modelManager.addNode(pathSketch, profileSketch, baseSketch);
+        doc.modelManager.addNode([pathSketch, profileSketch, baseSketch]);
         const pathBody = new ParametricBodyNode({
             document: doc,
             id: "pb1",

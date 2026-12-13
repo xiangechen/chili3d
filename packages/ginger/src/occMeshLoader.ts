@@ -6,22 +6,52 @@ import {
     type FaceMeshData,
     type IDisposable,
     type IDocument,
-    type IShape,
     type IShapeMeshData,
     Logger,
+    PubSub,
     ShapeTypes,
     VisualConfig,
 } from "@chili3d/core";
-import type { OccEdge, OccFace } from "@chili3d/wasm";
 import { Mesher, type OccShape, OccSubEdgeShape, OccSubFaceShape } from "@chili3d/wasm";
-import { AssemblyWorkerClient, workerSizeOption } from "./assemblyMeshLoader";
-import type { AssemblyMeshPayload, AssemblyRangeData } from "./assemblyProtocol";
+import { AssemblyWorkerClient } from "./assemblyMeshLoader";
+import type {
+    AssemblyMeshBatchPart,
+    AssemblyMeshBatchResult,
+    AssemblyMeshPayload,
+    AssemblyRangeData,
+} from "./assemblyProtocol";
 
 /// This request sits in front of a frame, so a stuck shape falls back to the synchronous mesher instead
 /// of holding the render for the general assembly timeout.
 const WORKER_TIMEOUT_MS = 20_000;
 /// Attempts before a shape that keeps failing the Worker pool is meshed synchronously for the session.
 const MAX_WORKER_FAILURES = 2;
+/// The progress reading is a time-lapse, not a log: a rebuild may span thousands of Worker round
+/// trips, and a DOM write per batch would cost more than the meshing it reports.
+const PROGRESS_INTERVAL_MS = 100;
+/// Batches below this size are meshed within a couple of frames — the box a user just drew, the
+/// handful of shapes an edit re-evaluated — and a bar for them would flash rather than inform.
+const PROGRESS_MIN_SHAPES = 32;
+/// Shapes per Worker message. A request costs a round trip — waking a Worker, parsing the BREP
+/// there, transferring the mesh back — which on a small shape is more than the meshing itself; the
+/// batch pays that once for the whole group.
+const MESH_BATCH_SIZE = 32;
+/// How many shapes the scene build may still mesh itself on the main thread. It is not one batch:
+/// the synchronous mesher costs ~0.3 ms per shape, so a whole 32-shape batch would spend a frame's
+/// budget before the scene lands, while the pool would only save a round trip it runs concurrently.
+const SYNC_MESH_LIMIT = 16;
+
+export interface OccMeshLoaderOptions {
+    /// Mesh worker pool size; absent or invalid means the engine default.
+    workerPoolSize?: number;
+    /// Batches of at most this many shapes are left to the synchronous mesher in the scene build.
+    /// Such a batch fits in one Worker message, so the pool runs it on a single Worker while
+    /// `prepareMeshes` holds the frame waiting for the reply — the round trip, the BREP round trip
+    /// and the range check are all added to the frame for no parallel gain (measured: ~0.3 ms per
+    /// shape meshed synchronously against 0.7–3 ms of round trip). `0` sends every batch to the pool.
+    /// Defaults to `SYNC_MESH_LIMIT`.
+    syncMeshLimit?: number;
+}
 
 class OccWorkerMesh implements IShapeMeshData, IDisposable {
     readonly faces: FaceMeshData | undefined;
@@ -110,23 +140,23 @@ const RANGE_DEVIATION = 0.02;
 
 function rangesMatchGeometry(
     payload: AssemblyMeshPayload,
-    faceSources: IShape[],
-    edgeSources: IShape[],
+    faceAreas: Float64Array,
+    edgeLengths: Float64Array,
 ): boolean {
     const faces = payload.faces;
     if (faces) {
         for (const range of faces.range) {
-            const source = faceSources[range.index] as OccFace | undefined;
-            if (!source) return false;
-            if (!closeEnough(triangleArea(faces.position, faces.index, range), source.area())) return false;
+            const expected = faceAreas[range.index];
+            if (expected === undefined) return false;
+            if (!closeEnough(triangleArea(faces.position, faces.index, range), expected)) return false;
         }
     }
     const edges = payload.edges;
     if (edges) {
         for (const range of edges.range) {
-            const source = edgeSources[range.index] as OccEdge | undefined;
-            if (!source) return false;
-            if (!closeEnough(polylineLength(edges.position, range), source.length())) return false;
+            const expected = edgeLengths[range.index];
+            if (expected === undefined) return false;
+            if (!closeEnough(polylineLength(edges.position, range), expected)) return false;
         }
     }
     return true;
@@ -178,96 +208,168 @@ export class OccMeshLoader {
     /// Transient failures are retried, but a shape that keeps stalling the pool would hold a frame for
     /// the full timeout on every edit; after this many attempts it falls back for the session.
     private readonly failures = new WeakMap<OccShape, number>();
+    /// When the last progress reading was sent; the batch start always reports, the rest throttle.
+    private lastProgressMs = 0;
+    private readonly syncMeshLimit: number;
 
     constructor(
         private readonly document: IDocument,
-        workerPoolSize?: number,
+        options: OccMeshLoaderOptions = {},
     ) {
+        this.syncMeshLimit = options.syncMeshLimit ?? SYNC_MESH_LIMIT;
         this.worker = new AssemblyWorkerClient({
-            size: workerSizeOption(workerPoolSize),
+            size: options.workerPoolSize,
             timeoutMs: WORKER_TIMEOUT_MS,
         });
     }
 
     async prepare(shapes: Iterable<OccShape>): Promise<void> {
         const pending = [...shapes].filter((shape) => !shape.hasMesh && !this.refused.has(shape));
+        if (pending.length === 0) return;
+        // A batch this small reaches a single Worker: the pool has nothing to run beside it, and
+        // `prepareMeshes` is awaited before the scene build, so the round trip would only lengthen the
+        // frame. The scene build meshes what is left behind synchronously, which also keeps the
+        // pool's own wasm initialization off the first shape a user draws.
+        if (pending.length <= this.syncMeshLimit) return;
+        const total = pending.length;
+        const report = total >= PROGRESS_MIN_SHAPES;
+        if (report) this.reportProgress(0, total, true);
         // One outstanding request per Worker: the slot timeout starts at `postMessage`, so queueing a
-        // second request behind a slow shape would time out work that never ran and reject that shape
-        // (plus everything else queued on the slot) on the next timeout.
+        // second request behind a slow batch would time out work that never ran and reject that batch
+        // (plus everything else queued on the slot) on the next timeout. Each request carries a batch,
+        // because a round trip costs more than meshing one small shape.
         const size = this.worker.size;
         const concurrency = Number.isFinite(size) ? Math.max(1, size) : 1;
-        for (let start = 0; start < pending.length; start += concurrency) {
-            await Promise.all(
-                pending.slice(start, start + concurrency).map((shape) => this.prepareShape(shape)),
-            );
+        const round = concurrency * MESH_BATCH_SIZE;
+        for (let start = 0; start < total; start += round) {
+            const end = Math.min(start + round, total);
+            const chunks: OccShape[][] = [];
+            for (let chunkStart = start; chunkStart < end; chunkStart += MESH_BATCH_SIZE) {
+                chunks.push(pending.slice(chunkStart, Math.min(chunkStart + MESH_BATCH_SIZE, end)));
+            }
+            await Promise.all(chunks.map((chunk) => this.prepareChunk(chunk)));
+            // Counted whether or not the Worker succeeded: a shape it refused is done waiting for,
+            // and the scene build meshes it synchronously before the frame lands.
+            if (report) this.reportProgress(end, total, false);
         }
+        // The last reading may have been throttled away, and a bar left standing would describe work
+        // that is over.
+        if (report) this.reportProgress(total, total, true);
     }
 
-    /// A failed Worker mesh must not fail the frame: the shape keeps `hasMesh === false` and the scene
-    /// build reads it through the synchronous `Mesher`. Worker errors and timeouts are transient and are
-    /// retried on the next rebuild, until `MAX_WORKER_FAILURES`; a deterministic refusal is remembered
-    /// in `refused` immediately.
-    private async prepareShape(shape: OccShape): Promise<void> {
-        try {
-            await this.mesh(shape);
-            this.failures.delete(shape);
-        } catch (error) {
-            const failures = (this.failures.get(shape) ?? 0) + 1;
-            if (failures >= MAX_WORKER_FAILURES) this.refused.add(shape);
-            else this.failures.set(shape, failures);
-            if (!this.warned.has(shape)) {
-                this.warned.add(shape);
-                Logger.warn("Worker meshing failed; falling back to the synchronous mesher", error);
-            }
-        }
+    private reportProgress(done: number, total: number, force: boolean): void {
+        const now = performance.now();
+        if (!force && now - this.lastProgressMs < PROGRESS_INTERVAL_MS) return;
+        this.lastProgressMs = now;
+        // A document that is not the one on screen keeps meshing, but its readings belong to a
+        // picture nobody is looking at: the status bar shows one document's work and must not be
+        // driven by another's.
+        if (this.document.application.activeView?.document !== this.document) return;
+        PubSub.default.pub("meshProgress", done, total);
     }
 
     dispose(): void {
         this.worker.dispose();
     }
 
-    private async mesh(shape: OccShape): Promise<void> {
-        // Another batch may have awaited while this shape was removed: its wrapper has no handle left,
-        // and the converter would hand the kernel a null shape.
+    /// Converts a chunk here — a kernel handle exists only on this thread — meshes it in one Worker
+    /// message, then checks and adopts the results in the order they were asked for.
+    private async prepareChunk(shapes: OccShape[]): Promise<void> {
+        const parts: { shape: OccShape; request: AssemblyMeshBatchPart }[] = [];
+        for (const shape of shapes) {
+            try {
+                const brep = this.brepOf(shape);
+                if (brep !== undefined) {
+                    parts.push({ shape, request: { partId: shape.id, revision: 0, brep } });
+                }
+            } catch (error) {
+                this.recordFailure(shape, error);
+            }
+        }
+        if (parts.length === 0) return;
+        let results: AssemblyMeshBatchResult[];
+        try {
+            results = await this.worker.meshBatch(parts.map((part) => part.request));
+        } catch (error) {
+            // The batch shares one slot timeout: a stuck or crashed Worker costs its whole chunk,
+            // which every shape in it survives through the synchronous fallback.
+            for (const part of parts) this.recordFailure(part.shape, error);
+            return;
+        }
+        for (const [index, part] of parts.entries()) {
+            const result = results[index];
+            // The Worker answers in the order it was asked. A batch that breaks that order cannot be
+            // trusted with its sub-shape indices, so those shapes keep the synchronous mesher.
+            if (!result || result.partId !== part.shape.id) {
+                this.refused.add(part.shape);
+                continue;
+            }
+            if (!result.payload) {
+                this.recordFailure(part.shape, new Error(result.error ?? "Assembly Worker returned no mesh"));
+                continue;
+            }
+            try {
+                this.adopt(part.shape, result.payload);
+            } catch (error) {
+                // A mesh that cannot even be mapped (out-of-order ranges) is that shape's failure; the
+                // rest of the batch has already been adopted or is about to be.
+                this.recordFailure(part.shape, error);
+            }
+        }
+    }
+
+    /// The BREP the Worker parses, written here where the handle lives. Another batch may have
+    /// awaited while this shape was removed: its wrapper has no handle left, and the converter would
+    /// hand the kernel a null shape.
+    private brepOf(shape: OccShape): string | undefined {
         if (!shape.shape) {
             this.refused.add(shape);
-            return;
+            return undefined;
         }
         // The indices are matched against `findSubShapes` on this shape after a BREP round trip through
         // the worker, so both enumerations must see the same sub-shape order. `BRepTools_ShapeSet`
         // writes children in their stored order, which is why the correspondence holds, but the kernel
-        // does not document it as a contract — the count and geometry checks below are what verifies it.
+        // does not document it as a contract — the count and geometry checks in `adopt` verify it.
         const converted = this.document.application.shapeProvider.converter.convertToBrep(shape);
         if (!converted.isOk) throw new Error(String(converted.error));
-        const payload = await this.worker.mesh({
-            id: shape.id,
-            revision: 0,
-            brep: converted.value as string,
-        });
+        return converted.value as string;
+    }
+
+    /// A failed Worker mesh must not fail the frame: the shape keeps `hasMesh === false` and the scene
+    /// build reads it through the synchronous `Mesher`. Worker errors and timeouts are transient and are
+    /// retried on the next rebuild, until `MAX_WORKER_FAILURES`; a deterministic refusal is remembered
+    /// in `refused` immediately.
+    private recordFailure(shape: OccShape, error: unknown): void {
+        const failures = (this.failures.get(shape) ?? 0) + 1;
+        if (failures >= MAX_WORKER_FAILURES) this.refused.add(shape);
+        else this.failures.set(shape, failures);
+        if (!this.warned.has(shape)) {
+            this.warned.add(shape);
+            Logger.warn("Worker meshing failed; falling back to the synchronous mesher", error);
+        }
+    }
+
+    private adopt(shape: OccShape, payload: AssemblyMeshPayload): void {
         // The node can be removed (or re-evaluated) while the Worker meshes. Its wrapper is disposed
         // then, and enumerating sub-shapes of a deleted handle would hand the kernel a null shape.
         if (!shape.shape) {
             this.refused.add(shape);
             return;
         }
-        const faceSources = shape.findSubShapes(ShapeTypes.face);
-        const edgeSources = shape.findSubShapes(ShapeTypes.edge);
+        // The kernel's own readings for the sub-shapes the ranges are numbered by — one call per
+        // type, no wrapper per face or edge. Building those wrappers to read a single number off
+        // each cost more than meshing the shape did.
+        const faceAreas = shape.subShapeMeasures(ShapeTypes.face);
+        const edgeLengths = shape.subShapeMeasures(ShapeTypes.edge);
         if (
-            !rangesMatchSources(payload, faceSources.length, edgeSources.length) ||
-            !rangesMatchGeometry(payload, faceSources, edgeSources)
+            !rangesMatchSources(payload, faceAreas.length, edgeLengths.length) ||
+            !rangesMatchGeometry(payload, faceAreas, edgeLengths)
         ) {
-            for (const source of [...faceSources, ...edgeSources]) source.dispose();
             this.refused.add(shape);
             return;
         }
-        let mesh: OccWorkerMesh;
-        try {
-            mesh = new OccWorkerMesh(shape, payload);
-        } finally {
-            // The ranges resolve their handles from the shape on demand, so these wrappers were only
-            // needed to check the worker's order and geometry above.
-            for (const source of [...faceSources, ...edgeSources]) source.dispose();
-        }
+        const mesh = new OccWorkerMesh(shape, payload);
         if (!shape.adoptMesh(mesh)) mesh.dispose();
+        this.failures.delete(shape);
     }
 }

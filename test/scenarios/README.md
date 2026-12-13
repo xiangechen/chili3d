@@ -545,6 +545,31 @@ SCENARIO_OUT=target/sketch-rectangle/results \
 node scripts/scenario.mjs ginger-sketch-rectangle
 ```
 
+## Running `sketch-create-from-behind` (entering a sketch from the far side of its plane)
+
+The sketch session flies the camera onto the plane's front. When the camera started behind the
+picked plane (the ZX datum seen from -Y in this scenario), the flight interpolated the eye along
+the straight line between the two eyes — a line that runs through the target. The eye coincided
+with the target for a frame, and the Ginger engine rejected the pose ("外部相机目标与 up 不能退化",
+the engine's "the camera target and up must not degenerate"), aborting the flight; every later
+frame repeated the error. The flight now interpolates the eye on the sphere around the
+interpolated target (so the eye-to-target distance stays between two positive distances), turns
+the up vector with that orbit and rolls only the leftover — keeping up perpendicular to the view
+direction on every frame — and
+`fitContent` frames a zero-sized box at Three's empty-content size (800) instead of putting the
+eye on the target — an unexpanded empty sketch reports that zero box; once expanded it reports no
+bounds and the fit leaves the camera where it is. The scenario puts the camera in the front view,
+creates a sketch on the ZX datum from that side, samples the eye-to-target distance on every
+flight frame, and asserts the session opens with no errors, the camera ends on the plane's +Y
+side, and no sampled frame puts the eye on the target. Run it with the Ginger renderer:
+
+```sh
+CHILI3D_WEBGPU=1 \
+CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger' \
+SCENARIO_OUT=target/sketch-from-behind/results \
+node scripts/scenario.mjs sketch-create-from-behind
+```
+
 ## Running `ginger-point-marker` (point markers are round dots)
 
 Three draws `VertexMeshData` as screen-space points (`PointsMaterial`, no attenuation); the
@@ -913,7 +938,11 @@ entity, so the second line reported `EntityId N 已加入场景` (the engine's "
 already in the scene"), the scene build failed and the viewport kept its last frame (what
 a user sees as “the view froze after dimensioning an edge”). The document line mesh is now always one (its colour only when the whole mesh
 agrees, otherwise the scene-wide edge colour) and the per-segment colours draw from the
-engine's transient layer, at the same depth, afterwards. The scenario draws a rectangle,
+engine's transient layer afterwards. During an editing session the sketch is on-top, so its
+document line is drawn at the near plane; the overlay carries that same on-top flag. Without
+it the overlay sat at the true depth, lost to the near-plane document line, and the free
+entities stayed in the default edge colour (measured: black lines with blue point markers).
+The scenario draws a rectangle,
 dimensions its x edge through the real tool, then pins one entity's colour (the state a
 fully constrained edge produces), and asserts no render errors, an overlay covering all
 four sketch edges split by colour, and that a real middle-drag still pans the camera.

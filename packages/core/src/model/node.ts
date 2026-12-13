@@ -22,9 +22,11 @@ export interface INode extends IPropertyChanged, IDisposable {
 export interface INodeLinkedList extends INode {
     get firstChild(): INode | undefined;
     get lastChild(): INode | undefined;
-    add(...items: INode[]): void;
-    remove(...items: INode[]): void;
-    transfer(...items: INode[]): void;
+    /** A single node or a batch. Batches are passed as an array, never spread: a document-sized
+     * batch overflows the call stack as an argument list (`RangeError`, around 10⁵ items). */
+    add(items: INode | INode[]): void;
+    remove(items: INode | INode[]): void;
+    transfer(items: INode | INode[]): void;
     size(): number;
     insertAfter(target: INode | undefined, node: INode): void;
     insertBefore(target: INode | undefined, node: INode): void;

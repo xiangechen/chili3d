@@ -2,6 +2,7 @@
 // See LICENSE file in the project root for full license information.
 
 import {
+    BoundingBox,
     type EdgeMeshData,
     FaceMaterialPair,
     type IShape,
@@ -484,5 +485,51 @@ describe("shapeNode", () => {
             expect(mesh.vertexs?.position.length).toBe(6);
             expect(reads.count).toBe(2);
         });
+    });
+});
+
+describe("ShapeNode boundingBox", () => {
+    class CountingShapeNode extends ShapeNodeClasses.ShapeNode {
+        createCalls = 0;
+        display(): any {
+            return "test.shape";
+        }
+        protected override createMesh(): IShapeMeshData {
+            this.createCalls++;
+            return {
+                faces: {
+                    position: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+                    normal: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+                    uv: new Float32Array([0, 0, 1, 0, 0, 1]),
+                    index: new Uint32Array([0, 1, 2]),
+                    range: [],
+                    groups: [],
+                },
+                edges: undefined,
+                vertexs: undefined,
+            };
+        }
+    }
+
+    test("answers from the kernel while the Worker has not meshed the shape, then from the mesh", () => {
+        const doc = new TestDocument();
+        const shape = new MockShape();
+        Object.defineProperty(shape, "hasMesh", { value: false, writable: true, configurable: true });
+        Object.defineProperty(shape, "kernelBoundingBox", {
+            value: () => new BoundingBox({ x: -2, y: -1, z: 0 }, { x: 2, y: 1, z: 1 }),
+        });
+        const node = new CountingShapeNode({ document: doc, name: "test" });
+        node.shape = Result.ok(shape);
+        node.transform = Matrix4.fromTranslation(10, 0, 0);
+
+        const kernel = node.boundingBox();
+        expect([kernel?.min.x, kernel?.max.x]).toEqual([8, 12]);
+        expect(node.createCalls).toBe(0);
+
+        // The Worker pool fills the shape in: the reading goes back to the mesh.
+        (shape as unknown as { hasMesh: boolean }).hasMesh = true;
+        const meshed = node.boundingBox();
+        expect([meshed?.min.x, meshed?.max.x]).toEqual([10, 11]);
+        expect(node.createCalls).toBe(1);
     });
 });

@@ -127,6 +127,10 @@ const ENUM_VALUES = {
 // op with that semantics.
 const FACTORY_EXCLUDES = new Set(["fuse", "glueShapes"]);
 
+// Interface members hidden from the AI catalog. `shape.hasMesh` is a renderer-side flag — whether a
+// tessellation is already installed — and says nothing about the geometry the model reasons about.
+const QUERY_EXCLUDES = new Set(["shape.hasMesh", "shape.kernelBoundingBox"]);
+
 // Named type aliases the checker prints unexpanded — inline their values so the AI knows
 // what to compare query results against.
 const KNOWN_RETURN_ALIASES = {
@@ -424,6 +428,10 @@ function collectQueryCapabilities(program, checker, skipped) {
                         : null;
                 if (name === null) continue;
                 const method = `${owner}.${name}`;
+                if (QUERY_EXCLUDES.has(method)) {
+                    skipped.push(`${method} (intentionally excluded, see QUERY_EXCLUDES)`);
+                    continue;
+                }
                 if (seen.has(method)) continue;
 
                 const cap = classifyQueryMember(

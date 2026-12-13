@@ -65,7 +65,7 @@ function loftBody() {
     doc.visual = createMockVisualWithDocument(doc) as any;
     const sketch1 = new SketchNode({ document: doc, id: "sk1", plane: Plane.XY, data: square(false) });
     const sketch2 = new SketchNode({ document: doc, id: "sk2", plane: Z30_PLANE, data: square(false) });
-    doc.modelManager.addNode(sketch1, sketch2);
+    doc.modelManager.addNode([sketch1, sketch2]);
     const body = new ParametricBodyNode({
         document: doc,
         id: "b1",

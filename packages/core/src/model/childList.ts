@@ -7,6 +7,11 @@ import type { INode, INodeLinkedList } from "./node";
 
 type ChildOwner = INodeLinkedList & { readonly document: IDocument };
 
+/** A single node or a batch, normalized to an array (batches are never spread into arguments). */
+function toItems(items: INode | INode[]): INode[] {
+    return Array.isArray(items) ? items : [items];
+}
+
 /**
  * Linked-list child management behind `INodeLinkedList`, shared by container nodes
  * (FolderNode, ParametricBodyNode). `childParentVisible` decides the visibility
@@ -54,11 +59,11 @@ export class NodeChildList {
         return result;
     }
 
-    add(...items: INode[]): void {
+    add(items: INode | INode[]): void {
         // newPrevious is computed per item (not once up front) so records match the
         // actual sibling order when several nodes are added in one call.
         const records: NodeRecord[] = [];
-        items.forEach((item) => {
+        toItems(items).forEach((item) => {
             records.push({
                 action: "add",
                 node: item,
@@ -76,8 +81,8 @@ export class NodeChildList {
         this.notify(records);
     }
 
-    remove(...items: INode[]): void {
-        const records = items
+    remove(items: INode | INode[]): void {
+        const records = toItems(items)
             .filter((item) => this.validateChild(item))
             .map(
                 (item) =>
@@ -95,8 +100,8 @@ export class NodeChildList {
         this.notify(records);
     }
 
-    transfer(...items: INode[]): void {
-        const records = items
+    transfer(items: INode | INode[]): void {
+        const records = toItems(items)
             .filter((item) => this.validateChild(item))
             .map(
                 (item) =>

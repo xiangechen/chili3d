@@ -201,14 +201,14 @@ export class ParametricBodyNode
     size(): number {
         return this._children.count;
     }
-    add(...items: INode[]): void {
-        this._children.add(...items);
+    add(items: INode | INode[]): void {
+        this._children.add(items);
     }
-    remove(...items: INode[]): void {
-        this._children.remove(...items);
+    remove(items: INode | INode[]): void {
+        this._children.remove(items);
     }
-    transfer(...items: INode[]): void {
-        this._children.transfer(...items);
+    transfer(items: INode | INode[]): void {
+        this._children.transfer(items);
     }
     insertBefore(target: INode | undefined, node: INode): void {
         this._children.insertBefore(target, node);

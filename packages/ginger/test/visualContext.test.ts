@@ -5,6 +5,7 @@ import {
     AssemblyInstance,
     AssemblyNode,
     AssemblyPart,
+    BoundingBox,
     DimensionAnnotation,
     defaultFontService,
     EditableShapeNode,
@@ -62,6 +63,57 @@ function addSolid(context: GingerVisualContext, document: TestDocument) {
     const node = new EditableShapeNode({ document, name: "solid", shape: solid });
     context.addNode([node]);
     return node;
+}
+
+/// A solid the Worker pool has not meshed yet: reading `mesh` would stand in for the synchronous
+/// mesher here, so the test counts the reads instead of tessellating. `boundingBox` is the kernel's
+/// answer, which the renderer is allowed to ask for at any time.
+function addUnmeshedSolid(context: GingerVisualContext, document: TestDocument) {
+    const solid = new MockShape({ id: "unmeshed" });
+    const face = Object.assign(new MockShape({ id: "face", shapeType: ShapeTypes.face }), {
+        index: 0,
+        parent: solid,
+    }) as unknown as ISubShape;
+    const edge = Object.assign(new MockShape({ id: "edge", shapeType: ShapeTypes.edge }), {
+        index: 0,
+        parent: solid,
+    }) as unknown as ISubShape;
+    let meshReads = 0;
+    Object.defineProperty(solid, "mesh", {
+        configurable: true,
+        get() {
+            meshReads++;
+            return {
+                faces: {
+                    position: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+                    normal: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+                    uv: new Float32Array([0, 0, 1, 0, 0, 1]),
+                    index: new Uint32Array([0, 1, 2]),
+                    range: [{ start: 0, count: 3, shape: face }],
+                    groups: [],
+                },
+                edges: {
+                    position: new Float32Array([0, 0, 0, 1, 0, 0]),
+                    range: [{ start: 0, count: 2, shape: edge }],
+                    lineType: "solid" as const,
+                },
+                vertexs: undefined,
+            };
+        },
+    });
+    Object.defineProperty(solid, "hasMesh", { value: false, writable: true, configurable: true });
+    Object.defineProperty(solid, "kernelBoundingBox", {
+        value: () => new BoundingBox({ x: -2, y: -2, z: -2 }, { x: 2, y: 2, z: 2 }),
+    });
+    const node = new EditableShapeNode({ document, name: "unmeshed", shape: solid });
+    context.addNode([node]);
+    return {
+        node,
+        meshReads: () => meshReads,
+        adoptMesh() {
+            (solid as unknown as { hasMesh: boolean }).hasMesh = true;
+        },
+    };
 }
 
 describe("GingerVisualContext incremental editing", () => {
@@ -668,7 +720,7 @@ describe("GingerVisualContext incremental editing", () => {
         const renderer = { setTransientScene } as unknown as WebModel;
         context.flushTransient(renderer);
         const json = JSON.parse(setTransientScene.mock.calls[0][0]) as {
-            lineRuns: { color: number[]; count: number; width?: number }[];
+            lineRuns: { color: number[]; count: number; width?: number; flags: number }[];
         };
         // After the three world axes come two overlay segments whose colors are the per-segment colors.
         expect(json.lineRuns).toHaveLength(5);
@@ -679,6 +731,8 @@ describe("GingerVisualContext incremental editing", () => {
         expect(json.lineRuns.slice(3).map((run) => run.count)).toEqual([1, 1]);
         // The overlay matches the document line's default width (`data.lineWidth ?? 1`).
         expect(json.lineRuns.slice(3).map((run) => run.width)).toEqual([1, 1]);
+        // A plain node is not on-top, so neither is its overlay (UNLIT only).
+        expect(json.lineRuns.slice(3).map((run) => run.flags)).toEqual([1, 1]);
 
         // The point goes out in the fifth (screen-space) buffer with its pixel diameter intact.
         expect(Array.from(setTransientScene.mock.calls[0][4])).toEqual([0, 0, 0, 6]);
@@ -710,6 +764,16 @@ describe("GingerVisualContext incremental editing", () => {
             lineRuns: { width?: number }[];
         };
         expect(explicit.lineRuns.slice(3).map((run) => run.width)).toEqual([3, 3]);
+
+        // A sketch being edited is on-top, and its document line is drawn at the near plane: an
+        // overlay at the true depth loses to it, so the overlay carries the on-top flag as well.
+        context.setNodeOnTop([node], true);
+        context.flushTransient(renderer);
+        expect(setTransientScene).toHaveBeenCalledTimes(3);
+        const onTop = JSON.parse(setTransientScene.mock.calls[2][0]) as {
+            lineRuns: { flags: number }[];
+        };
+        expect(onTop.lineRuns.slice(3).map((run) => run.flags)).toEqual([3, 3]);
         context.dispose();
     });
 
@@ -1127,6 +1191,79 @@ describe("GingerVisualContext incremental directory snapshot", () => {
         expect(context.sectionEdgeStats().builds).toBe(first.builds);
         context.dispose();
     });
+
+    test("bounds of a shape the Worker has not meshed come from the kernel, not the mesher", () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        try {
+            const solid = addUnmeshedSolid(context, document);
+
+            const kernel = context.getVisual(solid.node)?.worldBoundingBox();
+            expect([kernel?.min.x, kernel?.max.x]).toEqual([-2, 2]);
+            expect(solid.meshReads()).toBe(0);
+
+            // The Worker adopts the mesh: the reading goes back to it, so the node's extra display
+            // edges are included again.
+            solid.adoptMesh();
+            const meshed = context.getVisual(solid.node)?.worldBoundingBox();
+            expect([meshed?.min.x, meshed?.max.x]).toEqual([0, 1]);
+            expect(solid.meshReads()).toBeGreaterThan(0);
+        } finally {
+            context.dispose();
+        }
+    });
+
+    test("the section cut skips a shape without a Worker mesh and completes once it lands", () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        try {
+            const solid = addUnmeshedSolid(context, document);
+            const plane = new Plane({
+                origin: new XYZ(0.5, 0, 0),
+                normal: new XYZ(1, 0, 0),
+                xvec: new XYZ(0, 1, 0),
+            });
+
+            context.updateSectionEdges([plane]);
+            const skipped = context.sectionEdgeStats();
+            expect(skipped.segments).toBe(0);
+            expect(solid.meshReads()).toBe(0);
+
+            // The same planes and geometry, but the signature was left unstamped, so the pass that
+            // follows the mesh preparation cuts the shape.
+            solid.adoptMesh();
+            context.updateSectionEdges([plane]);
+            const cut = context.sectionEdgeStats();
+            expect(cut.segments).toBeGreaterThan(0);
+            expect(cut.builds).toBe(skipped.builds + 1);
+        } finally {
+            context.dispose();
+        }
+    });
+
+    test("the scene build completes a section cut the pre-frame pass had to skip", () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        try {
+            const solid = addUnmeshedSolid(context, document);
+            const plane = new Plane({
+                origin: new XYZ(0.5, 0, 0),
+                normal: new XYZ(1, 0, 0),
+                xvec: new XYZ(0, 1, 0),
+            });
+            context.updateSectionEdges([plane]);
+            expect(context.sectionEdgeStats().segments).toBe(0);
+
+            // The Worker fills the shape in while the frame waits; the expansion then cuts it in the
+            // same frame, without a further view update.
+            solid.adoptMesh();
+            context.buildScene();
+
+            expect(context.sectionEdgeStats().segments).toBeGreaterThan(0);
+        } finally {
+            context.dispose();
+        }
+    });
 });
 
 describe("GingerVisualContext isolation", () => {
@@ -1146,6 +1283,47 @@ describe("GingerVisualContext isolation", () => {
 
         context.unisolate();
         expect((context.getVisual(second) as GingerVisualObject).flags & hidden).toBe(0);
+        context.dispose();
+    });
+
+    test("an isolated node contributes no edge overlays to the transient layer", () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        const solid = new MockShape({ id: "colored" });
+        const edge = Object.assign(new MockShape({ id: "edge", shapeType: ShapeTypes.edge }), {
+            index: 1,
+            parent: solid,
+        }) as unknown as ISubShape;
+        Object.defineProperty(solid, "mesh", {
+            value: {
+                faces: undefined,
+                edges: {
+                    position: new Float32Array([0, 0, 0, 1, 0, 0, 1, 0, 0, 2, 0, 0]),
+                    range: [{ start: 0, count: 4, shape: edge }],
+                    lineType: "solid",
+                    color: [0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0],
+                },
+                vertexs: undefined,
+            },
+        });
+        const node = new EditableShapeNode({ document, name: "colored", shape: solid });
+        context.addNode([node]);
+        context.buildScene();
+        const setTransientScene = rs.fn(
+            (_json: string, _v: Float32Array, _i: Uint32Array, _s: Float32Array, _p: Float32Array) => "ok",
+        );
+        const renderer = { setTransientScene } as unknown as WebModel;
+        context.flushTransient(renderer);
+        const visible = JSON.parse(setTransientScene.mock.calls[0][0]) as { lineRuns: unknown[] };
+        // Three world axes plus the two per-segment overlay lines.
+        expect(visible.lineRuns).toHaveLength(5);
+
+        // Isolation hides the node's scene content; its overlay is drawn on-top and would otherwise
+        // keep floating over the rest of the scene.
+        context.isolate([]);
+        context.flushTransient(renderer);
+        const isolated = JSON.parse(setTransientScene.mock.calls[1][0]) as { lineRuns: unknown[] };
+        expect(isolated.lineRuns).toHaveLength(3);
         context.dispose();
     });
 

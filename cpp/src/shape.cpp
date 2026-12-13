@@ -90,6 +90,25 @@ public:
         };
     }
 
+    /// The tight box without tessellating: `Add` reads a b-spline surface by its poles, which sit
+    /// outside the surface itself (a transformed circle's poles can reach twice its radius), so a
+    /// shape asked for a box before its mesh exists would answer with one too large. `AddOptimal`
+    /// bounds the geometry rather than the control net — a boundary crossing, not a tessellation.
+    static BoundingBox optimalBoundingBox(const TopoDS_Shape& shape)
+    {
+        Bnd_Box obx;
+        BRepBndLib::AddOptimal(shape, obx, false);
+        // A shape without geometry (e.g. an empty compound) leaves a void box, whose corners raise.
+        if (obx.IsVoid()) {
+            return BoundingBox { Vector3 { 0.0, 0.0, 0.0 }, Vector3 { 0.0, 0.0, 0.0 } };
+        }
+
+        return BoundingBox {
+            Vector3::fromPnt(obx.CornerMin()),
+            Vector3::fromPnt(obx.CornerMax())
+        };
+    }
+
     static OrientedBoundingBox orientedBoundingBox(const TopoDS_Shape& shape, bool useTriangulation)
     {
         Bnd_OBB obb;
@@ -181,6 +200,10 @@ public:
 
         return ShapeArray(val::array(indexShape.cbegin(), indexShape.cend()));
     }
+
+    // Defined after the Face and Edge helpers it reads: the measure of every sub-shape of one type,
+    // in `findSubShapes` order, in a single call.
+    static val subShapeMeasures(const TopoDS_Shape& shape, const TopAbs_ShapeEnum& shapeType);
 
     static ShapeArray getDirectSubShapes(const TopoDS_Shape& shape)
     {
@@ -922,11 +945,31 @@ public:
     }
 };
 
+val Shape::subShapeMeasures(const TopoDS_Shape& shape, const TopAbs_ShapeEnum& shapeType)
+{
+    // The same map `findSubShapes` fills, so the order is the one the mesh ranges are numbered in.
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> indexShape;
+    TopExp::MapShapes(shape, shapeType, indexShape);
+
+    val measures = val::array();
+    for (int index = 1; index <= indexShape.Extent(); index++) {
+        const TopoDS_Shape& subShape = indexShape(index);
+        if (shapeType == TopAbs_FACE) {
+            measures.call<void>("push", Face::area(TopoDS::Face(subShape)));
+        } else if (shapeType == TopAbs_EDGE) {
+            measures.call<void>("push", Edge::curveLength(TopoDS::Edge(subShape)));
+        }
+    }
+
+    return measures;
+}
+
 EMSCRIPTEN_BINDINGS(Shape)
 {
     class_<Shape>("Shape")
         .class_function("ptr", &Shape::ptr)
         .class_function("boundingBox", &Shape::boundingBox)
+        .class_function("optimalBoundingBox", &Shape::optimalBoundingBox)
         .class_function("orientedBoundingBox", &Shape::orientedBoundingBox)
         .class_function("extremaDistance", &Shape::extremaDistance)
         .class_function("clean", &Shape::clean)
@@ -935,6 +978,7 @@ EMSCRIPTEN_BINDINGS(Shape)
         .class_function("transformedGeneral", &Shape::transformedGeneral)
         .class_function("findAncestor", &Shape::findAncestor)
         .class_function("findSubShapes", &Shape::findSubShapes)
+        .class_function("subShapeMeasures", &Shape::subShapeMeasures)
         .class_function("getDirectSubShapes", &Shape::getDirectSubShapes)
         .class_function("sectionSS", &Shape::sectionSS)
         .class_function("sectionSP", &Shape::sectionSP)

@@ -11,8 +11,10 @@ import type { AnnotationCamera } from "./annotations";
 import type { AssemblyStreamDirectory, AssemblyStreamStatus } from "./assemblyStreaming";
 import { cadPatchJson, encodeCadBinary, renderPixelRatio } from "./gcad";
 import type { GingerHighlighter } from "./highlighter";
+import type { GingerDocument, GingerInstance } from "./types";
 import type { GingerView } from "./view";
 import type { GingerVisualContext } from "./visualContext";
+import { HIDDEN_FLAG } from "./visualObject";
 
 const CHUNK_BYTES = 1024 * 1024;
 const STREAM_CHUNK_BYTES = 128 * 1024 * 1024;
@@ -467,7 +469,16 @@ export class GingerSharedContext {
                 CHUNK_BYTES,
                 STREAM_CHUNK_BYTES,
                 this.viewLayout(),
-                "full",
+                // Building the renderer can validate the whole GPU expansion against a CPU reference
+                // stream. That pass rebuilds every record/stream on the CPU and fails the build on a
+                // single pixel's colour difference, which an interactive viewport cannot afford; with
+                // the lightweight checks (record counts, ID bounds, pixel tallies) a scene with real
+                // content avoids it, and the per-pixel reference stays in the engine's native tests
+                // and in scenarios that ask for it explicitly. An empty document still builds a
+                // renderer for the transient origin axes, but its scene holds only the hidden anchor:
+                // that frame is legitimately empty, and the lightweight check refuses an image with no
+                // visible pixels, while the full one compares two empty images and passes.
+                hasVisibleInstance(scene) ? "lightweight" : "full",
                 "expanded",
                 0,
                 GEOMETRY_BUDGET_MIB,
@@ -644,6 +655,13 @@ export class GingerSharedContext {
         const view = this.viewLayout();
         return new Float32Array([...view.subarray(0, 8), view[9], view[10], view[11]]);
     }
+}
+
+/// Whether anything in the scene will be drawn. An empty document still carries one hidden anchor
+/// instance, because the transient origin axes need a renderer to draw on.
+function hasVisibleInstance(scene: GingerDocument): boolean {
+    const visible = (instance: GingerInstance) => (instance.flags & HIDDEN_FLAG) === 0;
+    return scene.instances.some(visible) || scene.lineInstances.some(visible);
 }
 
 /// The camera quantities needed for annotation text orientation: a perspective camera uses the eye point, while an orthographic one has the same direction everywhere.

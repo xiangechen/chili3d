@@ -1,18 +1,36 @@
 // Part of the Chili3d Project, under the AGPL-3.0 License.
 // See LICENSE file in the project root for full license information.
 
-import { type AssemblyPart, Logger, ShapeTypes } from "@chili3d/core";
+import { type AssemblyPart, Logger, PubSub, ShapeTypes } from "@chili3d/core";
 import type { OccShape } from "@chili3d/wasm";
 import type { AssemblyMeshPayload } from "../src/assemblyProtocol";
 
-const workerMock = rs.hoisted(() => ({
-    mesh: rs.fn(
-        async (_part: Pick<AssemblyPart, "id" | "revision" | "brep">): Promise<AssemblyMeshPayload> => {
-            throw new Error("no payload configured");
-        },
-    ),
-    dispose: rs.fn(() => {}),
-}));
+const workerMock = rs.hoisted(() => {
+    const mock = {
+        mesh: rs.fn(
+            async (_part: Pick<AssemblyPart, "id" | "revision" | "brep">): Promise<AssemblyMeshPayload> => {
+                throw new Error("no payload configured");
+            },
+        ),
+        dispose: rs.fn(() => {}),
+    };
+    // The loader meshes in batches; the mock keeps the old one-shape-per-call assertions by running
+    // each part through `mesh` and reporting a rejection as that part's own error.
+    const meshBatch = rs.fn((parts: { partId: string; revision: number; brep: string }[]) =>
+        Promise.all(
+            parts.map((part) =>
+                mock.mesh({ id: part.partId, revision: part.revision, brep: part.brep }).then(
+                    (payload) => ({ partId: part.partId, payload }),
+                    (error: unknown) => ({
+                        partId: part.partId,
+                        error: error instanceof Error ? error.message : String(error),
+                    }),
+                ),
+            ),
+        ),
+    );
+    return Object.assign(mock, { meshBatch });
+});
 
 const wasmMock = rs.hoisted(() => {
     const subFaces: { options: Record<string, unknown>; disposed: boolean }[] = [];
@@ -67,6 +85,7 @@ rs.mock("../src/assemblyMeshLoader", () => ({
     AssemblyWorkerClient: class {
         readonly size = 2;
         mesh = workerMock.mesh;
+        meshBatch = workerMock.meshBatch;
         dispose = workerMock.dispose;
     },
     workerSizeOption: (value: number | undefined) => value,
@@ -74,14 +93,27 @@ rs.mock("../src/assemblyMeshLoader", () => ({
 
 import { OccMeshLoader } from "../src/occMeshLoader";
 
-function documentMock(convertToBrep = (_shape: unknown) => ({ isOk: true, value: "brep" })) {
-    return {
+function documentMock(
+    convertToBrep = (_shape: unknown) => ({ isOk: true, value: "brep" }),
+    activeView = true,
+) {
+    const document = {
         application: {
             shapeProvider: {
                 converter: { convertToBrep },
             },
+            activeView: undefined as { document: unknown } | undefined,
         },
-    } as never;
+    };
+    // The progress readings are sent only for the document on screen; the default mock is that one.
+    if (activeView) document.application.activeView = { document };
+    return document as never;
+}
+
+/// The small-batch shortcut keeps a batch of one Worker message and under off the pool; the tests
+/// below assert what the pool does with a handful of shapes, so they opt out of it.
+function workerLoader(convert?: (shape: unknown) => { isOk: boolean; value: string }) {
+    return new OccMeshLoader(documentMock(convert), { syncMeshLimit: 0 });
 }
 
 function source(kind: "face" | "edge", log: string[], measured = 0) {
@@ -110,6 +142,16 @@ function shapeMock(faces: unknown[], edges: unknown[]) {
         hasMesh: false,
         adoptMesh: rs.fn((_mesh: unknown): boolean => true),
         findSubShapes: rs.fn((type: number) => (type === ShapeTypes.face ? faces : edges)),
+        // The kernel reading the loader compares each range against; the mock sources report theirs.
+        subShapeMeasures: rs.fn((type: number) =>
+            Float64Array.from(
+                (type === ShapeTypes.face ? faces : edges).map((source) =>
+                    type === ShapeTypes.face
+                        ? (source as { area(): number }).area()
+                        : (source as { length(): number }).length(),
+                ),
+            ),
+        ),
     };
 }
 
@@ -139,6 +181,7 @@ function payload(faceRanges: number, edgeRanges: number): AssemblyMeshPayload {
 describe("OccMeshLoader", () => {
     beforeEach(() => {
         workerMock.mesh.mockReset();
+        workerMock.meshBatch.mockClear();
         workerMock.dispose.mockClear();
         wasmMock.subFaces.length = 0;
         wasmMock.subEdges.length = 0;
@@ -153,6 +196,113 @@ describe("OccMeshLoader", () => {
         await loader.prepare([shape as unknown as OccShape]);
 
         expect(workerMock.mesh).not.toHaveBeenCalled();
+    });
+
+    test("leaves a batch below the synchronous limit to the main-thread mesher", async () => {
+        // Sixteen shapes are still within the synchronous limit: the pool gives no parallel gain, and
+        // `prepareMeshes` is awaited before the scene build, so a round trip would only lengthen the
+        // frame. The scene build's mesher fills these in without leaving the main thread.
+        const shapes = Array.from({ length: 16 }, () => shapeMock([], []));
+        workerMock.mesh.mockResolvedValue(payload(0, 0));
+        const loader = new OccMeshLoader(documentMock());
+
+        await loader.prepare(shapes as unknown as OccShape[]);
+
+        expect(workerMock.meshBatch).not.toHaveBeenCalled();
+        // Nothing was adopted here: these shapes are the scene build's to mesh.
+        expect(shapes.every((shape) => shape.adoptMesh.mock.calls.length === 0)).toBe(true);
+    });
+
+    test("hands a batch one shape past the synchronous limit to the pool", async () => {
+        const shapes = Array.from({ length: 17 }, () => shapeMock([], []));
+        workerMock.mesh.mockResolvedValue(payload(0, 0));
+        const loader = new OccMeshLoader(documentMock());
+
+        await loader.prepare(shapes as unknown as OccShape[]);
+
+        // Past the synchronous limit the batch goes to the pool; all seventeen still fit in one
+        // Worker message.
+        expect(workerMock.meshBatch).toHaveBeenCalledTimes(1);
+        expect(shapes.every((shape) => shape.adoptMesh.mock.calls.length === 1)).toBe(true);
+    });
+
+    test("reports a batch big enough to wait on and clears the reading when it is over", async () => {
+        const readings: [number, number][] = [];
+        const handler = (done: number, total: number) => readings.push([done, total]);
+        PubSub.default.sub("meshProgress", handler);
+        try {
+            const log: string[] = [];
+            const shapes = Array.from({ length: 64 }, () => shapeMock([source("face", log)], []));
+            workerMock.mesh.mockResolvedValue(payload(1, 0));
+            const loader = new OccMeshLoader(documentMock());
+
+            await loader.prepare(shapes as unknown as OccShape[]);
+
+            expect(workerMock.mesh).toHaveBeenCalledTimes(64);
+            // The batch opens on 0, and the last reading says it is over (the status bar clears on
+            // `done === total`); the ones in between may be throttled away.
+            expect(readings[0]).toEqual([0, 64]);
+            expect(readings.at(-1)).toEqual([64, 64]);
+            expect(readings.every(([done]) => done <= 64)).toBe(true);
+        } finally {
+            PubSub.default.remove("meshProgress", handler);
+        }
+    });
+
+    test("keeps a background document's progress off the status bar", async () => {
+        const readings: [number, number][] = [];
+        const handler = (done: number, total: number) => readings.push([done, total]);
+        PubSub.default.sub("meshProgress", handler);
+        try {
+            const shapes = Array.from({ length: 64 }, () => shapeMock([], []));
+            workerMock.mesh.mockResolvedValue(payload(0, 0));
+            const loader = new OccMeshLoader(documentMock(undefined, false));
+
+            await loader.prepare(shapes as unknown as OccShape[]);
+
+            // The batch still went to the pool; only its reading is withheld.
+            expect(workerMock.meshBatch).toHaveBeenCalled();
+            expect(readings).toEqual([]);
+        } finally {
+            PubSub.default.remove("meshProgress", handler);
+        }
+    });
+
+    test("reports nothing for a batch that finishes within a frame or two", async () => {
+        const readings: [number, number][] = [];
+        const handler = (done: number, total: number) => readings.push([done, total]);
+        PubSub.default.sub("meshProgress", handler);
+        try {
+            const log: string[] = [];
+            const shapes = Array.from({ length: 2 }, () => shapeMock([source("face", log)], []));
+            workerMock.mesh.mockResolvedValue(payload(1, 0));
+            const loader = workerLoader();
+
+            await loader.prepare(shapes as unknown as OccShape[]);
+
+            expect(workerMock.mesh).toHaveBeenCalledTimes(2);
+            expect(readings).toEqual([]);
+        } finally {
+            PubSub.default.remove("meshProgress", handler);
+        }
+    });
+
+    test("meshes a big batch as chunks of 32 per Worker message", async () => {
+        // 40 shapes: one 32-shape message, then the remaining 8 — two round trips instead of 40,
+        // which is what the per-message overhead wants.
+        const log: string[] = [];
+        const shapes = Array.from({ length: 40 }, () => shapeMock([source("face", log)], []));
+        workerMock.mesh.mockResolvedValue(payload(1, 0));
+        const loader = new OccMeshLoader(documentMock());
+
+        await loader.prepare(shapes as unknown as OccShape[]);
+
+        expect(workerMock.meshBatch).toHaveBeenCalledTimes(2);
+        const sizes = workerMock.meshBatch.mock.calls
+            .map(([parts]) => (parts as unknown[]).length)
+            .sort((a, b) => a - b);
+        expect(sizes).toEqual([8, 32]);
+        expect(shapes.filter((shape) => shape.adoptMesh.mock.calls.length === 1)).toHaveLength(40);
     });
 
     test("disposes the worker pool", () => {
@@ -175,12 +325,13 @@ describe("OccMeshLoader", () => {
         workerMock.mesh.mockResolvedValue(misordered);
         const warn = rs.spyOn(Logger, "warn").mockImplementation(() => {});
         try {
-            const loader = new OccMeshLoader(documentMock());
+            const loader = workerLoader();
             await expect(loader.prepare([shape as unknown as OccShape])).resolves.toBeUndefined();
 
             expect(shape.adoptMesh).not.toHaveBeenCalled();
             expect(wasmMock.subFaces).toHaveLength(0);
-            expect(log.filter((entry) => entry === "dispose:face")).toHaveLength(2);
+            // The measures are read without a wrapper per sub-shape, so nothing here owns a handle.
+            expect(log).toEqual([]);
             expect(warn).toHaveBeenCalledOnce();
         } finally {
             warn.mockRestore();
@@ -196,12 +347,12 @@ describe("OccMeshLoader", () => {
         mismatched.faces!.position = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
         mismatched.faces!.index = new Uint32Array([0, 1, 2]);
         workerMock.mesh.mockResolvedValue(mismatched);
-        const loader = new OccMeshLoader(documentMock());
+        const loader = workerLoader();
         await loader.prepare([shape as unknown as OccShape]);
 
         expect(shape.adoptMesh).not.toHaveBeenCalled();
         expect(wasmMock.subFaces).toHaveLength(0);
-        expect(log).toEqual(["dispose:face"]);
+        expect(log).toEqual([]);
     });
 
     test("refuses a worker mesh whose range count does not cover every face", async () => {
@@ -212,12 +363,12 @@ describe("OccMeshLoader", () => {
         const face1 = source("face", log);
         const shape = shapeMock([face0, face1], []);
         workerMock.mesh.mockResolvedValue(payload(1, 0));
-        const loader = new OccMeshLoader(documentMock());
+        const loader = workerLoader();
 
         await loader.prepare([shape as unknown as OccShape]);
 
         expect(shape.adoptMesh).not.toHaveBeenCalled();
-        expect(log).toEqual(["dispose:face", "dispose:face"]);
+        expect(log).toEqual([]);
         expect(wasmMock.subFaces).toHaveLength(0);
 
         // The refusal is remembered: a later rebuild must not queue the same request again.
@@ -231,7 +382,7 @@ describe("OccMeshLoader", () => {
         const edge = source("edge", log);
         const shape = shapeMock([face], [edge]);
         workerMock.mesh.mockResolvedValue(payload(1, 1));
-        const loader = new OccMeshLoader(documentMock());
+        const loader = workerLoader();
 
         await loader.prepare([shape as unknown as OccShape]);
 
@@ -251,8 +402,8 @@ describe("OccMeshLoader", () => {
         expect(wasmMock.subEdges[0].options["shape"]).toBeUndefined();
         expect(wasmMock.subFaces[0].options["id"]).toBeUndefined();
         expect(wasmMock.subEdges[0].options["id"]).toBeUndefined();
-        // The enumeration wrappers go last; their handles were never handed to a range.
-        expect(log).toEqual(["dispose:face", "dispose:edge"]);
+        // The measures came back as numbers, so there is no enumeration wrapper to release.
+        expect(log).toEqual([]);
         expect(wasmMock.subFaces[0].disposed).toBe(false);
     });
 
@@ -266,13 +417,14 @@ describe("OccMeshLoader", () => {
             (shape as unknown as { shape: unknown }).shape = null;
             return payload(1, 0);
         });
-        const loader = new OccMeshLoader(documentMock(convert));
+        const loader = workerLoader(convert);
 
         await loader.prepare([shape as unknown as OccShape]);
 
         // The converter ran while the handle was still alive; nothing ran after it was gone.
         expect(convert).toHaveBeenCalledOnce();
         expect(shape.findSubShapes).not.toHaveBeenCalled();
+        expect(shape.subShapeMeasures).not.toHaveBeenCalled();
         expect(shape.adoptMesh).not.toHaveBeenCalled();
         expect(log).toEqual([]);
     });
@@ -283,7 +435,7 @@ describe("OccMeshLoader", () => {
         (shape as unknown as { shape: unknown }).shape = null;
         const convert = rs.fn((_shape: unknown) => ({ isOk: true, value: "brep" }));
         workerMock.mesh.mockResolvedValue(payload(1, 0));
-        const loader = new OccMeshLoader(documentMock(convert));
+        const loader = workerLoader(convert);
 
         await loader.prepare([shape as unknown as OccShape]);
 
@@ -306,14 +458,14 @@ describe("OccMeshLoader", () => {
         };
         const shape = shapeMock([broken], []);
         workerMock.mesh.mockResolvedValue(payload(1, 0));
-        const loader = new OccMeshLoader(documentMock());
+        const loader = workerLoader();
 
         await loader.prepare([shape as unknown as OccShape]);
 
         expect(shape.adoptMesh).toHaveBeenCalledOnce();
         expect(wasmMock.subFaces).toHaveLength(1);
         expect(wasmMock.subFaces[0].options).toMatchObject({ index: 0 });
-        expect(log).toEqual(["dispose:face"]);
+        expect(log).toEqual([]);
     });
 
     test("disposes the worker mesh when the shape refuses to adopt it", async () => {
@@ -321,7 +473,7 @@ describe("OccMeshLoader", () => {
         const shape = shapeMock([source("face", log)], []);
         shape.adoptMesh.mockReturnValue(false);
         workerMock.mesh.mockResolvedValue(payload(1, 0));
-        const loader = new OccMeshLoader(documentMock());
+        const loader = workerLoader();
 
         await loader.prepare([shape as unknown as OccShape]);
 
@@ -336,7 +488,7 @@ describe("OccMeshLoader", () => {
         workerMock.mesh.mockRejectedValue(new Error("worker crashed"));
         const warn = rs.spyOn(Logger, "warn").mockImplementation(() => {});
         try {
-            const loader = new OccMeshLoader(documentMock());
+            const loader = workerLoader();
             await expect(loader.prepare([shape as unknown as OccShape])).resolves.toBeUndefined();
             expect(shape.adoptMesh).not.toHaveBeenCalled();
             expect(warn).toHaveBeenCalledOnce();

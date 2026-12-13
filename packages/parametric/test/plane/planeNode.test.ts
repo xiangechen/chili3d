@@ -251,7 +251,7 @@ describe("PlaneNode", () => {
                 distance: 5,
             },
         });
-        doc.modelManager.addNode(base, derived);
+        doc.modelManager.addNode([base, derived]);
 
         expect(base.worldPlane()?.origin.z).toBeCloseTo(10, 6);
         expect(derived.worldPlane()?.origin.z).toBeCloseTo(15, 6);
@@ -289,7 +289,7 @@ describe("PlaneNode", () => {
         restoreFactory = mockShapeFactory({ rect: () => Result.ok(fakeShape("rect")) });
         const a = new PlaneNode({ document: doc, id: "a", definition: cycleDefinition("b") });
         const b = new PlaneNode({ document: doc, id: "b", definition: cycleDefinition("a") });
-        doc.modelManager.addNode(a, b);
+        doc.modelManager.addNode([a, b]);
 
         expect(a.worldPlane()).toBeUndefined();
     });

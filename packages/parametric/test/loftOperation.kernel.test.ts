@@ -123,7 +123,7 @@ describe("a loft carrying an operation (real kernel)", () => {
         const body = box(doc);
         const low = new SketchNode({ document: doc, id: "sk2", plane: planeAt(20), data: square(40) });
         const high = new SketchNode({ document: doc, id: "sk3", plane: planeAt(100), data: square(40) });
-        doc.modelManager.addNode(low, high);
+        doc.modelManager.addNode([low, high]);
 
         const feature: LoftFeatureData = {
             id: "l1",
@@ -182,7 +182,7 @@ describe("a loft carrying an operation (real kernel)", () => {
         const body = box(doc);
         const low = new SketchNode({ document: doc, id: "sk2", plane: planeAt(20), data: square(40) });
         const high = new SketchNode({ document: doc, id: "sk3", plane: planeAt(100), data: square(40) });
-        doc.modelManager.addNode(low, high);
+        doc.modelManager.addNode([low, high]);
 
         // Reachable from the feature panel: toggling `isSolid` off on a joined loft (the
         // command itself drops the operation for a shell, see `loftCommand.commitLoft`).
@@ -207,7 +207,7 @@ describe("a loft carrying an operation (real kernel)", () => {
         doc.visual = createMockVisualWithDocument(doc) as any;
         const low = new SketchNode({ document: doc, id: "sk1", plane: planeAt(20), data: square(40) });
         const high = new SketchNode({ document: doc, id: "sk2", plane: planeAt(100), data: square(40) });
-        doc.modelManager.addNode(low, high);
+        doc.modelManager.addNode([low, high]);
 
         const body = new ParametricBodyNode({
             document: doc,

@@ -4,6 +4,10 @@
 import { initWasm } from "@chili3d/wasm";
 import {
     ASSEMBLY_MESH_FORMAT_VERSION,
+    type AssemblyMeshBatchPart,
+    type AssemblyMeshBatchRequest,
+    type AssemblyMeshBatchResponse,
+    type AssemblyMeshBatchResult,
     type AssemblyMeshRequest,
     type AssemblyMeshResponse,
     type AssemblyRangeData,
@@ -15,9 +19,10 @@ installWasmMemoryCapture();
 
 let initialization: Promise<unknown> | undefined;
 
-self.onmessage = async (event: MessageEvent<AssemblyMeshRequest>) => {
+type WorkerRequest = AssemblyMeshRequest | AssemblyMeshBatchRequest;
+
+self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     const request = event.data;
-    const disposables: { delete(): void }[] = [];
     try {
         // Clear a rejected initialization so one transient failure doesn't brick the worker for the whole session.
         initialization ??= initWasm().catch((error) => {
@@ -25,8 +30,33 @@ self.onmessage = async (event: MessageEvent<AssemblyMeshRequest>) => {
             throw error;
         });
         await initialization;
+        if ("parts" in request) {
+            const results = request.parts.map(meshPart);
+            const response: AssemblyMeshBatchResponse = { requestId: request.requestId, results };
+            self.postMessage(response, { transfer: transferredBuffers(results) });
+            return;
+        }
+        const result = meshPart(request);
+        const response: AssemblyMeshResponse = result.payload
+            ? { requestId: request.requestId, payload: result.payload }
+            : { requestId: request.requestId, error: result.error };
+        self.postMessage(response, { transfer: transferredBuffers([result]) });
+    } catch (error) {
+        const response: AssemblyMeshResponse = {
+            requestId: request.requestId,
+            error: error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error),
+        };
+        self.postMessage(response);
+    }
+};
+
+/// Meshes one BREP. Disposables are released before this returns — the arrays it hands back are
+/// copies — and a failure is reported in the result so a batch keeps its other parts.
+function meshPart(part: AssemblyMeshBatchPart): AssemblyMeshBatchResult {
+    const disposables: { delete(): void }[] = [];
+    try {
         const started = performance.now();
-        const shape = wasm.Converter.convertFromBrep(request.brep);
+        const shape = wasm.Converter.convertFromBrep(part.brep);
         disposables.push(shape);
         const mesher = new wasm.Mesher(shape, 0.005, true);
         disposables.push(mesher);
@@ -61,12 +91,12 @@ self.onmessage = async (event: MessageEvent<AssemblyMeshRequest>) => {
             edges.position.byteLength +
             (faces.range.length + edges.range.length) * 16;
         const memoryBytes = wasmMemoryBytes();
-        const response: AssemblyMeshResponse = {
-            requestId: request.requestId,
+        return {
+            partId: part.partId,
             payload: {
                 version: ASSEMBLY_MESH_FORMAT_VERSION,
-                partId: request.partId,
-                revision: request.revision,
+                partId: part.partId,
+                revision: part.revision,
                 faces: faces.index.length ? faces : undefined,
                 edges: edges.position.length ? edges : undefined,
                 byteLength,
@@ -74,21 +104,24 @@ self.onmessage = async (event: MessageEvent<AssemblyMeshRequest>) => {
                 ...(memoryBytes === undefined ? {} : { wasmMemoryBytes: memoryBytes }),
             },
         };
-        const transfers = [
-            faces.position.buffer,
-            faces.normal.buffer,
-            faces.uv.buffer,
-            faces.index.buffer,
-            edges.position.buffer,
-        ];
-        self.postMessage(response, { transfer: transfers });
     } catch (error) {
-        const response: AssemblyMeshResponse = {
-            requestId: request.requestId,
+        return {
+            partId: part.partId,
             error: error instanceof Error ? `${error.message}\n${error.stack ?? ""}` : String(error),
         };
-        self.postMessage(response);
     } finally {
         for (const disposable of disposables.reverse()) disposable.delete();
     }
-};
+}
+
+/// The arrays inside the results, handed over instead of copied.
+function transferredBuffers(results: AssemblyMeshBatchResult[]): ArrayBufferLike[] {
+    const buffers: ArrayBufferLike[] = [];
+    for (const { payload } of results) {
+        const { faces, edges } = payload ?? {};
+        if (faces)
+            buffers.push(faces.position.buffer, faces.normal.buffer, faces.uv.buffer, faces.index.buffer);
+        if (edges) buffers.push(edges.position.buffer);
+    }
+    return buffers;
+}

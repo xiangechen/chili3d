@@ -64,6 +64,13 @@ export interface PubSubEventMap {
     editVariables: (document: IDocument, onApplied: () => void) => void;
     executeCommand: (commandName: CommandKeys, ...args: unknown[]) => void;
     loggerError: (message: unknown, optionalParams: unknown[]) => void;
+    /**
+     * Shapes of the document the Worker pool has meshed out of the ones the frame being built is
+     * waiting for. Read beside {@link assemblyMeshProgress}, which counts the parts of an
+     * assembly streaming in over seconds; this one moves within a single frame. A `total` of 0,
+     * or a `done` that has reached it, means the batch is over.
+     */
+    meshProgress: (done: number, total: number) => void;
     modelUpdate: (model: INode) => void;
     nodeDoubleClicked: (node: INode) => void;
     openCommandContext: (command: ICommand) => void;

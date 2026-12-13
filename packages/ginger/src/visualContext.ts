@@ -175,13 +175,16 @@ export class GingerVisualContext implements IVisualContext {
     /// Sum of all intersection coordinates, used to observe whether positions really change after
     /// a plane moves (the count may stay the same).
     private sectionEdgeChecksum = 0;
+    /// Planes of the last request: the pre-frame pass skips shapes the Worker pool has not meshed yet,
+    /// and the scene build recomputes the cut from these once their meshes exist.
+    private sectionEdgePlanes: readonly Plane[] = [];
 
     constructor(
         readonly document: IDocument,
         options: GingerRendererOptions = {},
     ) {
         this.adapter = new SceneAdapter(document, new GingerIdMap());
-        this.occMeshes = new OccMeshLoader(document, options.assemblyWorkers);
+        this.occMeshes = new OccMeshLoader(document, { workerPoolSize: options.assemblyWorkers });
         this.incrementalAssemblyWriter = options.assemblyWriter === "incremental";
         const budget = options.assemblyBudgetBytes ?? Number.NaN;
         // A non-finite value (e.g. `Infinity`) is as invalid as NaN/0: the residency manager would reject
@@ -282,6 +285,13 @@ export class GingerVisualContext implements IVisualContext {
         };
     }
 
+    /// The pre-frame pass leaves shapes without a mesh out of the cut and keeps its signature
+    /// unwritten (see `sectionEdgeInputs`); the scene build calls this once they have one, so the cut
+    /// is complete in the same frame without running the synchronous mesher here.
+    private rebuildPendingSectionEdges(): void {
+        if (this.sectionEdgePlanes.length > 0) this.updateSectionEdges(this.sectionEdgePlanes);
+    }
+
     /// Rebuild section edges for the current planes; return immediately when neither the planes nor the
     /// geometry changed, avoiding repeated intersection every frame.
     ///
@@ -289,6 +299,7 @@ export class GingerVisualContext implements IVisualContext {
     /// plane's triangles, rebuilt only when sectioning or the scene changes. `transient` is applied only
     /// in a full rebuild, so the scene is also marked dirty here.
     updateSectionEdges(planes: readonly Plane[]): void {
+        this.sectionEdgePlanes = planes;
         // The offset sign follows the camera (the cut edges are pushed to its side of the plane), so a
         // camera that crosses the plane changes the result even when the plane and geometry do not.
         const camera = planes.length > 0 ? this.sectionCameraPosition() : undefined;
@@ -304,7 +315,8 @@ export class GingerVisualContext implements IVisualContext {
             changed = true;
         }
         const start = performance.now();
-        const meshes = planes.length ? this.sectionEdgeInputs() : [];
+        const inputs = planes.length ? this.sectionEdgeInputs() : { meshes: [], pending: false };
+        const meshes = inputs.meshes;
         const bounds = meshes.length > 0 ? this.sceneBounds() : undefined;
         const size = bounds !== undefined ? Math.max(BoundingBox.diagonal(bounds) * 4, 10) : 1000;
         const positions =
@@ -323,24 +335,24 @@ export class GingerVisualContext implements IVisualContext {
         // adapter, do not record the signature; let the next update try again instead of treating
         // 0 intersection lines as a stable result.
         const pendingExpansion = planes.length > 0 && meshes.length === 0 && this.hasVisibleVisuals();
-        if (!pendingExpansion) {
-            if (positions.length > 0) {
-                this.sectionEdgeMeshId = this.transient.displayLineSegments({
-                    position: positions,
-                    range: [],
-                    color: 0x263238,
-                    lineType: "solid",
-                });
-                changed = true;
-            }
+        if (!pendingExpansion && positions.length > 0) {
+            this.sectionEdgeMeshId = this.transient.displayLineSegments({
+                position: positions,
+                range: [],
+                color: 0x263238,
+                lineType: "solid",
+            });
+            changed = true;
         }
         // Even while waiting for solids to expand, removed old intersection lines must trigger one
         // scene rebuild to avoid leftovers.
         if (changed) this.markTransientDirty();
         // The signature is written after the full-rebuild mark; transient only increments the scene
         // version and does not change the geometry version, so the next update with the same
-        // planes/geometry returns immediately without repeated intersection/rebuild.
-        if (!pendingExpansion) {
+        // planes/geometry returns immediately without repeated intersection/rebuild. A shape the
+        // Worker pool has not meshed yet keeps the signature unwritten too: the scene build that
+        // fills it in recomputes the cut, and the partial positions drawn above are only a preview.
+        if (!pendingExpansion && !inputs.pending) {
             this.sectionEdgeSignature = signature;
         }
     }
@@ -465,8 +477,13 @@ export class GingerVisualContext implements IVisualContext {
     /// When the adapter has not yet expanded `entities` (the first sectioning frame), fall back to the
     /// node's own face mesh so ordinary solids' section edges are immediately visible; Assembly parts
     /// still need entity expansion before they have data.
-    private sectionEdgeInputs(): SectionMeshInput[] {
+    ///
+    /// A shape the Worker pool has not meshed yet is left out and reported as `pending`: reading
+    /// `node.mesh` here would run the synchronous mesher on the main thread, which is the work
+    /// `prepareMeshes` exists to keep off it. The scene build recomputes the cut once the mesh is there.
+    private sectionEdgeInputs(): { meshes: SectionMeshInput[]; pending: boolean } {
         const meshes: SectionMeshInput[] = [];
+        let pending = false;
         for (const visual of this.visuals()) {
             if (!visual.visible) continue;
             if (visual.entities.length > 0) {
@@ -476,10 +493,15 @@ export class GingerVisualContext implements IVisualContext {
                 continue;
             }
             if (visual.node instanceof ShapeNode) {
+                const shape = visual.node.shape;
+                if (shape.isOk && shape.value.hasMesh === false) {
+                    pending = true;
+                    continue;
+                }
                 this.pushSectionMesh(meshes, visual.node.mesh.faces, visual.worldTransform());
             }
         }
-        return meshes;
+        return { meshes, pending };
     }
 
     private pushSectionMesh(
@@ -496,15 +518,25 @@ export class GingerVisualContext implements IVisualContext {
     }
 
     /// Build every shape's display mesh through the Worker pool before a patch/scene build reads it.
-    /// A section plane already reads `node.mesh` synchronously from `view.update()` before the render
-    /// is scheduled, so with a section active those shapes are meshed on the main thread and this
-    /// prepare finds them done; that path is not converted yet.
+    /// The readers that run before the frame (`updateSectionEdges`, and the bounding-box queries behind
+    /// `fit` and picking) no longer touch an unmeshed shape: they skip it, and the scene build completes
+    /// the result once the mesh exists. The synchronous mesher stays a fallback for shapes the Worker
+    /// path refuses — and for a batch too small for the pool to be worth a round trip, which the scene
+    /// build meshes in the same frame.
     async prepareMeshes(): Promise<void> {
         const shapes = new Set<OccShape>();
-        for (const visual of this.nodeMap.values()) {
-            if (!(visual.node instanceof ShapeNode)) continue;
-            const shape = visual.node.shape;
+        const add = (node: INode) => {
+            if (!(node instanceof ShapeNode)) return;
+            const shape = node.shape;
             if (shape.isOk && shape.value instanceof OccShape) shapes.add(shape.value);
+        };
+        for (const visual of this.nodeMap.values()) {
+            add(visual.node);
+            // A component's members have no visual of their own: the `ComponentNode` expands their
+            // merged mesh, so their shapes are prepared through the definition (`array → group`).
+            if (visual.node instanceof ComponentNode) {
+                for (const member of visual.node.component.nodes) add(member);
+            }
         }
         await this.occMeshes.prepare(shapes);
     }
@@ -522,6 +554,8 @@ export class GingerVisualContext implements IVisualContext {
         // Solids were just expanded in `adapter.build`: visuals with per-segment edge colors need the
         // transient overlay lines redrawn.
         this.markOverlayDirty();
+        // The expansion filled in meshes the pre-frame section pass had to skip.
+        this.rebuildPendingSectionEdges();
         return scene;
     }
 
@@ -651,11 +685,18 @@ export class GingerVisualContext implements IVisualContext {
     /// (`SketchNode.edgeColors`), but the engine's line geometry has only one color and each entity can
     /// have only one line mesh. The document line mesh uses just one of the colors; the transient layer
     /// draws the co-located colored segments on top (at equal depth the later draw wins).
+    /// Whether the transient collectors should draw this visual: view isolation hides its scene
+    /// content, and anything it contributed to the transient layer anyway would keep floating over
+    /// the other nodes (the edge overlay is now drawn on-top, like the sketch line it covers).
+    private drawsTransient(visual: GingerVisualObject): boolean {
+        return visual.visible && !visual.isolated;
+    }
+
     private edgeOverlays(): TransientLineOverlay[] {
         if (!this.includeEdges) return [];
         const overlays: TransientLineOverlay[] = [];
         for (const visual of this.nodeMap.values()) {
-            if (!visual.visible) continue;
+            if (!this.drawsTransient(visual)) continue;
             for (const entity of visual.entities) {
                 const edges = entity.mesh?.edges;
                 if (!edges || !Array.isArray(edges.color)) continue;
@@ -668,6 +709,7 @@ export class GingerVisualContext implements IVisualContext {
                         color: run.color || VisualConfig.defaultEdgeColor,
                         dashed: run.lineType === "dash",
                         width: edges.lineWidth ?? 1,
+                        onTop: visual.onTop,
                     });
                 }
             }
@@ -681,7 +723,7 @@ export class GingerVisualContext implements IVisualContext {
     private documentPoints(): { position: Float32Array; size: number; color: number }[] {
         const points: { position: Float32Array; size: number; color: number }[] = [];
         for (const visual of this.nodeMap.values()) {
-            if (!visual.visible) continue;
+            if (!this.drawsTransient(visual)) continue;
             if (visual.entities.length === 0) {
                 if (!(visual.node instanceof ShapeNode)) continue;
                 const vertexs = pointOnlyVertices(visual.node.mesh);
@@ -702,7 +744,7 @@ export class GingerVisualContext implements IVisualContext {
     private ghostMeshes(): TransientGhostMesh[] {
         const ghosts: TransientGhostMesh[] = [];
         for (const visual of this.nodeMap.values()) {
-            if (!visual.ghostFaces || !visual.visible) continue;
+            if (!visual.ghostFaces || !this.drawsTransient(visual)) continue;
             for (const entity of visual.entities) {
                 const faces = entity.mesh?.faces;
                 if (!faces?.position.length || !faces.index.length) continue;
@@ -745,6 +787,8 @@ export class GingerVisualContext implements IVisualContext {
         // Solids have expanded with the new mesh: visuals with per-segment edge colors (sketch
         // constraint coloring) need their overlay lines redrawn.
         this.markOverlayDirty();
+        // The patch filled in meshes the pre-frame section pass had to skip.
+        this.rebuildPendingSectionEdges();
     }
 
     usesNativeAssemblyStreaming(): boolean {

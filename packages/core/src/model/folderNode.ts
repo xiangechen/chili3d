@@ -42,16 +42,16 @@ export class FolderNode extends Node implements INodeLinkedList {
         super(options.document, options.name, options.id ?? Id.generate());
     }
 
-    add(...items: INode[]): void {
-        this._children.add(...items);
+    add(items: INode | INode[]): void {
+        this._children.add(items);
     }
 
-    remove(...items: INode[]): void {
-        this._children.remove(...items);
+    remove(items: INode | INode[]): void {
+        this._children.remove(items);
     }
 
-    transfer(...items: INode[]): void {
-        this._children.transfer(...items);
+    transfer(items: INode | INode[]): void {
+        this._children.transfer(items);
     }
 
     insertBefore(target: INode | undefined, node: INode): void {

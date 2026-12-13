@@ -14,7 +14,7 @@ describe("SectionPlaneNode", () => {
         });
         const folder = new FolderNode({ document, name: "Views" });
         document.modelManager.addNode(folder);
-        folder.add(first, second);
+        folder.add([first, second]);
 
         const restoredDocument = new TestDocument();
         const restored = await NodeUtils.deserializeNode(restoredDocument, NodeUtils.serializeNode(folder));

@@ -50,7 +50,7 @@ export class Split extends MultistepCommand {
             if (subShapes.length > 1) {
                 let i = 1;
                 old.parent?.add(
-                    ...subShapes.map((x) => {
+                    subShapes.map((x) => {
                         const model = new EditableShapeNode({
                             document: this.document,
                             name: old.name + i++,

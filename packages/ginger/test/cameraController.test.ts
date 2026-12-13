@@ -217,6 +217,49 @@ describe("GingerCameraController", () => {
         expect(camera.cameraUp.isEqualTo({ x: 0, y: 1, z: 0 })).toBe(true);
     });
 
+    test("a flight from behind the target keeps the eye off it", () => {
+        const camera = new GingerCameraController(
+            () => {},
+            () => undefined,
+        );
+        camera.lookAt({ x: 0, y: -10, z: 0 }, XYZ.zero, XYZ.unitZ);
+        // The sketch editor enters from behind the picked plane, so the eye has to cross to its far
+        // side while the target stays put — the straight line between the two runs through it.
+        camera.lookAt({ x: 0, y: 10, z: 0 }, XYZ.zero, XYZ.unitZ, { duration: 400 });
+        const distances: number[] = [];
+        let moving = true;
+        for (let frame = 0; frame < 20 && moving; frame++) {
+            moving = camera.tick(50);
+            distances.push(camera.cameraPosition.distanceTo(camera.cameraTarget));
+        }
+        for (const distance of distances) expect(distance).toBeGreaterThan(1e-3);
+        expect(camera.cameraPosition.isEqualTo({ x: 0, y: 10, z: 0 })).toBe(true);
+        expect(camera.cameraUp.isEqualTo(XYZ.unitZ)).toBe(true);
+    });
+
+    test("a flight that flips both the view and the up keeps them perpendicular", () => {
+        const camera = new GingerCameraController(
+            () => {},
+            () => undefined,
+        );
+        // The gizmo's bottom view looks along +Z with up −Y; a sketch on the XY datum asks for the
+        // opposite eye and up. Interpolated separately, up crosses the view direction at mid-flight
+        // and the engine refuses the pose.
+        camera.lookAt({ x: 0, y: 0, z: -10 }, XYZ.zero, { x: 0, y: -1, z: 0 });
+        camera.lookAt({ x: 0, y: 0, z: 10 }, XYZ.zero, { x: 0, y: 1, z: 0 }, { duration: 400 });
+        let moving = true;
+        while (moving) {
+            moving = camera.tick(50);
+            const forward = camera.cameraTarget.sub(camera.cameraPosition).normalize();
+            expect(forward).toBeDefined();
+            if (!forward) return;
+            expect(Math.abs(forward.dot(camera.cameraUp))).toBeLessThan(1e-6);
+            expect(camera.cameraPosition.distanceTo(camera.cameraTarget)).toBeGreaterThan(1e-3);
+        }
+        expect(camera.cameraPosition.isEqualTo({ x: 0, y: 0, z: 10 })).toBe(true);
+        expect(camera.cameraUp.isEqualTo({ x: 0, y: 1, z: 0 })).toBe(true);
+    });
+
     test("settle lands on the destination and a gesture cancels the flight", () => {
         const camera = new GingerCameraController(
             () => {},
@@ -233,6 +276,21 @@ describe("GingerCameraController", () => {
         camera.tick(100);
         camera.pan(1, 0);
         expect(camera.tick(100)).toBe(false);
+    });
+
+    test("an empty fit frames Three's empty size instead of landing on the target", () => {
+        // Entering a new (still empty) sketch fits a zero-sized box; framing that at zero would put
+        // the eye on the target, and the engine refuses a camera whose target and up degenerate.
+        const camera = new GingerCameraController(
+            () => {},
+            () => ({ center: XYZ.zero, radius: 0 }),
+        );
+        camera.setAspect(1);
+        camera.setViewportHeight(100);
+        camera.lookAt({ x: 0, y: -500, z: 0 }, XYZ.zero, XYZ.unitZ);
+        camera.fitContent();
+        const distance = 800 / Math.sin((25 * Math.PI) / 180);
+        expect(camera.cameraPosition.distanceTo(camera.cameraTarget)).toBeCloseTo(distance);
     });
 
     test("emits cameraPosition after zoom, pan, lookAt and fitContent", () => {

@@ -1,0 +1,35 @@
+{
+    "//": "Entering a sketch from the far side of the picked plane: the camera starts behind the ZX datum (looking along +Y from -Y), while the sketch session flies it to the plane's front along +Y. The camera used to be interpolated along the straight line between the two eyes, which passes through the target; the eye then coincided with the target for a frame and the Ginger engine refused the pose (\"外部相机目标与 up 不能退化\", the engine's \"the camera target and up must not degenerate\"), aborting the flight and repeating the error on every later frame. The flight now orbits the target, and an unexpanded empty sketch's fit uses Three's empty-content size instead of framing a zero-sized box. Assertions: the session opens with no errors, the camera ends on the plane's +Y side, and every sampled frame of the flight keeps a positive eye-to-target distance (a frame cadence that skips the crossing must not hide the old bug). Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const camera = view.cameraController; globalThis.__flightDistances = []; const originalTick = camera.tick.bind(camera); camera.tick = (delta) => { const moving = originalTick(delta); globalThis.__flightDistances.push(camera.cameraPosition.distanceTo(camera.cameraTarget)); return moving; }; camera.lookAt(new core.XYZ(0, -500, 0), new core.XYZ(0, 0, 0), new core.XYZ(0, 0, 1), { duration: 0 }); view.update(); await view.whenReady(); const rect = view.dom.getBoundingClientRect(); const at = (x, y, z) => { const p = view.worldToScreen(new core.XYZ(x, y, z)); return { x: rect.left + p.x, y: rect.top + p.y }; }; globalThis.__datum = at(125, 0, 125); return { datum: globalThis.__datum }; })()",
+            "settle": false
+        },
+        { "kind": "runCommand", "name": "sketch.create", "settle": false },
+        { "kind": "wait", "ms": 800, "settle": false },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const panel = globalThis.app.mainWindow.querySelector('command-context'); if (panel) panel.style.visibility = 'hidden'; return panel !== null; })()"
+        },
+        { "kind": "moveEval", "point": "globalThis.__datum", "settle": false },
+        { "kind": "wait", "ms": 300, "settle": false },
+        { "kind": "clickEval", "point": "globalThis.__datum", "settle": false },
+        { "kind": "wait", "ms": 2500, "settle": false },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const view = globalThis.activeView; const handler = view.document.visual.eventHandler?.constructor?.name; const camera = view.cameraController; const position = camera.cameraPosition; const distance = position.distanceTo(camera.cameraTarget); const samples = globalThis.__flightDistances; const minDistance = samples.length > 0 ? Math.min(...samples) : 0; const failure = { handler, errors: globalThis.__errors, position: position.toArray(), target: camera.cameraTarget.toArray(), distance, frames: samples.length, minDistance }; if (handler !== 'SketchEventHandler') throw new Error('the sketch session was not entered: ' + JSON.stringify(failure)); if (globalThis.__errors.length > 0) throw new Error('entering the sketch reported errors: ' + JSON.stringify(failure)); if (!(position.y > 0)) throw new Error('the camera did not reach the front side of the ZX plane: ' + JSON.stringify(failure)); if (!(distance > 1)) throw new Error('the camera landed on its target: ' + JSON.stringify(failure)); if (samples.length === 0) throw new Error('no frame of the flight was sampled: ' + JSON.stringify(failure)); if (!(minDistance > 1e-3)) throw new Error('the eye passed through the target mid-flight: ' + JSON.stringify(failure)); return failure; })()"
+        }
+    ]
+}
