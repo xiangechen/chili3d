@@ -7,6 +7,7 @@ import {
     Matrix4,
     Plane,
     Ray,
+    type ShapeType,
     ShapeTypes,
     type VisualNode,
     XY,
@@ -239,6 +240,58 @@ describe("GingerCpuPicker", () => {
                 .pick(centerRay(), 100, 100, ShapeTypes.face, projection, { includeHiddenVisuals: true })
                 .map((hit) => hit.shape),
         ).toEqual([far.face]);
+    });
+
+    test("an edge|wire pick answers a standalone edge with the edge itself", () => {
+        const { near, far, picker, camera, projection } = fixture();
+        const edgePoint = camera.worldToScreen(new XYZ(0, -1, 10), 200, 200);
+
+        const edges = picker.pick(
+            camera.rayAt(edgePoint.x, edgePoint.y, 200, 200),
+            edgePoint.x,
+            edgePoint.y,
+            (ShapeTypes.edge | ShapeTypes.wire) as ShapeType,
+            projection,
+        );
+
+        // Neither edge belongs to a wire, so the wire container falls through to the edges.
+        expect(edges.map((hit) => hit.shape)).toEqual([near.edge, far.edge]);
+        expect(edges.map((hit) => hit.indexes)).toEqual([[0], [0]]);
+    });
+
+    test("an edge|wire pick still answers with the wire when the edge has one", () => {
+        const { near, far, picker, camera, projection } = fixture();
+        const wire = Object.assign(new MockShape({ id: "wire", shapeType: ShapeTypes.wire }), {
+            findSubShapes: (type: ShapeType) => (type === ShapeTypes.edge ? [near.edge] : []),
+        });
+        near.edge.findAncestor = (type: ShapeType) => (type === ShapeTypes.wire ? [wire] : []);
+        const edgePoint = camera.worldToScreen(new XYZ(0, -1, 10), 200, 200);
+
+        const edges = picker.pick(
+            camera.rayAt(edgePoint.x, edgePoint.y, 200, 200),
+            edgePoint.x,
+            edgePoint.y,
+            (ShapeTypes.edge | ShapeTypes.wire) as ShapeType,
+            projection,
+        );
+
+        // The near edge carries a wire, which the pick takes instead; the far edge has none.
+        expect(edges.map((hit) => hit.shape)).toEqual([wire, far.edge]);
+        expect(edges.map((hit) => hit.indexes)).toEqual([[0], [0]]);
+    });
+
+    test("a face|solid pick answers a face outside any solid with the face itself", () => {
+        const { near, far, picker, centerRay, projection } = fixture();
+
+        const faces = picker.pick(
+            centerRay(),
+            100,
+            100,
+            (ShapeTypes.face | ShapeTypes.solid) as ShapeType,
+            projection,
+        );
+
+        expect(faces.map((hit) => hit.shape)).toEqual([near.face, far.face]);
     });
 
     test("picks exact vertex positions and display edge points", () => {

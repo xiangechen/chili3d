@@ -1,0 +1,68 @@
+{
+    "//": "Regression (Ginger): `create.sweep` picks its section and path with the `edge | wire` mask. Its PickMapper used to replace every edge hit with its wire ancestor and drop the hit when there was none, so a standalone line/arc drawn with `create.line`/`create.arc` could not be picked at all (Three falls back to the edge). Here: a box edge answers the section pick (as the wire it belongs to), then a standalone line must hover-highlight and land in the path. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; if (document.visual.constructor.name !== 'GingerVisual') throw new Error('not using GingerVisual'); const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const transaction = new core.Transaction(document, '扫掠路径探针'); transaction.start(); const box = new core.EditableShapeNode({ document, name: '探针盒', shape: document.application.shapeProvider.factory.box(core.Plane.XY, 40, 40, 10) }); document.modelManager.addNode(box); transaction.commit(); globalThis.__at = (x, y, z) => { const rect = view.dom.getBoundingClientRect(); const p = view.worldToScreen(new core.XYZ(x, y, z)); return { x: rect.left + p.x, y: rect.top + p.y }; }; view.cameraController.lookAt(new core.XYZ(50, 50, 250), new core.XYZ(20, 20, 5), new core.XYZ(0, 1, 0), { duration: 0 }); view.update(); await view.whenReady(); globalThis.__pts = { boxEdge: globalThis.__at(20, 0, 10), lineA: globalThis.__at(0, -60, 0), lineB: globalThis.__at(40, -60, 0), lineMid: globalThis.__at(20, -60, 0) }; return globalThis.__pts; })()"
+        },
+        { "kind": "runCommand", "name": "create.line", "settle": false },
+        { "kind": "wait", "ms": 800, "settle": false },
+        { "kind": "clickEval", "point": "globalThis.__pts.lineA", "settle": false },
+        { "kind": "wait", "ms": 600, "settle": false },
+        { "kind": "moveEval", "point": "globalThis.__pts.lineB", "settle": false },
+        { "kind": "wait", "ms": 600, "settle": false },
+        { "kind": "clickEval", "point": "globalThis.__pts.lineB", "settle": false },
+        { "kind": "wait", "ms": 800, "settle": false },
+        { "kind": "key", "text": "Escape", "settle": false },
+        { "kind": "wait", "ms": 800, "settle": false },
+        { "kind": "runCommand", "name": "create.sweep", "settle": false },
+        { "kind": "wait", "ms": 1200, "settle": false },
+        { "kind": "clickEval", "point": "globalThis.__pts.boxEdge", "settle": false },
+        { "kind": "wait", "ms": 1200, "settle": false },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const document = globalThis.activeDocument; const panel = globalThis.app.mainWindow.querySelector('command-context'); const command = panel?.command; const handler = document.visual.eventHandler; return { handler: handler?.constructor?.name, handlerType: handler?.shapeType, picked: (handler?._highlights ?? []).map((hit) => ({ type: hit.shape.shapeType, indexes: hit.indexes, node: hit.owner?.node?.name })), selected: command?.stepDatas?.[0]?.shapes?.map((hit) => ({ type: hit.shape.shapeType, node: hit.owner?.node?.name })) }; })()"
+        },
+        { "kind": "key", "text": "Enter", "settle": false },
+        { "kind": "wait", "ms": 1200, "settle": false },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const document = globalThis.activeDocument; const panel = globalThis.app.mainWindow.querySelector('command-context'); const command = panel?.command; const handler = document.visual.eventHandler; return { step: command?.stepDatas?.length, handler: handler?.constructor?.name, handlerType: handler?.shapeType, under: (() => { const element = globalThis.document.elementFromPoint(globalThis.__pts.lineMid.x, globalThis.__pts.lineMid.y); return element ? element.tagName : null; })() }; })()"
+        },
+        { "kind": "moveEval", "point": "globalThis.__pts.lineMid", "settle": false },
+        { "kind": "wait", "ms": 1500, "settle": false },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const handler = globalThis.activeDocument.visual.eventHandler; return { probe: 'line', highlights: (handler?._highlights ?? []).map((hit) => ({ type: hit.shape.shapeType, indexes: hit.indexes, node: hit.owner?.node?.name })) }; })()"
+        },
+        { "kind": "clickEval", "point": "globalThis.__pts.lineMid", "settle": false },
+        { "kind": "wait", "ms": 1500, "settle": false },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const document = globalThis.activeDocument; const panel = globalThis.app.mainWindow.querySelector('command-context'); const command = panel?.command; const path = command?.stepDatas?.[1]?.shapes?.map((hit) => ({ type: hit.shape.shapeType, nodeClass: hit.owner?.node?.constructor?.name, node: hit.owner?.node?.name })) ?? null; if (path === null || path.length !== 1 || path[0].type !== 64 || path[0].nodeClass !== 'LineNode') throw new Error('the standalone line did not land in the sweep path: ' + JSON.stringify(path)); return { path, errors: globalThis.__errors.slice(-3) }; })()"
+        },
+        { "kind": "screenshot", "name": "01-create-sweep-line-path", "settle": false }
+    ]
+}

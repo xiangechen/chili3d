@@ -173,26 +173,50 @@ export class PickMapper {
         if (!range) return [];
         entity.resolveRange(range);
         if (typeof range.shape.findAncestor !== "function") return [];
-        const indexes = [rangeIndex + offset];
-        const ancestorType = this.ancestorType(shapeType, range.shape.shapeType);
-        if (ancestorType === undefined) {
-            return [{ ...this.base(visual, point, transform), shape: range.shape, indexes }];
+        const subShape: VisualShapeData = {
+            ...this.base(visual, point, transform),
+            shape: range.shape,
+            indexes: [rangeIndex + offset],
+        };
+        const containers = this.wantedContainers(shapeType, range.shape.shapeType);
+        if (containers.length === 0) {
+            return this.keepsSubShape(shapeType, range.shape.shapeType) ? [subShape] : [];
         }
         const shape = entity.shape;
         if (!shape.isOk) return [];
-        const ancestor = range.shape.findAncestor(ancestorType, shape.value).at(0);
-        if (!ancestor) return [];
-        const ancestorIndexes = this.ancestorIndexes(ranges, ancestor, range.shape.shapeType, offset);
-        return [{ ...this.base(visual, point, transform), shape: ancestor, indexes: ancestorIndexes }];
+        // Every wanted container is tried in turn — one whose ancestor cannot be found falls
+        // through to the next, and only then to the sub-shape itself when the pick keeps it
+        // (Three's point-pick rule). A standalone line/arc edge belongs to no wire, so an
+        // `edge | wire` pick must still answer with the edge. Rect picks share this path, so a
+        // rubber-band pick also falls back where Three's rect path takes the first container
+        // and never demotes — a deliberate superset, not a parity gap.
+        for (const container of containers) {
+            const ancestor = range.shape.findAncestor(container, shape.value).at(0);
+            if (!ancestor) continue;
+            const ancestorIndexes = this.ancestorIndexes(ranges, ancestor, range.shape.shapeType, offset);
+            return [{ ...this.base(visual, point, transform), shape: ancestor, indexes: ancestorIndexes }];
+        }
+        return this.keepsSubShape(shapeType, range.shape.shapeType) ? [subShape] : [];
     }
 
-    private ancestorType(shapeType: ShapeType, subType: ShapeType): ShapeType | undefined {
+    /** The containers a pick replaces a face/edge with, in the order the bitmask asks for them. */
+    private wantedContainers(shapeType: ShapeType, subType: ShapeType): ShapeType[] {
+        const wanted: ShapeType[] = [];
         if (subType === ShapeTypes.face) {
-            if (ShapeTypeUtils.hasSolid(shapeType)) return ShapeTypes.solid;
-            if (ShapeTypeUtils.hasShell(shapeType)) return ShapeTypes.shell;
+            if (ShapeTypeUtils.hasSolid(shapeType)) wanted.push(ShapeTypes.solid);
+            if (ShapeTypeUtils.hasShell(shapeType)) wanted.push(ShapeTypes.shell);
+        } else if (subType === ShapeTypes.edge && ShapeTypeUtils.hasWire(shapeType)) {
+            wanted.push(ShapeTypes.wire);
         }
-        if (subType === ShapeTypes.edge && ShapeTypeUtils.hasWire(shapeType)) return ShapeTypes.wire;
-        return undefined;
+        return wanted;
+    }
+
+    /** Whether the sub-shape itself is what a pick with no applicable container asked for. */
+    private keepsSubShape(shapeType: ShapeType, subType: ShapeType): boolean {
+        if (subType === ShapeTypes.face) return ShapeTypeUtils.hasFace(shapeType);
+        if (subType === ShapeTypes.edge) return ShapeTypeUtils.hasEdge(shapeType);
+        if (subType === ShapeTypes.vertex) return ShapeTypeUtils.hasVertex(shapeType);
+        return true;
     }
 
     private ancestorIndexes(
