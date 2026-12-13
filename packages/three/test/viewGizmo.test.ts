@@ -181,7 +181,37 @@ describe("ViewGizmo — pointer interaction", () => {
 
         expect(cc.rotate).not.toHaveBeenCalled();
         expect((gizmo as any)._canClick).toBe(true);
-        expect(update).toHaveBeenCalledTimes(1);
+        // A bare hover changes nothing in the scene, so the view is left alone; the gizmo
+        // repaints itself instead.
+        expect(update).not.toHaveBeenCalled();
+        expect(fakeContext.calls.clearRect).toBe(1);
+    });
+
+    test("hovering a bubble selects it without waiting for a view frame", () => {
+        const { gizmo, update } = createGizmo();
+
+        // The camera looks down -z with y up, so +x projects to canvas (175, 100),
+        // i.e. client (87.5, 50) in the half-size CSS box.
+        (gizmo as any)._onPointerMove(
+            pointerEvent({ buttons: 0, movementX: 0, movementY: 0, clientX: 87.5, clientY: 50 }),
+        );
+
+        expect((gizmo as any)._selectedAxis?.axis).toBe("x");
+        expect(update).not.toHaveBeenCalled();
+    });
+
+    test("pointerout drops the highlight and repaints", () => {
+        const { gizmo } = createGizmo();
+        (gizmo as any)._onPointerMove(
+            pointerEvent({ buttons: 0, movementX: 0, movementY: 0, clientX: 87.5, clientY: 50 }),
+        );
+        expect((gizmo as any)._selectedAxis?.axis).toBe("x");
+        const clearsBefore = fakeContext.calls.clearRect;
+
+        (gizmo as any)._onPointerOut(pointerEvent({}));
+
+        expect((gizmo as any)._selectedAxis).toBeUndefined();
+        expect(fakeContext.calls.clearRect).toBe(clearsBefore + 1);
     });
 
     test("left-button move without movement keeps the gizmo clickable", () => {

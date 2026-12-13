@@ -192,14 +192,25 @@ export class ViewGizmo implements IViewGizmo {
 
     private readonly _onPointerMove = (e: PointerEvent) => {
         e.stopPropagation();
+        this.trackMouse(e);
         if (e.buttons === MOUSE_LEFT && !(e.movementX === 0 && e.movementY === 0)) {
             this.cameraController.rotate(e.movementX * 4, e.movementY * 4);
             this._canClick = false;
+            // Only an orbit changes the viewport; a bare hover leaves the scene untouched.
+            this.view.update();
         }
+        // The gizmo is drawn to its own canvas, so its highlight must not ride on the view's
+        // redraw: a view that deduplicates frames (Ginger skips the frame when the scene, the
+        // camera and the highlights are all unchanged) would never recompute the hovered axis,
+        // leaving every bubble dead to the pointer.
+        this.update();
+    };
+
+    /// The pointer in canvas units — the element's CSS box is half the drawing size.
+    private trackMouse(e: PointerEvent): void {
         const rect = this._canvas.getBoundingClientRect();
         this._mouse = new XYZ(e.clientX - rect.left, e.clientY - rect.top, 0).multiply(2);
-        this.view.update();
-    };
+    }
 
     private readonly _onPointerDown = (e: PointerEvent) => {
         e.stopPropagation();
@@ -218,11 +229,16 @@ export class ViewGizmo implements IViewGizmo {
         e.stopPropagation();
         this._mouse = undefined;
         this.element.style.backgroundColor = "transparent";
+        // Drop the highlight now: no frame is guaranteed to come by and repaint it.
+        this.update();
     };
 
     private readonly _onPointerEnter = (e: PointerEvent) => {
         e.stopPropagation();
         this.element.style.backgroundColor = "rgba(66, 66, 66, .9)";
+        // Entering without moving must still be able to pick an axis.
+        this.trackMouse(e);
+        this.update();
     };
 
     private readonly _onClick = (e: MouseEvent) => {
