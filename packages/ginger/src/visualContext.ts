@@ -170,8 +170,9 @@ export class GingerVisualContext implements IVisualContext {
     /// (`?` feeds the `annotationStats` report).
     private annotationSignature = "";
     private annotationStatsValue = { annotations: 0, segments: 0, triangles: 0 };
-    /// Section plane reference frames/labels: reference geometry does not enter the document
-    /// record stream and, like annotations, is drawn by the transient layer.
+    /// Section plane reference frames/labels: a section plane has no display shape and does not
+    /// enter the document record stream, so the transient layer draws it like an annotation. A
+    /// datum plane is a ShapeNode and is an ordinary visual instead.
     private sectionFrameValues: SectionFrameDraw[] = [];
     private readonly sectionFrameVisuals = new Map<SectionPlaneNode, GingerVisualObject>();
     private sectionFrameSignature = "";
@@ -505,8 +506,8 @@ export class GingerVisualContext implements IVisualContext {
     }
 
     /// Section plane reference frames and name labels: Three creates a visual object for each
-    /// `SectionPlaneNode`, but Ginger's document record stream does not accept reference geometry, so
-    /// the transient layer draws them instead. The frame size depends on the scene bounding box; the
+    /// `SectionPlaneNode`, but a section plane has no display shape and does not enter Ginger's
+    /// document record stream, so the transient layer draws it instead. The frame size depends on the scene bounding box; the
     /// transient layer is re-uploaded when the signature (size + label triangle count) changes; the
     /// bounding box is not computed when there is no section plane.
     updateSectionFrames(nodes: readonly SectionPlaneNode[]): void {
@@ -575,7 +576,7 @@ export class GingerVisualContext implements IVisualContext {
     private sceneBounds(): BoundingBox | undefined {
         let bounds: BoundingBox | undefined;
         for (const visual of this.visuals()) {
-            if (!visual.visible) continue;
+            if (!visual.visible || isReferenceGeometryNode(visual.node)) continue;
             const box = visual.worldBoundingBox();
             if (!box) continue;
             bounds = bounds ? BoundingBox.combine(bounds, box) : box;
@@ -585,7 +586,7 @@ export class GingerVisualContext implements IVisualContext {
 
     private hasVisibleVisuals(): boolean {
         for (const visual of this.visuals()) {
-            if (visual.visible) return true;
+            if (visual.visible && !isReferenceGeometryNode(visual.node)) return true;
         }
         return false;
     }
@@ -604,7 +605,7 @@ export class GingerVisualContext implements IVisualContext {
         const meshes: SectionMeshInput[] = [];
         let pending = false;
         for (const visual of this.visuals()) {
-            if (!visual.visible) continue;
+            if (!visual.visible || isReferenceGeometryNode(visual.node)) continue;
             if (visual.entities.length > 0) {
                 for (const entity of visual.entities) {
                     this.pushSectionMesh(meshes, entity.mesh?.faces, entity.worldTransform());
@@ -1671,9 +1672,10 @@ export class GingerVisualContext implements IVisualContext {
         for (const node of nodes) {
             if (this.nodeMap.has(node)) continue;
             if (!(node instanceof VisualNode)) continue;
-            // Reference geometry (section planes, etc.) does not enter the render scene and is handled
-            // separately by the view and sectioning logic.
-            if (isReferenceGeometryNode(node)) continue;
+            // Reference geometry without a display shape (a section plane) does not enter the
+            // render scene and is handled separately by the view and sectioning logic. A datum
+            // plane is a ShapeNode whose rectangle is drawn like any other surface.
+            if (isReferenceGeometryNode(node) && !(node instanceof ShapeNode)) continue;
             // Annotations (dimensions/text/construction lines) have no Shape: register them with the
             // transient layer, not the document record stream.
             if (node instanceof Annotation) {

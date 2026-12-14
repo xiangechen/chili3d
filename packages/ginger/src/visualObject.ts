@@ -93,15 +93,7 @@ export class GingerVisualEntity {
     }
 
     boundingBox(): BoundingBox | undefined {
-        const mesh = this.mesh;
-        // A lone-vertex shape (the point tool, an imported point) has no faces or edges; its points are
-        // the only geometry, and without them the entity has no box and never enters the pick BVH.
-        const positions = mesh?.faces?.position.length
-            ? mesh.faces.position
-            : mesh?.edges?.position.length
-              ? mesh.edges.position
-              : mesh?.vertexs?.position;
-        return positions?.length ? BoundingBox.fromNumbers(positions) : undefined;
+        return meshBoundingBox(this.mesh);
     }
 
     worldBoundingBox(): BoundingBox | undefined {
@@ -294,16 +286,28 @@ export class GingerVisualObject implements INodeVisual {
             const box = shape.value.kernelBoundingBox?.();
             if (box) return box;
         }
-        const mesh = this.node.mesh;
-        const positions = mesh.faces?.position.length
-            ? mesh.faces.position
-            : mesh.edges?.position.length
-              ? mesh.edges.position
-              : mesh.vertexs?.position;
-        return positions?.length ? BoundingBox.fromNumbers(positions) : undefined;
+        return meshBoundingBox(this.node.mesh);
     }
 
     dispose(): void {}
+}
+
+/// The union of a mesh's faces and edges. An edge can sit outside its faces' box — a sketch's
+/// standalone axis line next to a closed profile, or its point crosses — and the box feeds the
+/// pick BVH, fit and box selection, so it must cover both. A lone-vertex shape has no faces or
+/// edges; its points are the only geometry, and building them is deferred until asked for.
+function meshBoundingBox(mesh: IShapeMeshData | undefined): BoundingBox | undefined {
+    if (!mesh) return undefined;
+    let bounds: BoundingBox | undefined;
+    if (mesh.faces?.position.length) bounds = BoundingBox.fromNumbers(mesh.faces.position);
+    if (mesh.edges?.position.length) {
+        const edgeBounds = BoundingBox.fromNumbers(mesh.edges.position);
+        bounds = bounds === undefined ? edgeBounds : BoundingBox.combine(bounds, edgeBounds);
+    }
+    if (bounds === undefined && mesh.vertexs?.position.length) {
+        bounds = BoundingBox.fromNumbers(mesh.vertexs.position);
+    }
+    return bounds;
 }
 
 /// Converts a pure mesh node's (`MeshNode`/`MeshInstanceNode`) mesh into the `IShapeMeshData` used by the adapter:

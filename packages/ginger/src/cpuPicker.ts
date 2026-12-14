@@ -150,17 +150,21 @@ export class GingerCpuPicker {
         const snapDistance = Config.instance.SnapDistance;
         const entities =
             filters.candidateEntities ?? this.bvh.ray(ray, snapDistance, projection.worldPerPixel);
-        return this.intersections(entities, filters, (entity) =>
-            this.intersector(entity).ray(
-                ray,
-                shapeType,
-                mx,
-                my,
-                snapDistance,
-                filters.includeLines !== false,
-                filters.includeFaces !== false,
-                projection,
-            ),
+        return this.intersections(
+            entities,
+            filters,
+            (entity) =>
+                this.intersector(entity).ray(
+                    ray,
+                    shapeType,
+                    mx,
+                    my,
+                    snapDistance,
+                    filters.includeLines !== false,
+                    filters.includeFaces !== false,
+                    projection,
+                ),
+            compareFor(shapeType),
         );
     }
 
@@ -205,6 +209,7 @@ export class GingerCpuPicker {
         entities: readonly GingerVisualEntity[],
         filters: CpuPickFilters,
         intersect: (entity: GingerVisualEntity) => MeshIntersection[],
+        compare: (a: MeshIntersection, b: MeshIntersection) => number = compareHitsByDepth,
     ): MeshIntersection[] {
         const hits: MeshIntersection[] = [];
         for (const entity of entities) {
@@ -213,7 +218,7 @@ export class GingerCpuPicker {
                 if (!clipped(hit.point, filters.clipPlanes)) hits.push(hit);
             }
         }
-        return hits.sort(compareHits);
+        return hits.sort(compare);
     }
 
     private intersector(entity: GingerVisualEntity): EntityMeshIntersector {
@@ -261,7 +266,22 @@ function clipped(point: XYZ | undefined, planes: readonly Plane[] | undefined): 
     return planes.some((plane) => point.sub(plane.origin).dot(plane.normal) < 0);
 }
 
-function compareHits(a: MeshIntersection, b: MeshIntersection): number {
+/// A whole-shape pick answers the nearest entity, so its hits are ordered by depth. A pick that
+/// tests faces keeps the same depth/priority order, so a face under the cursor cannot shadow an
+/// edge lying on it in a face|edge pick. A line/point-only pick ranks near misses judged on
+/// screen, where pointer proximity separates edges on the same depth layer.
+function compareFor(shapeType: ShapeType) {
+    if (ShapeTypeUtils.isWhole(shapeType) && shapeType !== ShapeTypes.vertex) {
+        return compareHitsByDepth;
+    }
+    const testsFaces =
+        ShapeTypeUtils.hasFace(shapeType) ||
+        ShapeTypeUtils.hasSolid(shapeType) ||
+        ShapeTypeUtils.hasShell(shapeType);
+    return testsFaces ? compareHitsByDepth : compareHitsByScreen;
+}
+
+function compareHitsByDepth(a: MeshIntersection, b: MeshIntersection): number {
     const difference = a.distance - b.distance;
     if (Math.abs(difference) > 1e-7 * Math.max(1, Math.abs(a.distance), Math.abs(b.distance)))
         return difference;
@@ -269,13 +289,30 @@ function compareHits(a: MeshIntersection, b: MeshIntersection): number {
     return priority[a.kind] - priority[b.kind];
 }
 
+/// Hits within one depth layer (2% of the ray distance) are treated as coplanar for ordering;
+/// farther apart, depth wins so an occluded edge cannot beat a nearer visible one. Quantizing the
+/// layer keeps the order transitive across all hits.
+const DEPTH_LAYER_LOG = Math.log(1.02);
+
+function depthLayer(distance: number): number {
+    return Math.floor(Math.log(Math.max(distance, 1e-6)) / DEPTH_LAYER_LOG);
+}
+
+function compareHitsByScreen(a: MeshIntersection, b: MeshIntersection): number {
+    const layerDifference = depthLayer(a.distance) - depthLayer(b.distance);
+    if (layerDifference !== 0) return layerDifference;
+    const screenDifference = (a.screenDistance ?? 0) - (b.screenDistance ?? 0);
+    if (screenDifference !== 0) return screenDifference;
+    return compareHitsByDepth(a, b);
+}
+
 function nearestEntityHits(hits: MeshIntersection[]): MeshIntersection[] {
     const nearest = new Map<GingerVisualEntity, MeshIntersection>();
     for (const hit of hits) {
         const previous = nearest.get(hit.entity);
-        if (!previous || compareHits(hit, previous) < 0) nearest.set(hit.entity, hit);
+        if (!previous || compareHitsByDepth(hit, previous) < 0) nearest.set(hit.entity, hit);
     }
-    return [...nearest.values()].sort(compareHits);
+    return [...nearest.values()].sort(compareHitsByDepth);
 }
 
 function unique<T>(items: T[]): T[] {

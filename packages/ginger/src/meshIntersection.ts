@@ -22,6 +22,9 @@ export interface MeshIntersection {
     rangeIndex: number;
     point: XYZ;
     distance: number;
+    /// Screen-space distance from the pointer. Face hits are exact ray hits and record 0; edge and
+    /// vertex near misses record how far off the pointer they were.
+    screenDistance?: number;
 }
 
 export interface MeshProjection {
@@ -113,6 +116,7 @@ export class EntityMeshIntersector {
                 rangeIndex: rangeIndexAt(mesh.range, index, 3),
                 point: point.point,
                 distance: point.distance,
+                screenDistance: 0,
             });
         }
     }
@@ -176,13 +180,15 @@ export class EntityMeshIntersector {
             const hit = raySegment(ray, pointAt(positions, index), pointAt(positions, index + 1));
             if (!hit || hit.distance <= 1e-6 || projection.depth(hit.point) <= 0) continue;
             const screen = projection.project(hit.point);
-            if (Math.hypot(screen.x - mx, screen.y - my) > snapDistance) continue;
+            const screenDistance = Math.hypot(screen.x - mx, screen.y - my);
+            if (screenDistance > snapDistance) continue;
             result.push({
                 entity: this.entity,
                 kind: "edge",
                 rangeIndex: rangeIndexAt(mesh.range, index, 2),
                 point: hit.point,
                 distance: hit.distance,
+                screenDistance,
             });
         }
     }
@@ -203,13 +209,15 @@ export class EntityMeshIntersector {
             const distance = point.sub(ray.point).dot(ray.direction);
             if (distance <= 1e-6 || projection.depth(point) <= 0) continue;
             const screen = projection.project(point);
-            if (Math.hypot(screen.x - mx, screen.y - my) > snapDistance) continue;
+            const screenDistance = Math.hypot(screen.x - mx, screen.y - my);
+            if (screenDistance > snapDistance) continue;
             result.push({
                 entity: this.entity,
                 kind: "vertex",
                 rangeIndex: rangeIndexAt(mesh.range, index, 1),
                 point,
                 distance,
+                screenDistance,
             });
         }
     }

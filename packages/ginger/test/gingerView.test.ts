@@ -87,7 +87,7 @@ function createScene() {
     };
 }
 
-function addSolid(context: GingerVisualContext, document: TestDocument, size = 1) {
+function addSolid(context: GingerVisualContext, document: TestDocument, size = 1, referenceGeometry = false) {
     const solid = new MockShape({ id: "solid" });
     const face = Object.assign(new MockShape({ id: "face", shapeType: ShapeTypes.face }), {
         index: 0,
@@ -108,6 +108,7 @@ function addSolid(context: GingerVisualContext, document: TestDocument, size = 1
         },
     });
     const node = new EditableShapeNode({ document, name: "solid", shape: solid });
+    if (referenceGeometry) Object.defineProperty(node, "isReferenceGeometry", { value: true });
     context.addNode([node]);
     return node;
 }
@@ -368,6 +369,44 @@ describe("GingerView", () => {
             // The session's 1-size body, not the 1000-size body the scene fallback would take.
             const radius = Math.sqrt(2) / 2;
             const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+            expect(
+                view.cameraController.cameraPosition.distanceTo(view.cameraController.cameraTarget),
+            ).toBeCloseTo(expectedDistance);
+        } finally {
+            view.close();
+            scene.context.dispose();
+        }
+    });
+
+    test("fitContent ignores reference geometry when framing the scene", () => {
+        const scene = createScene();
+        addSolid(scene.context, scene.document, 1);
+        addSolid(scene.context, scene.document, 1000, true);
+        scene.document.selection.getSelectedNodes = () => [];
+        const view = scene.createView();
+        try {
+            view.cameraController.fitContent({ duration: 0, aspect: 1 });
+
+            const radius = Math.sqrt(2) / 2;
+            const expectedDistance = radius / Math.sin((25 * Math.PI) / 180);
+            expect(
+                view.cameraController.cameraPosition.distanceTo(view.cameraController.cameraTarget),
+            ).toBeCloseTo(expectedDistance);
+        } finally {
+            view.close();
+            scene.context.dispose();
+        }
+    });
+
+    test("fitContent frames the empty stand-in when only reference geometry is visible", () => {
+        const scene = createScene();
+        addSolid(scene.context, scene.document, 1000, true);
+        scene.document.selection.getSelectedNodes = () => [];
+        const view = scene.createView();
+        try {
+            view.cameraController.fitContent({ duration: 0, aspect: 1 });
+
+            const expectedDistance = 800 / Math.sin((25 * Math.PI) / 180);
             expect(
                 view.cameraController.cameraPosition.distanceTo(view.cameraController.cameraTarget),
             ).toBeCloseTo(expectedDistance);

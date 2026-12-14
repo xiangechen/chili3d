@@ -32,9 +32,9 @@ import { GingerHighlighter } from "../src/highlighter";
 import { TRANSIENT_BASE_LAYER, TRANSIENT_OVERLAY_LAYER } from "../src/transientRenderer";
 import type { GingerDocument } from "../src/types";
 import { GingerVisualContext } from "../src/visualContext";
-import { GHOST_FLAG, type GingerVisualObject, HIDDEN_FLAG } from "../src/visualObject";
+import { GHOST_FLAG, GingerVisualObject, HIDDEN_FLAG } from "../src/visualObject";
 
-function addSolid(context: GingerVisualContext, document: TestDocument) {
+function addSolid(context: GingerVisualContext, document: TestDocument, referenceGeometry = false) {
     const solid = new MockShape({ id: "solid" });
     const face = Object.assign(new MockShape({ id: "face", shapeType: ShapeTypes.face }), {
         index: 0,
@@ -63,6 +63,7 @@ function addSolid(context: GingerVisualContext, document: TestDocument) {
         },
     });
     const node = new EditableShapeNode({ document, name: "solid", shape: solid });
+    if (referenceGeometry) Object.defineProperty(node, "isReferenceGeometry", { value: true });
     context.addNode([node]);
     return node;
 }
@@ -117,6 +118,50 @@ function addUnmeshedSolid(context: GingerVisualContext, document: TestDocument) 
         },
     };
 }
+
+describe("GingerVisualContext reference geometry", () => {
+    beforeEach(() => {
+        rs.spyOn(defaultFontService, "ensureLoaded").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        rs.restoreAllMocks();
+    });
+
+    test("renders a reference-geometry ShapeNode such as a datum plane", () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        try {
+            const node = addSolid(context, document, true);
+
+            const visual = context.getVisual(node) as GingerVisualObject | undefined;
+            expect(visual).toBeInstanceOf(GingerVisualObject);
+            if (visual === undefined) throw new Error("reference geometry has no visual");
+            expect(context.getNode(visual)).toBe(node);
+            expect(context.shapeCount).toBe(1);
+            const scene = context.buildScene();
+            expect(scene.instances).toHaveLength(1);
+            expect(scene.lineInstances).toHaveLength(1);
+        } finally {
+            context.dispose();
+        }
+    });
+
+    test("still skips reference geometry without a display shape", () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        try {
+            const node = new SectionPlaneNode({ document, plane: Plane.XY });
+
+            context.addNode([node]);
+
+            expect(context.getVisual(node)).toBeUndefined();
+            expect(context.shapeCount).toBe(0);
+        } finally {
+            context.dispose();
+        }
+    });
+});
 
 describe("GingerVisualContext incremental editing", () => {
     // Unit tests do not fetch fonts over the network: text appears only once the font arrives, so the
@@ -1844,6 +1889,36 @@ describe("GingerVisualContext section plane label", () => {
         expect(front.builds).toBe(behind.builds + 1);
         expect(front.checksum).not.toBe(behind.checksum);
         context.dispose();
+    });
+
+    test("excludes reference geometry from section bounds and cuts", () => {
+        rs.spyOn(defaultFontService, "ensureLoaded").mockImplementation(() => {});
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        try {
+            addSolid(context, document, true);
+            const node = new SectionPlaneNode({ document, name: "Section", plane: Plane.XY });
+
+            context.updateSectionFrames([node]);
+            const target = context.sectionFrameTargets().at(0);
+            if (target === undefined) throw new Error("missing section frame target");
+            const xs = target.segments.filter((_, index) => index % 3 === 0);
+            // The fallback 100-wide frame, not a frame sized to the datum plane's tiny square.
+            expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(100);
+
+            const plane = new Plane({
+                origin: new XYZ(0.5, 0, 0),
+                normal: new XYZ(1, 0, 0),
+                xvec: new XYZ(0, 1, 0),
+            });
+            context.updateSectionEdges([plane]);
+            expect(context.sectionEdgeStats().segments).toBe(0);
+            // The reference geometry must not keep the cut pending and trigger repeated rebuilds.
+            context.updateSectionEdges([plane]);
+            expect(context.sectionEdgeStats().builds).toBe(1);
+        } finally {
+            context.dispose();
+        }
     });
 
     test("re-renders the label once the font arrives", () => {

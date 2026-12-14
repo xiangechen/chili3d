@@ -13,6 +13,7 @@ import {
     type IShapeFilter,
     type IView,
     type IViewGizmo,
+    isReferenceGeometryNode,
     Logger,
     type NodeRecord,
     Observable,
@@ -938,7 +939,14 @@ export class GingerView extends Observable implements IView {
         const useSelection =
             options?.scope === "selection" || (options?.scope !== "all" && selected.length > 0);
         const fallback =
-            useSelection && selected.length ? selected : this.context.visuals().map((visual) => visual.node);
+            useSelection && selected.length
+                ? selected
+                : // Reference geometry (a datum plane's display square) is not model content:
+                  // framing it would fit a helper square instead of the part (Three does the same).
+                  this.context
+                      .visuals()
+                      .map((visual) => visual.node)
+                      .filter((node) => !isReferenceGeometryNode(node));
         // A named target whose visual is not registered adds no box; frame what is on
         // screen — the selection, else the whole scene — as the three backend does.
         let boxes = targets !== undefined && targets.length > 0 ? this.worldBoxes(targets) : [];

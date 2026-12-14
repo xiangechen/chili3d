@@ -1,0 +1,52 @@
+{
+    "//": "Regression (Ginger): the revolve axis pick over a sketch line next to the profile. Ginger's line picks are sorted by depth while a near miss is admitted within SnapDistance (10 px), so when the axis line sits right next to a profile edge (0.5 mm here, keeping it inside SnapDistance whatever the viewport height) the profile edge — closer along the ray — came first and stole the axis pick; Three's narrower line radius never admitted it. Hits are now ranked by pointer proximity for sub-shape picks. Assertions: hovering the axis line highlights edge range 4 (the standalone line), not a profile edge, and clicking creates the revolve body and hides the sketch. Run with CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger'.",
+    "start": "document",
+    "bootTimeout": 60000,
+    "steps": [
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { globalThis.__errors = []; const originalError = console.error; console.error = (...args) => { globalThis.__errors.push(args.map((arg) => String(arg)).join(' ')); originalError.apply(console, args); }; globalThis.addEventListener('error', (event) => globalThis.__errors.push(String(event.error ?? event.message))); globalThis.addEventListener('unhandledrejection', (event) => globalThis.__errors.push(String(event.reason))); return true; })()"
+        },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(() => { const all = []; const walk = (root) => { all.push(...root.querySelectorAll('*')); for (const element of root.querySelectorAll('*')) if (element.shadowRoot) walk(element.shadowRoot); }; walk(globalThis.document); const hits = all.filter((element) => element.tagName === 'BUTTON' && /取消|关闭/.test(element.textContent ?? '')); for (const button of hits) button.click(); return hits.length; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const view = globalThis.activeView; const viewportContainer = view.dom?.parentElement?.parentElement; const content = viewportContainer?.parentElement; if (content) for (const child of Array.from(content.children)) { if (child !== viewportContainer) child.style.display = 'none'; } await new Promise((resolve) => setTimeout(resolve, 300)); const data = { entities: [ { id: 1, type: 'line', params: [5, 0, 15, 0] }, { id: 2, type: 'line', params: [15, 0, 15, 10] }, { id: 3, type: 'line', params: [15, 10, 5, 10] }, { id: 4, type: 'line', params: [5, 10, 5, 0] }, { id: 5, type: 'line', params: [15.5, -5, 15.5, 15] } ], constraints: [] }; const transaction = new core.Transaction(document, '旋转轴回归'); transaction.start(); const sketch = core.Serializer.deserializeObject(document, { __cla$$__: 'SketchNode', name: '旋转轴草图', plane: { __cla$$__: 'Plane', origin: { __cla$$__: 'XYZ', x: 0, y: 0, z: 0 }, normal: { __cla$$__: 'XYZ', x: 0, y: 0, z: 1 }, xvec: { __cla$$__: 'XYZ', x: 1, y: 0, z: 0 } }, dataJson: JSON.stringify(data) }); document.modelManager.addNode(sketch); transaction.commit(); globalThis.__sketch = sketch; view.cameraController.lookAt(new core.XYZ(12, 5, 200), new core.XYZ(12, 5, 0), new core.XYZ(0, 1, 0), { duration: 0 }); view.update(); await view.whenReady(); const rect = view.dom.getBoundingClientRect(); const axis = view.worldToScreen(new core.XYZ(15.5, 5, 0)); globalThis.__axisMid = { x: rect.left + axis.x, y: rect.top + axis.y }; const shapeOk = sketch.shape.isOk; const edges = sketch.mesh.edges?.range?.length ?? 0; if (!shapeOk) throw new Error('sketch shape did not build'); if (edges < 5) throw new Error('sketch has only ' + edges + ' edge ranges'); return { shapeOk, edges, axisMid: globalThis.__axisMid }; })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(async () => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const sketch = globalThis.__sketch; document.selection.clearSelection(); document.selection.setSelectedNodes([sketch], false); core.PubSub.default.pub('executeCommand', 'feature.revolve'); let handler = document.visual.eventHandler; const deadline = Date.now() + 5000; while (handler?.constructor?.name !== 'SubshapeSelectionHandler' && Date.now() < deadline) { await new Promise((resolve) => setTimeout(resolve, 50)); handler = document.visual.eventHandler; } if (handler?.constructor?.name !== 'SubshapeSelectionHandler') throw new Error('the axis pick step did not open: ' + handler?.constructor?.name); if (handler.shapeType !== core.ShapeTypes.edge) throw new Error('the axis pick does not ask for edges: ' + handler.shapeType); return { handler: handler.constructor.name, shapeType: handler.shapeType }; })()"
+        },
+        { "kind": "moveEval", "point": "globalThis.__axisMid", "settle": false },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const deadline = Date.now() + 5000; while (Date.now() < deadline) { if ((globalThis.activeDocument.visual.eventHandler?._highlights?.length ?? 0) > 0) return true; await new Promise((resolve) => setTimeout(resolve, 50)); } throw new Error('hover highlight did not appear within timeout'); })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const core = globalThis.Chili3dCore; const document = globalThis.activeDocument; const handler = document.visual.eventHandler; const hits = handler?._highlights ?? []; const failure = { highlights: hits.map((hit) => ({ type: hit.shape.shapeType, indexes: hit.indexes, node: hit.owner?.node?.name })) }; if (hits.length !== 1) throw new Error('hovering the axis line highlighted ' + hits.length + ' shapes: ' + JSON.stringify(failure)); if (hits[0].shape.shapeType !== core.ShapeTypes.edge) throw new Error('hovering the axis line did not highlight an edge: ' + JSON.stringify(failure)); if (hits[0].indexes.length !== 1 || hits[0].indexes[0] !== 4) throw new Error('hovering the axis line highlighted edge range ' + JSON.stringify(hits[0].indexes) + ' instead of the standalone line [4]: ' + JSON.stringify(failure)); return failure; })()"
+        },
+        { "kind": "clickEval", "point": "globalThis.__axisMid", "settle": false },
+        {
+            "kind": "eval",
+            "settle": false,
+            "expression": "(async () => { const document = globalThis.activeDocument; const deadline = Date.now() + 10000; while (Date.now() < deadline) { let found = false; const visit = (node) => { if (node.constructor?.name === 'ParametricBodyNode') found = true; for (let child = node.firstChild; child && !found; child = child.nextSibling) visit(child); }; visit(document.modelManager.rootNode); if (found) return true; await new Promise((resolve) => setTimeout(resolve, 50)); } throw new Error('revolve body did not appear within timeout'); })()"
+        },
+        {
+            "kind": "eval",
+            "log": true,
+            "settle": false,
+            "expression": "(() => { const document = globalThis.activeDocument; const sketch = globalThis.__sketch; const bodies = []; const visit = (node) => { if (node.constructor.name === 'ParametricBodyNode') bodies.push(node); for (let child = node.firstChild; child; child = child.nextSibling) visit(child); }; visit(document.modelManager.rootNode); const failure = { bodies: bodies.length, features: bodies.map((body) => body.features.map((feature) => feature.type)), sketchVisible: sketch.visible, errors: globalThis.__errors.slice(-3) }; if (failure.errors.length > 0) throw new Error('revolve reported errors: ' + JSON.stringify(failure)); if (bodies.length !== 1) throw new Error('clicking the axis did not create the revolve body: ' + JSON.stringify(failure)); if (bodies[0].features.length !== 1 || bodies[0].features[0].type !== 'revolve') throw new Error('the new body is not a revolve: ' + JSON.stringify(failure)); if (sketch.visible !== false) throw new Error('the consumed sketch was not hidden: ' + JSON.stringify(failure)); return failure; })()"
+        }
+    ]
+}

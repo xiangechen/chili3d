@@ -20,10 +20,10 @@ const ROTATE_SPEED_FACTOR = 0.5;
 const PAN_SPEED_FACTOR = 0.002;
 const MIN_CARME_TO_TARGET = 50;
 const MAX_TRANSITION_STEP_MS = 100;
-/// The radius Three frames when there is nothing to fit (its `SHAPE_EMPTY_SIZE`). A sketch's empty
-/// content reaches `fitContent` as a zero-sized box until its visual has been expanded (afterwards
-/// it reports no bounds at all and the fit leaves the camera where it is), and framing that box at
-/// zero would put the eye on the target — a pose the engine refuses.
+/// The radius Three frames when there is nothing to fit (its `SHAPE_EMPTY_SIZE`). An empty target
+/// reaches `fitContent` as a zero-sized box or no bounds at all; framing either at zero would put
+/// the eye on the target — a pose the engine refuses — and Three frames both at the origin with
+/// this radius instead.
 const SHAPE_EMPTY_SIZE = 800;
 
 interface GingerCameraPose {
@@ -144,8 +144,7 @@ export class GingerCameraController extends Observable implements ICameraControl
     }
 
     fitContent(options?: CameraTransitionOptions): void {
-        const bounds = this.fitBounds(options);
-        if (!bounds) return;
+        const bounds = this.fitBounds(options) ?? { center: XYZ.zero, radius: 0 };
         const center = bounds.center;
         const radius = bounds.radius > 0 ? bounds.radius : SHAPE_EMPTY_SIZE;
         let halfFov = this.fovDegrees / 2;

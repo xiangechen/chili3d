@@ -113,6 +113,168 @@ function fixture() {
     };
 }
 
+function meshPickerFixture(shape: MockShape) {
+    const document = new TestDocument();
+    const node = new EditableShapeNode({ document, name: shape.id, shape });
+    const visual = new GingerVisualObject(node, () => {});
+    const visuals = [visual];
+    new SceneAdapter(document, new GingerIdMap()).build(visuals);
+    const picker = new GingerCpuPicker(
+        () => visuals,
+        () => 1,
+        new PickMapper(() => visuals),
+    );
+    const camera = new GingerCameraController(
+        () => {},
+        () => undefined,
+    );
+    camera.lookAt(new XYZ(0, 0, 40), XYZ.zero, new XYZ(0, 1, 0));
+    camera.setAspect(1);
+    camera.setViewportHeight(200);
+    const projection: CpuPickProjection = {
+        project: (point) => camera.worldToScreen(point, 200, 200),
+        depth: (point) => point.sub(camera.cameraPosition).dot(camera.direction()),
+        worldPerPixel: (distance) => (2 * distance * Math.tan(Math.PI / 8)) / 200,
+    };
+    return { visual, picker, camera, projection };
+}
+
+function twoEdgeFixture() {
+    const shape = new MockShape({ id: "two-edges" });
+    const offPointer = Object.assign(new MockShape({ id: "off-pointer", shapeType: ShapeTypes.edge }), {
+        index: 0,
+        parent: shape,
+    }) as unknown as ISubShape;
+    const underPointer = Object.assign(new MockShape({ id: "under-pointer", shapeType: ShapeTypes.edge }), {
+        index: 1,
+        parent: shape,
+    }) as unknown as ISubShape;
+    Object.defineProperty(shape, "mesh", {
+        value: {
+            faces: undefined,
+            edges: {
+                position: new Float32Array([
+                    // Both on z = 10: about 4.3 px off the cursor at (100, 100).
+                    0.4, 0, 10, 0.6, 0, 10,
+                    // Passing exactly through the cursor.
+                    0, 0, 10, 0.2, 0, 10,
+                ]),
+                range: [
+                    { start: 0, count: 2, shape: offPointer },
+                    { start: 2, count: 2, shape: underPointer },
+                ],
+                lineType: "solid",
+            },
+            vertexs: undefined,
+        },
+    });
+    return { offPointer, underPointer, ...meshPickerFixture(shape) };
+}
+
+function depthEdgeFixture() {
+    const shape = new MockShape({ id: "depth-edges" });
+    const near = Object.assign(new MockShape({ id: "near-edge", shapeType: ShapeTypes.edge }), {
+        index: 0,
+        parent: shape,
+    }) as unknown as ISubShape;
+    const behind = Object.assign(new MockShape({ id: "behind-edge", shapeType: ShapeTypes.edge }), {
+        index: 1,
+        parent: shape,
+    }) as unknown as ISubShape;
+    Object.defineProperty(shape, "mesh", {
+        value: {
+            faces: undefined,
+            edges: {
+                position: new Float32Array([
+                    // Nearer the camera (z = 20), about 4.3 px off the cursor.
+                    0.4, 0, 20, 0.6, 0, 20,
+                    // Farther (z = 10), passing exactly through the cursor.
+                    0, 0, 10, 0.2, 0, 10,
+                ]),
+                range: [
+                    { start: 0, count: 2, shape: near },
+                    { start: 2, count: 2, shape: behind },
+                ],
+                lineType: "solid",
+            },
+            vertexs: undefined,
+        },
+    });
+    return { near, behind, ...meshPickerFixture(shape) };
+}
+
+function mixedFaceEdgeFixture() {
+    const shape = new MockShape({ id: "face-and-edges" });
+    const face = Object.assign(new MockShape({ id: "face", shapeType: ShapeTypes.face }), {
+        index: 0,
+        parent: shape,
+    }) as unknown as ISubShape;
+    // Farther than the face, passing exactly through the cursor.
+    const behindEdge = Object.assign(new MockShape({ id: "behind-edge", shapeType: ShapeTypes.edge }), {
+        index: 0,
+        parent: shape,
+    }) as unknown as ISubShape;
+    // On the face's plane, 2 px off the cursor: a face|edge pick must still take this edge.
+    const onFaceEdge = Object.assign(new MockShape({ id: "on-face-edge", shapeType: ShapeTypes.edge }), {
+        index: 1,
+        parent: shape,
+    }) as unknown as ISubShape;
+    Object.defineProperty(shape, "mesh", {
+        value: {
+            faces: {
+                position: new Float32Array([-1, -1, 10, 1, -1, 10, 0, 1, 10]),
+                normal: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+                uv: new Float32Array([0, 0, 1, 0, 0.5, 1]),
+                index: new Uint32Array([0, 1, 2]),
+                range: [{ start: 0, count: 3, shape: face }],
+                groups: [],
+            },
+            edges: {
+                position: new Float32Array([0, 0, 0, 0.2, 0, 0, 0.373, 0, 10, 0.5, 0, 10]),
+                range: [
+                    { start: 0, count: 2, shape: behindEdge },
+                    { start: 2, count: 2, shape: onFaceEdge },
+                ],
+                lineType: "solid",
+            },
+            vertexs: undefined,
+        },
+    });
+    return { face, behindEdge, onFaceEdge, ...meshPickerFixture(shape) };
+}
+
+function faceWithOutsideEdgeFixture() {
+    const shape = new MockShape({ id: "face-and-edge" });
+    const face = Object.assign(new MockShape({ id: "face", shapeType: ShapeTypes.face }), {
+        index: 0,
+        parent: shape,
+    }) as unknown as ISubShape;
+    const edge = Object.assign(new MockShape({ id: "outside-edge", shapeType: ShapeTypes.edge }), {
+        index: 0,
+        parent: shape,
+    }) as unknown as ISubShape;
+    Object.defineProperty(shape, "mesh", {
+        value: {
+            faces: {
+                position: new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]),
+                normal: new Float32Array(12),
+                uv: new Float32Array(8),
+                index: new Uint32Array([0, 1, 2, 0, 2, 3]),
+                range: [{ start: 0, count: 6, shape: face }],
+                groups: [],
+            },
+            edges: {
+                // A sketch's standalone line beside a closed profile: outside the face box.
+                position: new Float32Array([0, 5, 0, 0, 6, 0]),
+                range: [{ start: 0, count: 2, shape: edge }],
+                lineType: "solid",
+            },
+            vertexs: undefined,
+        },
+    });
+    return { edge, ...meshPickerFixture(shape) };
+}
+
 function rectAround(x: number, y: number, radius = 10) {
     return { minX: x - radius, minY: y - radius, maxX: x + radius, maxY: y + radius };
 }
@@ -303,6 +465,50 @@ describe("GingerCpuPicker", () => {
         );
 
         expect(faces.map((hit) => hit.shape)).toEqual([near.face, far.face]);
+    });
+
+    test("covers edges outside the face in the entity box and pick candidates", () => {
+        const { visual, edge, picker, camera, projection } = faceWithOutsideEdgeFixture();
+        const bounds = visual.worldBoundingBox();
+        expect(bounds?.min.y).toBeCloseTo(-1);
+        expect(bounds?.max.y).toBeCloseTo(6);
+
+        const edgePoint = camera.worldToScreen(new XYZ(0, 5.5, 0), 200, 200);
+        const edges = picker.pick(
+            camera.rayAt(edgePoint.x, edgePoint.y, 200, 200),
+            edgePoint.x,
+            edgePoint.y,
+            ShapeTypes.edge,
+            projection,
+        );
+        expect(edges.map((hit) => hit.shape)).toEqual([edge]);
+    });
+
+    test("ranks a coplanar edge under the pointer above one within snap distance", () => {
+        const { offPointer, underPointer, picker, camera, projection } = twoEdgeFixture();
+        const edges = picker.pick(camera.rayAt(100, 100, 200, 200), 100, 100, ShapeTypes.edge, projection);
+
+        expect(edges.map((hit) => hit.shape)).toEqual([underPointer, offPointer]);
+    });
+
+    test("keeps a nearer edge ahead of a farther edge under the pointer", () => {
+        const { near, behind, picker, camera, projection } = depthEdgeFixture();
+        const edges = picker.pick(camera.rayAt(100, 100, 200, 200), 100, 100, ShapeTypes.edge, projection);
+
+        expect(edges.map((hit) => hit.shape)).toEqual([near, behind]);
+    });
+
+    test("does not let a face shadow an edge on the face in a face|edge pick", () => {
+        const { face, behindEdge, onFaceEdge, picker, camera, projection } = mixedFaceEdgeFixture();
+        const hits = picker.pick(
+            camera.rayAt(100, 100, 200, 200),
+            100,
+            100,
+            (ShapeTypes.face | ShapeTypes.edge) as ShapeType,
+            projection,
+        );
+
+        expect(hits.map((hit) => hit.shape)).toEqual([onFaceEdge, face, behindEdge]);
     });
 
     test("picks exact vertex positions and display edge points", () => {
