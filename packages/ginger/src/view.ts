@@ -463,6 +463,10 @@ export class GingerView extends Observable implements IView {
         return this.context.assemblyStats();
     }
 
+    meshStats() {
+        return this.context.meshStats();
+    }
+
     preparePicking(): void {
         this.cpuPicker.prepare();
     }

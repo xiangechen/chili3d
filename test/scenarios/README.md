@@ -1097,6 +1097,57 @@ orbit frames stay finite.
 CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger' node scripts/scenario.mjs ginger-create-many
 ```
 
+## Running `ginger-progressive-mesh-perf` (progressive Worker meshing vs the blocking frame)
+
+Bodies whose display mesh is built in the Worker pool are drawn as each chunk lands
+(`progressiveMesh`, on by default); with the option `false` the first frame waits for the
+whole batch, which is what the renderer did before. The scenario adds 100, 1000, 10000 and
+50000 distinct box bodies to one document and reports, per size, the first-frame time, the
+time until every shape has a mesh (`meshWaitMs`), the total time, and how many coalesced
+patches the progressive path asked for (`redraws`). `flushes` is the per-batch report — the
+shapes each batch covered, whether it was drawn by a patch, by a whole-scene rebuild, or
+deferred to the final frame, and what it cost — with `spentMs` the total cost of the wave's
+drawn frames so far and `waves` the number of Worker waves started.
+Run it twice — without the bootstrap for progressive, and with it for the blocking baseline:
+
+```sh
+CHILI3D_WEBGPU=1 CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger' \
+  node scripts/scenario.mjs ginger-progressive-mesh-perf
+
+CHILI3D_WEBGPU=1 \
+  CHILI3D_INIT_SCRIPT='globalThis.__chiliTestBootstrap={ginger:{progressiveMesh:false}}' \
+  CHILI3D_URL='http://127.0.0.1:8080/?renderer=ginger' \
+  node scripts/scenario.mjs ginger-progressive-mesh-perf
+```
+
+Measured on one machine (Chrome/Metal, 6-worker pool, one run each):
+
+| bodies | first frame (progressive / blocking) | total (progressive / blocking) | drawn frames |
+| ------ | ------------------------------------ | ------------------------------ | ------------ |
+| 100    | 318 / 386 ms                         | 418 / 417 ms                   | 1            |
+| 1,000  | 141 / 487 ms                         | 538 / 507 ms (+31 ms)          | 3            |
+| 10,000 | 464 / 3,234 ms                       | 3,250 / 3,265 ms               | 4            |
+| 50,000 | 1,984 / 14,057 ms                    | 16,041 / 14,096 ms (+1.9 s)    | 7            |
+
+The first frame arrives 3.5× earlier for 1000 bodies and 7× earlier for 10000 and 50000, and
+the picture fills in three to seven times on the way, where the earlier cumulative-budget
+policy drew two; those frames cost the totals the last column's difference — within noise at
+1000 and 10000 bodies, and +1.0–1.9 s at 50000 across runs. A batch is drawn by a patch while
+it is small, and
+by a whole-scene rebuild once it reaches 4096 shapes — a rebuild re-expands and re-uploads the
+scene, measured at ~30 µs per scene shape (0.74 s expand, 0.20 s encode, 0.69 s engine replace
+for 50000 boxes), while a patch costs a fixed ~0.2 s at that scene plus per-mesh insertion (a
+1800-shape patch still cost 0.47 s there). Redraws are paced by the last one's cost (capped at
+2 s) and then gated as a duty cycle: a frame may occupy at most 20 % of the clock since the
+previous drawn one, and a frame estimated under 150 ms is drawn regardless. That bound is a
+share of the _interval_, not of the wave: the scene (and so a redraw's cost) grows linearly
+under an import, and with a cumulative budget one estimate that missed by 3 ms froze every
+later flush — measured on 50000 boxes, the picture went blank after 1.5 s and stayed blank
+until the final frame 11 s later. The duty cycle instead resumes as soon as the clock behind
+the last frame can pay for the next one, which is what draws the later frames. The imported
+batch itself (node insertion for 50000 bodies) is a ~3.6 s task in both modes and is not part
+of this path.
+
 ## Integration acceptance and the Safari probe
 
 The integration-acceptance contract lives in the external Ginger repository; it freezes

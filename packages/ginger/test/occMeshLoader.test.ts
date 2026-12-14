@@ -211,6 +211,8 @@ describe("OccMeshLoader", () => {
         expect(workerMock.meshBatch).not.toHaveBeenCalled();
         // Nothing was adopted here: these shapes are the scene build's to mesh.
         expect(shapes.every((shape) => shape.adoptMesh.mock.calls.length === 0)).toBe(true);
+        // Nor is any of them pending: the progressive build must still mesh them in the same frame.
+        expect(shapes.every((shape) => loader.isPending(shape as unknown as OccShape) === false)).toBe(true);
     });
 
     test("hands a batch one shape past the synchronous limit to the pool", async () => {
@@ -303,6 +305,94 @@ describe("OccMeshLoader", () => {
             .sort((a, b) => a - b);
         expect(sizes).toEqual([8, 32]);
         expect(shapes.filter((shape) => shape.adoptMesh.mock.calls.length === 1)).toHaveLength(40);
+    });
+
+    test("reports each Worker chunk as soon as it lands and stops treating it as pending", async () => {
+        // 40 shapes, two chunks: the first frame may draw the 32 that landed without waiting for the
+        // remaining 8, which is what `prepared` reports chunk by chunk.
+        const shapes = Array.from({ length: 40 }, () => shapeMock([], []));
+        const releases: (() => void)[] = [];
+        const pendingBatch = (parts: { partId: string; revision: number; brep: string }[]) =>
+            new Promise<{ partId: string; payload: AssemblyMeshPayload }[]>((resolve) => {
+                releases.push(() =>
+                    resolve(parts.map((part) => ({ partId: part.partId, payload: payload(0, 0) }))),
+                );
+            });
+        workerMock.meshBatch.mockImplementationOnce(pendingBatch).mockImplementationOnce(pendingBatch);
+        const reported: (readonly OccShape[])[] = [];
+        const settled = rs.fn(() => {});
+        const loader = workerLoader();
+        const prepared = loader.prepare(shapes as unknown as OccShape[], {
+            onReady: (batch) => {
+                reported.push(batch);
+            },
+            onSettled: settled,
+        });
+
+        expect(releases).toHaveLength(2);
+        expect(loader.isPending(shapes[0] as unknown as OccShape)).toBe(true);
+        (releases[0] as () => void)();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(reported.map((batch) => batch.length)).toEqual([32]);
+        expect(loader.isPending(shapes[0] as unknown as OccShape)).toBe(false);
+        expect(loader.isPending(shapes[39] as unknown as OccShape)).toBe(true);
+
+        (releases[1] as () => void)();
+        await prepared;
+        expect(reported.map((batch) => batch.length)).toEqual([32, 8]);
+        expect(shapes.every((shape) => loader.isPending(shape as unknown as OccShape) === false)).toBe(true);
+        expect(settled).toHaveBeenCalledOnce();
+    });
+
+    test("starts a wave only for a call that queues it", async () => {
+        const started = rs.fn(() => {});
+        const shapes = Array.from({ length: 40 }, () => shapeMock([], []));
+        const loader = workerLoader();
+        await loader.prepare(shapes as unknown as OccShape[], { onStart: started });
+
+        expect(started).toHaveBeenCalledOnce();
+
+        // The pool adopted every mesh; a later frame queues nothing, so it starts no wave.
+        for (const shape of shapes) (shape as unknown as { hasMesh: boolean }).hasMesh = true;
+        const again = rs.fn(() => {});
+        await loader.prepare(shapes as unknown as OccShape[], { onStart: again });
+        expect(again).not.toHaveBeenCalled();
+    });
+
+    test("does not report a wave end for a call that queues nothing", async () => {
+        const settled = rs.fn(() => {});
+        // A batch within the synchronous limit never starts a wave.
+        const small = new OccMeshLoader(documentMock());
+        await small.prepare([shapeMock([], []) as unknown as OccShape], { onSettled: settled });
+        expect(settled).not.toHaveBeenCalled();
+
+        // A second call while the wave is in flight finds everything queued and queues nothing; the
+        // wave-end notice belongs to the call that started it alone.
+        const shape = shapeMock([], []);
+        workerMock.meshBatch.mockImplementationOnce(() => new Promise(() => {}));
+        const loader = workerLoader();
+        const wave = loader.prepare([shape as unknown as OccShape], { onSettled: settled });
+        await loader.prepare([shape as unknown as OccShape], { onSettled: settled });
+        expect(settled).not.toHaveBeenCalled();
+        loader.dispose();
+        void wave;
+    });
+
+    test("does not queue a shape twice while its request is in flight", async () => {
+        const shape = shapeMock([], []);
+        workerMock.meshBatch.mockImplementationOnce(() => new Promise(() => {}));
+        const loader = workerLoader();
+
+        const wave = loader.prepare([shape as unknown as OccShape]);
+        expect(loader.isPending(shape as unknown as OccShape)).toBe(true);
+
+        // A second frame while the Worker is still meshing must not post the same shape again.
+        await loader.prepare([shape as unknown as OccShape]);
+        expect(workerMock.meshBatch).toHaveBeenCalledOnce();
+
+        loader.dispose();
+        void wave;
     });
 
     test("disposes the worker pool", () => {

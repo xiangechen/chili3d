@@ -146,7 +146,7 @@ export class WebModel {
      */
     annotationStats(): Promise<string>;
     annotationSummary(): string;
-    applyCadPatch(json: string, redraw?: boolean | null, line_segments?: Float32Array | null): string;
+    applyCadPatch(json: string, redraw?: boolean | null, line_segments?: Float32Array | null, mesh_vertices?: Float32Array | null): string;
     /**
      * 每个稳定实体实际占用的渲染槽位，面/线分角色返回；切分 mesh 会产生多个槽位。
      *
@@ -449,7 +449,7 @@ export interface InitOutput {
     readonly webmodel_addView: (a: number, b: any) => [number, number, number];
     readonly webmodel_annotationStats: (a: number) => any;
     readonly webmodel_annotationSummary: (a: number) => [number, number, number, number];
-    readonly webmodel_applyCadPatch: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly webmodel_applyCadPatch: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly webmodel_cadEntityInstances: (a: number) => [number, number, number, number];
     readonly webmodel_cadSelectionStats: (a: number) => [number, number];
     readonly webmodel_cadSelections: (a: number) => [number, number];

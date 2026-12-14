@@ -1266,6 +1266,129 @@ describe("GingerVisualContext incremental directory snapshot", () => {
     });
 });
 
+describe("GingerVisualContext progressive mesh redraws", () => {
+    /// The scheduler's state, driven directly: the Worker pool marks its arrivals through
+    /// `scheduleMeshRedraw`, and what the duty cycle decides is what the flush does with them.
+    interface Scheduler {
+        meshNotifyOwners: Set<EditableShapeNode>;
+        meshNotifyShapes: number;
+        meshLastFlushAt: number;
+        lastFlushByKind: Partial<Record<"patch" | "rebuild", { shapes: number; scene: number; ms: number }>>;
+        flushMeshRedraw(force?: boolean): void;
+    }
+
+    function schedulerOf(context: GingerVisualContext): Scheduler {
+        return context as unknown as Scheduler;
+    }
+
+    function lastFlush(context: GingerVisualContext) {
+        const flushes = context.meshStats().flushes;
+        return flushes[flushes.length - 1];
+    }
+
+    function markArrival(scheduler: Scheduler, node: EditableShapeNode, shapes = 1) {
+        scheduler.meshNotifyOwners.add(node);
+        scheduler.meshNotifyShapes = shapes;
+    }
+
+    test("keeps the patch path off after a bulk flush until a scene build runs", () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        try {
+            const node = addSolid(context, document);
+            const scheduler = schedulerOf(context);
+            const internals = context as unknown as { structuralChanges: Set<unknown> };
+            markArrival(scheduler, node, 10_000);
+            scheduler.flushMeshRedraw();
+
+            expect(lastFlush(context).kind).toBe("rebuild");
+            const visual = context.getVisual(node);
+            expect(visual).toBeDefined();
+            internals.structuralChanges.add(visual);
+
+            // A structural change queued before the rebuild frame runs must not be patched alone:
+            // that frame would draw it and leave the 10,000-shape batch out.
+            expect(context.buildPatch()).toBeUndefined();
+
+            context.buildScene();
+            internals.structuralChanges.add(context.getVisual(node));
+            expect(context.buildPatch()).toBeDefined();
+        } finally {
+            context.dispose();
+        }
+    });
+
+    test("draws the first batch of a wave although no frame cost is known yet", () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        try {
+            const node = addSolid(context, document);
+            const scheduler = schedulerOf(context);
+            markArrival(scheduler, node);
+
+            scheduler.flushMeshRedraw();
+
+            expect(context.meshStats().redraws).toBe(1);
+            expect(lastFlush(context).kind).toBe("patch");
+            expect(scheduler.meshNotifyOwners.size).toBe(0);
+        } finally {
+            context.dispose();
+        }
+    });
+
+    test("defers a batch the time since the last redraw cannot pay for, and draws it when told to", () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        try {
+            const node = addSolid(context, document);
+            const scheduler = schedulerOf(context);
+            scheduler.meshLastFlushAt = performance.now();
+            scheduler.lastFlushByKind.patch = { shapes: 1, scene: 1, ms: 5_000 };
+            markArrival(scheduler, node);
+
+            scheduler.flushMeshRedraw();
+
+            // Nothing was drawn, and the batch is kept: the final frame has to draw it anyway, so
+            // spending the clock on a frame that is seen for a fraction of it buys nothing.
+            expect(context.meshStats().redraws).toBe(0);
+            expect(lastFlush(context).kind).toBe("deferred");
+            expect(scheduler.meshNotifyOwners.size).toBe(1);
+
+            // The wave's last flush is not subject to the budget.
+            scheduler.flushMeshRedraw(true);
+            expect(context.meshStats().redraws).toBe(1);
+            expect(lastFlush(context).kind).toBe("patch");
+            expect(scheduler.meshNotifyOwners.size).toBe(0);
+        } finally {
+            context.dispose();
+        }
+    });
+
+    test("draws a deferred batch once enough clock has passed since the last redraw", () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        try {
+            const node = addSolid(context, document);
+            const scheduler = schedulerOf(context);
+            scheduler.meshLastFlushAt = performance.now();
+            scheduler.lastFlushByKind.patch = { shapes: 1, scene: 1, ms: 5_000 };
+            markArrival(scheduler, node);
+            scheduler.flushMeshRedraw();
+            expect(lastFlush(context).kind).toBe("deferred");
+
+            // The same batch, after a lull long enough to pay for it.
+            scheduler.meshLastFlushAt = performance.now() - 1_000_000;
+            scheduler.flushMeshRedraw();
+
+            expect(context.meshStats().redraws).toBe(1);
+            expect(lastFlush(context).kind).toBe("patch");
+            expect(lastFlush(context).shapes).toBe(1);
+        } finally {
+            context.dispose();
+        }
+    });
+});
+
 describe("GingerVisualContext isolation", () => {
     test("hides other visuals but keeps them pickable, and restores on unisolate", () => {
         const document = new TestDocument();

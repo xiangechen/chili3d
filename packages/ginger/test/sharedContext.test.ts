@@ -17,6 +17,12 @@ rs.mock("../lib/ginger_web", () => ({
     createStreamingModelRenderer: async () => undefined,
 }));
 
+// What `GingerVisualContext.prepareMeshes` hands back: a mock returning a bare promise let the frame
+// wait on `undefined` and would have hidden a change to that contract.
+function preparation() {
+    return { first: Promise.resolve(), done: Promise.resolve() };
+}
+
 function modelMock() {
     let nextId = 1;
     const model = {
@@ -122,7 +128,7 @@ describe("GingerSharedContext", () => {
             const { model, calls } = modelMock();
             const context = {
                 sceneRevision: 1,
-                prepareMeshes: rs.fn(async () => {}),
+                prepareMeshes: rs.fn(preparation),
                 updateAssembly: rs.fn(async () => {}),
                 flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
                 usesNativeAssemblyStreaming: rs.fn(() => false),
@@ -170,7 +176,7 @@ describe("GingerSharedContext", () => {
             const { model, calls } = modelMock();
             const context = {
                 sceneRevision: 1,
-                prepareMeshes: rs.fn(async () => {}),
+                prepareMeshes: rs.fn(preparation),
                 updateAssembly: rs.fn(async () => {}),
                 flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
                 usesNativeAssemblyStreaming: rs.fn(() => false),
@@ -210,7 +216,7 @@ describe("GingerSharedContext", () => {
         const { model, calls } = modelMock();
         const context = {
             sceneRevision: 1,
-            prepareMeshes: rs.fn(async () => {}),
+            prepareMeshes: rs.fn(preparation),
             updateAssembly: rs.fn(async () => {}),
             flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
             usesNativeAssemblyStreaming: rs.fn(() => false),
@@ -239,7 +245,7 @@ describe("GingerSharedContext", () => {
         const { model, calls } = modelMock();
         const context = {
             sceneRevision: 1,
-            prepareMeshes: rs.fn(async () => {}),
+            prepareMeshes: rs.fn(preparation),
             updateAssembly: rs.fn(async () => {}),
             flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
             usesNativeAssemblyStreaming: rs.fn(() => false),
@@ -405,14 +411,14 @@ describe("GingerSharedContext", () => {
             buildScene: rs.fn(() => {
                 throw new Error("An incremental patch must not rebuild the whole document");
             }),
-            prepareMeshes: rs.fn(
-                () =>
-                    new Promise<void>((resolve) => {
-                        order.push("prepare");
-                        prepareStarted();
-                        releasePrepare = resolve;
-                    }),
-            ),
+            prepareMeshes: rs.fn(() => {
+                const prepared = new Promise<void>((resolve) => {
+                    order.push("prepare");
+                    prepareStarted();
+                    releasePrepare = resolve;
+                });
+                return { first: prepared, done: prepared };
+            }),
             updateAssembly: rs.fn(async () => {}),
             flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
             usesNativeAssemblyStreaming: rs.fn(() => false),
@@ -446,6 +452,57 @@ describe("GingerSharedContext", () => {
         expect(calls.redrawView).toHaveBeenCalledWith(0);
     });
 
+    test("draws a progressive frame on the first Worker results instead of the whole wave", async () => {
+        const { model, calls } = modelMock();
+        const patch = {
+            meshes: [],
+            lineMeshes: [{ key: "3", segments: [], lineWidth: 2 }],
+            operations: [],
+        };
+        const candidate = { patch, entities: new Map() };
+        let releaseFirst!: () => void;
+        const first = new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+        });
+        // The wave never ends in this test: a frame that waited for it would hang.
+        const done = new Promise<void>(() => {});
+        const context = {
+            sceneRevision: 2,
+            progressiveMesh: true,
+            buildTransientPatch: rs.fn(() => undefined),
+            buildPatch: rs.fn(() => ({ candidate, changed: [] })),
+            commitPatch: rs.fn(() => {}),
+            buildScene: rs.fn(() => {
+                throw new Error("An incremental patch must not rebuild the whole document");
+            }),
+            prepareMeshes: rs.fn(() => ({ first, done })),
+            updateAssembly: rs.fn(async () => {}),
+            flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
+            usesNativeAssemblyStreaming: rs.fn(() => false),
+            deactivateAssemblyStream: rs.fn(() => {}),
+            syncIncremental: rs.fn(async (_renderer: WebModel) => {}),
+        } as unknown as GingerVisualContext;
+        const highlighter = {
+            apply: rs.fn((_renderer: WebModel) => {}),
+            invalidateApplied: rs.fn(() => {}),
+        } as unknown as GingerHighlighter;
+        const shared = new GingerSharedContext(context, highlighter);
+        const primary = viewMock(100);
+        Object.assign(shared as unknown as object, { renderer: model, primary, renderedRevision: 1 });
+        shared.register(primary);
+
+        const pendingRender = shared.enqueue(primary);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(calls.applyCadPatch).not.toHaveBeenCalled();
+
+        releaseFirst();
+        await pendingRender;
+
+        expect(calls.applyCadPatch).toHaveBeenCalledOnce();
+        expect(context.buildScene).not.toHaveBeenCalled();
+        expect(calls.redrawView).toHaveBeenCalledWith(0);
+    });
+
     test("flushes temporary visuals through the engine transient layer", async () => {
         const { model, calls } = modelMock();
         const context = {
@@ -456,7 +513,7 @@ describe("GingerSharedContext", () => {
             buildScene: rs.fn(() => {
                 throw new Error("Transient visuals must not rebuild the whole group");
             }),
-            prepareMeshes: rs.fn(async () => {}),
+            prepareMeshes: rs.fn(preparation),
             updateAssembly: rs.fn(async () => {}),
             flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
             usesNativeAssemblyStreaming: rs.fn(() => false),
@@ -529,7 +586,7 @@ describe("GingerSharedContext", () => {
             commitPatch: rs.fn(() => {}),
             buildScene: rs.fn(() => sceneMock()),
             applyInstanceMapping: rs.fn(() => {}),
-            prepareMeshes: rs.fn(async () => {}),
+            prepareMeshes: rs.fn(preparation),
             updateAssembly: rs.fn(async () => {}),
             flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
             usesNativeAssemblyStreaming: rs.fn(() => false),
@@ -581,7 +638,7 @@ describe("GingerSharedContext", () => {
                 ],
             })),
             applyInstanceMapping: rs.fn(() => {}),
-            prepareMeshes: rs.fn(async () => {}),
+            prepareMeshes: rs.fn(preparation),
             updateAssembly: rs.fn(async () => {}),
             flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
             usesNativeAssemblyStreaming: rs.fn(() => false),
@@ -624,7 +681,7 @@ describe("GingerSharedContext", () => {
             buildScene: rs.fn(() => {
                 throw new Error("An unchanged quantized ratio must not rebuild the scene");
             }),
-            prepareMeshes: rs.fn(async () => {}),
+            prepareMeshes: rs.fn(preparation),
             updateAssembly: rs.fn(async () => {}),
             flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
             usesNativeAssemblyStreaming: rs.fn(() => false),
@@ -667,7 +724,7 @@ describe("GingerSharedContext", () => {
             commitPatch: rs.fn(() => {}),
             buildScene: rs.fn(() => sceneMock()),
             applyInstanceMapping: rs.fn(() => {}),
-            prepareMeshes: rs.fn(async () => {}),
+            prepareMeshes: rs.fn(preparation),
             updateAssembly: rs.fn(async () => {}),
             flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
             usesNativeAssemblyStreaming: rs.fn(() => false),
@@ -701,7 +758,7 @@ describe("GingerSharedContext", () => {
         const { model, calls } = modelMock();
         const context = {
             sceneRevision: 1,
-            prepareMeshes: rs.fn(async () => {}),
+            prepareMeshes: rs.fn(preparation),
             updateAssembly: rs.fn(async () => {}),
             flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
             touchTransient: rs.fn(() => {}),
@@ -743,7 +800,7 @@ describe("GingerSharedContext", () => {
         const { model } = modelMock();
         const context = {
             sceneRevision: 1,
-            prepareMeshes: rs.fn(async () => {}),
+            prepareMeshes: rs.fn(preparation),
             updateAssembly: rs.fn(async () => {}),
             flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
             touchTransient: rs.fn(() => {}),
@@ -779,7 +836,7 @@ describe("GingerSharedContext", () => {
         );
         const context = {
             sceneRevision: 1,
-            prepareMeshes: rs.fn(async () => {}),
+            prepareMeshes: rs.fn(preparation),
             updateAssembly: rs.fn(async () => {}),
             flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
             touchTransient: rs.fn(() => {}),
@@ -815,7 +872,7 @@ describe("GingerSharedContext", () => {
         const { model, calls } = modelMock();
         const context = {
             sceneRevision: 1,
-            prepareMeshes: rs.fn(async () => {}),
+            prepareMeshes: rs.fn(preparation),
             updateAssembly: rs.fn(async () => {}),
             flushTransient: rs.fn((_renderer: WebModel, _camera?: unknown) => {}),
             usesNativeAssemblyStreaming: rs.fn(() => false),

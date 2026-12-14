@@ -22,7 +22,7 @@ import {
 } from "@chili3d/core";
 import { MockShape, TestDocument } from "@chili3d/core/test-utils";
 import type { WebModel } from "../lib/ginger_web";
-import { cadPatchJson, encodeCadBinary } from "../src/gcad";
+import { cadPatchBinary, encodeCadBinary } from "../src/gcad";
 import { GingerHighlighter } from "../src/highlighter";
 import { GingerIdMap } from "../src/idMap";
 import { PickMapper } from "../src/pickMapper";
@@ -186,8 +186,8 @@ describe("GCAD packed vertices", () => {
         expect(encodeCadBinary(packed)).toEqual(encodeCadBinary(legacy));
     });
 
-    test("expands packed vertices for the JSON patch schema", () => {
-        const mesh = {
+    test("encodes packed vertices into the binary patch buffer", () => {
+        const packed = {
             key: "1",
             vertices: [],
             positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
@@ -196,22 +196,53 @@ describe("GCAD packed vertices", () => {
             indices: [0, 1, 2],
             faceOfTriangle: ["2"],
         };
-        const encoded = JSON.parse(cadPatchJson({ meshes: [mesh], lineMeshes: [], operations: [] })) as {
-            meshes: object[];
+        const legacy = {
+            ...packed,
+            positions: undefined,
+            normals: undefined,
+            uvs: undefined,
+            vertices: [
+                { position: [0, 0, 0], normal: [0, 0, 1], uv: [0, 0] },
+                { position: [1, 0, 0], normal: [0, 0, 1], uv: [1, 0] },
+                { position: [0, 1, 0], normal: [0, 0, 1], uv: [0, 1] },
+            ],
+        } as never;
+        const encoded = cadPatchBinary({ meshes: [packed, legacy], lineMeshes: [], operations: [] });
+        const json = JSON.parse(encoded.json) as {
+            meshes: { vertices: unknown[]; vertexOffset?: number; vertexCount?: number }[];
         };
 
-        expect(encoded.meshes).toEqual([
-            {
-                key: "1",
-                vertices: [
-                    { position: [0, 0, 0], normal: [0, 0, 1], uv: [0, 0] },
-                    { position: [1, 0, 0], normal: [0, 0, 1], uv: [1, 0] },
-                    { position: [0, 1, 0], normal: [0, 0, 1], uv: [0, 1] },
-                ],
-                indices: [0, 1, 2],
-                faceOfTriangle: ["2"],
-            },
+        // A packed mesh points at its vertices in the buffer; the unpacked one keeps JSON vertices.
+        expect(json.meshes[0].vertices).toEqual([]);
+        expect(json.meshes[0].vertexOffset).toBe(0);
+        expect(json.meshes[0].vertexCount).toBe(3);
+        expect(json.meshes[1].vertexOffset).toBeUndefined();
+        expect(json.meshes[1].vertices).toHaveLength(3);
+        // Position, normal and uv interleave per vertex, in the GCAD layout.
+        expect(Array.from(encoded.vertices)).toEqual([
+            0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 0, 1,
         ]);
+    });
+
+    test("offsets a later binary patch mesh past the earlier one", () => {
+        const mesh = (key: string) => ({
+            key,
+            vertices: [],
+            positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+            normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+            uvs: new Float32Array([0, 0, 1, 0, 0, 1]),
+            indices: [0, 1, 2],
+            faceOfTriangle: ["2"],
+        });
+        const encoded = cadPatchBinary({
+            meshes: [mesh("1"), mesh("2")],
+            lineMeshes: [],
+            operations: [],
+        });
+        const json = JSON.parse(encoded.json) as { meshes: { vertexOffset: number }[] };
+
+        expect(json.meshes.map((mesh) => mesh.vertexOffset)).toEqual([0, 3]);
+        expect(encoded.vertices).toHaveLength(6 * 8);
     });
 });
 
@@ -240,6 +271,86 @@ describe("SceneAdapter and PickMapper", () => {
         expect(view.getUint32(20, true)).toBe(1);
         expect(view.getUint32(24, true)).toBe(1);
         expect(bytes.length).toBe(32 + 44 + (24 + 96 + 12 + 8) + (24 + 24 + 8) + 176);
+    });
+
+    test("leaves a shape the Worker pool is meshing out until its mesh lands", () => {
+        const { solid, visual, adapter } = scene();
+        adapter.pendingMesh = (shape) => shape === solid;
+
+        // No entity, no geometry: the build must not read `node.mesh` and start the synchronous
+        // mesher for a shape the Worker is about to answer.
+        const pending = adapter.build([visual]);
+        expect(pending.instances).toHaveLength(0);
+        expect(pending.meshes).toHaveLength(0);
+        expect(visual.entities).toHaveLength(0);
+
+        adapter.pendingMesh = undefined;
+        visual.shapeDirty = true;
+        const arrived = adapter.build([visual]);
+        expect(arrived.instances).toHaveLength(1);
+        expect(arrived.meshes).toHaveLength(1);
+    });
+
+    test("leaves a pending Component member out and recomputes the range offsets", () => {
+        const { document, solid, node, adapter } = scene();
+        // A second member with its own sub-shape: the adapter names geometry by it, so a bare
+        // `MockShape` (whose default mesh carries no sub-shape id) would not encode.
+        const secondShape = new MockShape({ id: "solid-2" });
+        const secondFace = Object.assign(new MockShape({ id: "face-2", shapeType: ShapeTypes.face }), {
+            index: 0,
+            parent: secondShape,
+        }) as unknown as ISubShape;
+        Object.defineProperty(secondShape, "mesh", {
+            value: {
+                faces: {
+                    position: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+                    normal: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+                    uv: new Float32Array([0, 0, 1, 0, 0, 1]),
+                    index: new Uint32Array([0, 1, 2]),
+                    range: [{ start: 0, count: 3, shape: secondFace }],
+                    groups: [],
+                },
+                edges: undefined,
+                vertexs: undefined,
+            },
+        });
+        const second = new EditableShapeNode({ document, name: "solid 2", shape: secondShape });
+        const component = new Component({ name: "pair", nodes: [node, second] });
+        document.modelManager.components.push(component);
+        const owner = new ComponentNode({
+            document,
+            name: "pair instance",
+            componentId: component.id,
+            insert: XYZ.zero,
+        });
+        const visual = new GingerVisualObject(owner, () => {});
+
+        adapter.pendingMesh = (shape) => shape === solid;
+        const partial = adapter.build([visual]);
+        expect(partial.instances).toHaveLength(1);
+        expect(visual.entities).toHaveLength(1);
+
+        adapter.pendingMesh = undefined;
+        visual.shapeDirty = true;
+        const full = adapter.build([visual]);
+        expect(full.instances).toHaveLength(2);
+        expect(visual.entities).toHaveLength(2);
+    });
+
+    test("reserves a pending shape's material so its arrival is still a patch", () => {
+        const { document, solid, node, visual, adapter } = scene();
+        const paint = new Material({ document, name: "paint", color: 0x112233 });
+        document.modelManager.materials.push(paint);
+        node.materialId = paint.id;
+        adapter.pendingMesh = (shape) => shape === solid;
+
+        adapter.build([visual]);
+
+        adapter.pendingMesh = undefined;
+        visual.shapeDirty = true;
+        // The palette must already hold the paint: the patch channel carries geometry only, so a
+        // material first seen on a late arrival would refuse the patch and rebuild the scene.
+        expect(adapter.buildPatch([visual], [], true)).toBeDefined();
     });
 
     test("encodes the default CSS-pixel line width at the view's pixel ratio", () => {
@@ -311,7 +422,7 @@ describe("SceneAdapter and PickMapper", () => {
         visual.shapeDirty = true;
         const candidate = adapter.buildPatch([visual], [], true);
         if (!candidate) throw new Error("Expected a structural patch");
-        const encoded = JSON.parse(cadPatchJson(candidate.patch, 2)) as {
+        const encoded = JSON.parse(cadPatchBinary(candidate.patch, 2).json) as {
             lineMeshes: { lineWidth: number }[];
         };
         // The JSON patch carries physical pixels directly; it is clamped the same way as the binary.
@@ -333,7 +444,7 @@ describe("SceneAdapter and PickMapper", () => {
             visual.shapeDirty = true;
             const candidate = adapter.buildPatch([visual], [], true);
             if (!candidate) throw new Error("Expected a structural patch");
-            const encoded = JSON.parse(cadPatchJson(candidate.patch, 2)) as {
+            const encoded = JSON.parse(cadPatchBinary(candidate.patch, 2).json) as {
                 lineMeshes: { lineWidth: number }[];
             };
             expect(encoded.lineMeshes[0].lineWidth).toBe(0);

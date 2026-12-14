@@ -199,8 +199,27 @@ function polylineLength(position: Float32Array, range: AssemblyRangeData): numbe
     return length;
 }
 
+/// Called as each Worker chunk settles, with the shapes it contained — adopted, or left to the
+/// synchronous mesher because the pool refused or failed them. A progressive frame draws these
+/// while the remaining chunks are still meshing.
+export type OccMeshReadyCallback = (shapes: readonly OccShape[]) => void;
+
+export interface OccMeshPrepareOptions {
+    readonly onReady?: OccMeshReadyCallback;
+    /// Called once, right before the wave this call queues starts. A call that queues nothing does
+    /// not call it: its shapes belong to an earlier wave.
+    readonly onStart?: () => void;
+    /// Called once the wave this call queued is over. A call that queues nothing (everything already
+    /// meshed or in flight) does not call it, so a caller cannot mistake a no-op frame for a wave end.
+    readonly onSettled?: () => void;
+}
+
 export class OccMeshLoader {
     private readonly worker: AssemblyWorkerClient;
+    /// Shapes this loader has queued to the Worker pool and not yet settled. The progressive scene
+    /// build asks before reading a shape's mesh: reading it would run the synchronous mesher on the
+    /// main thread, and its `adoptMesh` would then refuse the Worker's answer.
+    private readonly queued = new WeakSet<OccShape>();
     /// Shapes whose mesh cannot be mapped back to their sub-shapes (a deterministic refusal). They keep
     /// the synchronous mesher; remembering them stops every later rebuild from queueing a doomed request.
     private readonly refused = new WeakSet<OccShape>();
@@ -223,8 +242,16 @@ export class OccMeshLoader {
         });
     }
 
-    async prepare(shapes: Iterable<OccShape>): Promise<void> {
-        const pending = [...shapes].filter((shape) => !shape.hasMesh && !this.refused.has(shape));
+    /// Whether the Worker pool is meshing this shape right now. A scene build that would otherwise
+    /// read `shape.mesh` (and with it run the synchronous mesher) must skip a pending shape instead.
+    isPending(shape: OccShape): boolean {
+        return this.queued.has(shape);
+    }
+
+    async prepare(shapes: Iterable<OccShape>, options: OccMeshPrepareOptions = {}): Promise<void> {
+        const pending = [...shapes].filter(
+            (shape) => !shape.hasMesh && !this.refused.has(shape) && !this.queued.has(shape),
+        );
         if (pending.length === 0) return;
         // A batch this small reaches a single Worker: the pool has nothing to run beside it, and
         // `prepareMeshes` is awaited before the scene build, so the round trip would only lengthen the
@@ -234,6 +261,8 @@ export class OccMeshLoader {
         const total = pending.length;
         const report = total >= PROGRESS_MIN_SHAPES;
         if (report) this.reportProgress(0, total, true);
+        options.onStart?.();
+        for (const shape of pending) this.queued.add(shape);
         // One outstanding request per Worker: the slot timeout starts at `postMessage`, so queueing a
         // second request behind a slow batch would time out work that never ran and reject that batch
         // (plus everything else queued on the slot) on the next timeout. Each request carries a batch,
@@ -241,16 +270,34 @@ export class OccMeshLoader {
         const size = this.worker.size;
         const concurrency = Number.isFinite(size) ? Math.max(1, size) : 1;
         const round = concurrency * MESH_BATCH_SIZE;
-        for (let start = 0; start < total; start += round) {
-            const end = Math.min(start + round, total);
-            const chunks: OccShape[][] = [];
-            for (let chunkStart = start; chunkStart < end; chunkStart += MESH_BATCH_SIZE) {
-                chunks.push(pending.slice(chunkStart, Math.min(chunkStart + MESH_BATCH_SIZE, end)));
+        try {
+            for (let start = 0; start < total; start += round) {
+                const end = Math.min(start + round, total);
+                const chunks: OccShape[][] = [];
+                for (let chunkStart = start; chunkStart < end; chunkStart += MESH_BATCH_SIZE) {
+                    chunks.push(pending.slice(chunkStart, Math.min(chunkStart + MESH_BATCH_SIZE, end)));
+                }
+                // A chunk reports as soon as its own Worker answers, not when the whole round is
+                // over: the progressive frame draws it while the rest of the round is still meshing.
+                await Promise.all(
+                    chunks.map((chunk) =>
+                        this.prepareChunk(chunk).finally(() => {
+                            for (const shape of chunk) this.queued.delete(shape);
+                            options.onReady?.(chunk);
+                        }),
+                    ),
+                );
+                // Counted whether or not the Worker succeeded: a shape it refused is done waiting for,
+                // and the scene build meshes it synchronously before the frame lands.
+                if (report) this.reportProgress(end, total, false);
             }
-            await Promise.all(chunks.map((chunk) => this.prepareChunk(chunk)));
-            // Counted whether or not the Worker succeeded: a shape it refused is done waiting for,
-            // and the scene build meshes it synchronously before the frame lands.
-            if (report) this.reportProgress(end, total, false);
+        } finally {
+            // A round that aborts (an `onReady` throw) skips the rounds after it; every shape is
+            // still released, or those shapes would look pending forever and stay out of the scene.
+            for (const shape of pending) this.queued.delete(shape);
+            // Only a call that queued work owns a wave: a frame finding everything in flight must not
+            // be mistaken for the end of the wave and flush a patch on every frame.
+            options.onSettled?.();
         }
         // The last reading may have been throttled away, and a bar left standing would describe work
         // that is over.

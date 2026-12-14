@@ -146,6 +146,7 @@ export function encodeCadBinary(document: GingerDocument, pixelRatio = 1): Uint8
     return bytes;
 }
 
+/// The JSON fallback for a mesh whose vertices are per-vertex objects rather than packed arrays.
 function patchMeshJson(mesh: GingerMesh): object {
     const { positions, normals, uvs, ...json } = mesh;
     if (!positions) return json;
@@ -161,13 +162,73 @@ function patchMeshJson(mesh: GingerMesh): object {
     return { ...json, vertices };
 }
 
-export function cadPatchJson(patch: GingerPatch, pixelRatio = 1): string {
-    return JSON.stringify({
-        ...patch,
-        meshes: patch.meshes.map(patchMeshJson),
-        lineMeshes: patch.lineMeshes.map((mesh) => ({
-            ...mesh,
-            lineWidth: lineWidthPx(mesh.lineWidth ?? 1, pixelRatio),
-        })),
+/// A patch encoded for the engine's binary vertex buffer: the JSON carries keys, indices and face
+/// ids, while the vertices of every mesh that holds packed arrays go into `vertices` back to back
+/// (position, normal, uv per vertex — the GCAD layout the engine already reads). Sending vertices
+/// as JSON costs an object and three arrays per vertex, measured at about an order of magnitude
+/// more per shape than the whole-scene binary build; for a batch that is not worth a rebuild, this
+/// is what keeps the patch incremental.
+export interface GingerPatchBinary {
+    json: string;
+    vertices: Float32Array;
+}
+
+const PATCH_VERTEX_FLOATS = 8;
+
+export function cadPatchBinary(patch: GingerPatch, pixelRatio = 1): GingerPatchBinary {
+    const interleaved: Float32Array[] = [];
+    let offset = 0;
+    const meshes = patch.meshes.map((mesh) => {
+        const packed = packedPatchMesh(mesh, offset);
+        if (packed === undefined) return patchMeshJson(mesh);
+        interleaved.push(packed.vertices);
+        offset += packed.count;
+        return packed.json;
     });
+    const vertices = new Float32Array(offset * PATCH_VERTEX_FLOATS);
+    let at = 0;
+    for (const buffer of interleaved) {
+        vertices.set(buffer, at);
+        at += buffer.length;
+    }
+    return {
+        json: JSON.stringify({
+            ...patch,
+            meshes,
+            lineMeshes: patch.lineMeshes.map((mesh) => ({
+                ...mesh,
+                lineWidth: lineWidthPx(mesh.lineWidth ?? 1, pixelRatio),
+            })),
+        }),
+        vertices,
+    };
+}
+
+/// Interleaves a packed mesh's vertices and returns the JSON entry that points at them, or
+/// `undefined` when the mesh carries per-vertex objects and has to travel as JSON.
+function packedPatchMesh(
+    mesh: GingerMesh,
+    offset: number,
+): { json: object; vertices: Float32Array; count: number } | undefined {
+    const { positions, normals, uvs, ...json } = mesh;
+    if (!positions) return undefined;
+    const count = vertexCount(mesh);
+    if (!normals || !uvs || normals.length !== count * 3 || uvs.length !== count * 2) {
+        throw new Error("Packed vertex attribute lengths do not match");
+    }
+    const vertices = new Float32Array(count * PATCH_VERTEX_FLOATS);
+    for (let index = 0; index < count; index++) {
+        const to = index * PATCH_VERTEX_FLOATS;
+        for (let axis = 0; axis < 3; axis++) {
+            vertices[to + axis] = positions[index * 3 + axis];
+            vertices[to + 3 + axis] = normals[index * 3 + axis];
+        }
+        vertices[to + 6] = uvs[index * 2];
+        vertices[to + 7] = uvs[index * 2 + 1];
+    }
+    return {
+        json: { ...json, vertices: [], vertexOffset: offset, vertexCount: count },
+        vertices,
+        count,
+    };
 }

@@ -9,7 +9,7 @@ import init, {
 } from "../lib/ginger_web";
 import type { AnnotationCamera } from "./annotations";
 import type { AssemblyStreamDirectory, AssemblyStreamStatus } from "./assemblyStreaming";
-import { cadPatchJson, encodeCadBinary, renderPixelRatio } from "./gcad";
+import { cadPatchBinary, encodeCadBinary, renderPixelRatio } from "./gcad";
 import type { GingerHighlighter } from "./highlighter";
 import type { GingerDocument, GingerInstance } from "./types";
 import type { GingerView } from "./view";
@@ -410,17 +410,24 @@ export class GingerSharedContext {
         this.context.deactivateAssemblyStream();
         // Patch expansion also reads each node's display mesh. Prepare all new OCC shapes together
         // before choosing the patch path, otherwise each copied node falls back to a synchronous mesh.
-        await this.context.prepareMeshes();
+        // A progressive frame waits only for the first Worker results: the rest are patched in as
+        // they land, instead of holding the picture until every shape is meshed.
+        const preparation = this.context.prepareMeshes();
+        await (this.context.progressiveMesh ? preparation.first : preparation.done);
         if (primary.isClosed || !primary.canvasElement) return;
         if (this.renderer && !wasStreaming && !forceFull) {
             const incremental = this.context.buildPatch();
             if (incremental) {
                 try {
+                    // The vertices travel in the engine's binary buffer: the JSON keeps the keys,
+                    // indices and face ids, and a mesh batch large enough to matter no longer pays
+                    // an object per vertex.
+                    const encoded = cadPatchBinary(
+                        incremental.candidate.patch,
+                        renderPixelRatio(primary.pixelRatio()),
+                    );
                     const result = JSON.parse(
-                        this.renderer.applyCadPatch(
-                            cadPatchJson(incremental.candidate.patch, renderPixelRatio(primary.pixelRatio())),
-                            false,
-                        ),
+                        this.renderer.applyCadPatch(encoded.json, false, undefined, encoded.vertices),
                     );
                     this.context.commitPatch(incremental.candidate, result, incremental.changed);
                     this.renderedRevision = revision;
@@ -431,6 +438,7 @@ export class GingerSharedContext {
                 }
             }
         }
+        const rebuildStarted = performance.now();
         const scene = this.context.buildScene();
         wasmInitialization ??= init();
         await wasmInitialization;
@@ -498,6 +506,10 @@ export class GingerSharedContext {
         this.renderedRevision = revision;
         this.renderedPixelRatio = renderPixelRatio(primary.pixelRatio());
         for (const view of this.views) this.attachView(view);
+        // The progressive mesh path spaces its redraws by the last one's cost, and a bulk arrival
+        // is drawn by this rebuild rather than a patch. Optional so a context double without the
+        // timing hook still renders.
+        this.context.noteRedrawMs?.(performance.now() - rebuildStarted);
     }
 
     /// Back-fills entity indices using the real slots returned by the renderer; document array order does not equal render slots.

@@ -123,6 +123,11 @@ export class SceneAdapter {
     /// Three's Solid/Wireframe layers). Written by the visual context; both rebuilds and patches must
     /// honor it, otherwise a rebuild after switching back to wireframe would draw the surfaces again.
     facesVisible = true;
+    /// A shape the Worker pool is meshing right now (`OccMeshLoader.isPending`). Expanding it would
+    /// read `node.mesh`, run the synchronous mesher on the main thread, and make the Worker answer
+    /// unusable (`OccShape.adoptMesh` refuses once a mesh exists) — so a progressive build leaves it
+    /// out and the patch that lands with its Worker mesh adds it.
+    pendingMesh?: (shape: IShape) => boolean;
 
     constructor(
         readonly document: IDocument,
@@ -148,6 +153,7 @@ export class SceneAdapter {
             for (const entity of visual.entities) {
                 this.addEntity(visual, entity, result, this.materialIndexes, includeEdges);
             }
+            this.reservePendingMaterials(visual, result);
             visual.shapeDirty = false;
         }
         for (const [id, index] of this.materialIndexes) {
@@ -473,8 +479,37 @@ export class SceneAdapter {
         return `${entityId}\0${role}`;
     }
 
+    /// Adds the materials of shapes the Worker pool is still meshing to the palette. Their geometry
+    /// arrives through a patch, and a patch carries no material channel: a material first used by a
+    /// late arrival would force a whole-scene rebuild instead of the incremental one.
+    private reservePendingMaterials(visual: GingerVisualObject, result: GingerDocument): void {
+        const reserve = (node: unknown) => {
+            // Components nest; the outermost expands every member's mesh.
+            if (node instanceof ComponentNode) {
+                for (const member of node.component.nodes) reserve(member);
+                return;
+            }
+            if (!(node instanceof ShapeNode) || !this.isMeshPending(node)) return;
+            this.materialIndex(node.materialId, result, this.materialIndexes);
+        };
+        reserve(visual.node);
+    }
+
+    /// Whether the Worker pool is meshing this node's shape right now. Only a `ShapeNode` can be
+    /// pending: an assembly part carries its own mesh, and a `MeshNode` arrived with one.
+    private isMeshPending(node: ShapeNode): boolean {
+        if (this.pendingMesh === undefined) return false;
+        const shape = node.shape;
+        return shape.isOk && this.pendingMesh(shape.value);
+    }
+
     private expand(visual: GingerVisualObject): GingerVisualEntity[] {
-        if (visual.node instanceof ShapeNode || visual.node instanceof MeshNode) {
+        if (visual.node instanceof ShapeNode) {
+            return this.isMeshPending(visual.node)
+                ? []
+                : [new GingerVisualEntity(visual.node, Matrix4.identity(), visual)];
+        }
+        if (visual.node instanceof MeshNode) {
             return [new GingerVisualEntity(visual.node, Matrix4.identity(), visual)];
         }
         if (visual.node instanceof AssemblyNode) return this.expandAssembly(visual, visual.node);
@@ -542,6 +577,9 @@ export class SceneAdapter {
             // layer, and they do not participate in merged meshes.
             if (node instanceof Annotation) continue;
             if (!(node instanceof ShapeNode)) unsupported(`Component member ${node.constructor.name}`);
+            // A member still queued to the Worker pool is left out for now; the patch that lands
+            // with its mesh adds it, and the range offsets are recomputed from the members present.
+            if (this.isMeshPending(node)) continue;
             const entity = new GingerVisualEntity(node, transform, owner);
             entity.metadata = {
                 entityId: this.ids.entity(owner.node, path),

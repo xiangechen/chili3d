@@ -50,6 +50,10 @@ export interface GingerRendererOptions {
     /// Directory cache entry/byte limits (positive integers); absent means the existing defaults.
     assemblyDirectoryCacheEntries?: number;
     assemblyDirectoryCacheBytes?: number;
+    /// Draw each body as soon as the Worker pool has meshed it, instead of holding the first frame
+    /// until every shape is done. Absent or `true` enables it; `false` restores the old blocking
+    /// behaviour (the first frame waits for the whole batch).
+    progressiveMesh?: boolean;
 }
 
 /// The middle-button bit of `PointerEvent.buttons`, matching Three's `MOUSE_MIDDLE`.

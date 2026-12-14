@@ -18,6 +18,7 @@ import {
     type IVisualContext,
     type IVisualObject,
     isReferenceGeometryNode,
+    Logger,
     type Matrix4,
     type MeshLike,
     MeshNode,
@@ -26,6 +27,7 @@ import {
     NodeUtils,
     type Plane,
     PubSub,
+    pendingWork,
     SectionPlaneNode,
     type ShapeMeshData,
     ShapeNode,
@@ -72,6 +74,69 @@ import { GingerVisualObject, HIDDEN_FLAG } from "./visualObject";
 
 /// Default assembly residency budget (256 MiB) used when the option is absent or invalid.
 const ASSEMBLY_BUDGET_BYTES = 256 * 1024 * 1024;
+
+/// How often shapes the Worker pool has meshed are drawn, at least. Redrawing per arrival would
+/// spend more on redraws than the meshing it reports; the interval also grows with the last redraw's
+/// own cost, the same way the assembly residency manager scales its notice ([`AssemblyResidencyManager`]).
+const PROGRESSIVE_MESH_NOTIFY_MS = 100;
+/// The next redraw waits this many times the last frame's cost, so a frame of a large scene cannot
+/// repeat faster than it can be paid for.
+const PROGRESSIVE_MESH_COST_SHARE = 10;
+/// One wait never exceeds this: a redraw may take seconds on a large scene, and the next one must
+/// not be pushed further out than this by its own cost. It caps a single interval, not the total a
+/// batch waits — the duty gate can defer the same batch again, and the wave-end flush always draws.
+const PROGRESSIVE_MESH_MAX_WAIT_MS = 2000;
+/// A wave's progressive redraws may occupy at most this share of the clock since the previous one.
+/// Each re-expands and re-uploads the whole scene (measured on a 50k-box import: 0.74 s expand,
+/// 0.20 s encode, 0.69 s engine replace), so a redraw late in the wave costs about as much as the
+/// final frame it precedes. Holding a fixed share of the interval — rather than a cumulative share
+/// of the wave — spreads the updates over the whole import: the scene grows linearly, so a redraw's
+/// cost does too, and an estimate that outgrew a cumulative budget could never catch up again
+/// (measured: a 50k import stopped redrawing after 1.5 s and stayed blank for the next 11 s). A
+/// share above the natural cost rate (`scene × arrival rate`, ~13 % here) leaves room to do it again
+/// later; the interval grows until the estimate fits.
+const PROGRESSIVE_MESH_DUTY_SHARE = 0.2;
+/// A redraw this cheap is drawn whatever the interval was: it costs less than a few frames of the
+/// display it fills in, and refusing it only makes the next batch bigger — a 50k import's early
+/// patches come in well under this, and each one is a picture the user sees while the rest meshes.
+const PROGRESSIVE_MESH_FREE_MS = 150;
+/// A coalesced batch at least this large is drawn by rebuilding the scene, not by patching it.
+/// A patch adds its meshes one by one: the vertices now travel in the engine's binary buffer
+/// (`cadPatchBinary`, measured ~0.09 ms per shape at a 10k-box scene), but each mesh still costs
+/// the engine a fixed insertion plus the patch's own scene-wide bookkeeping, while a rebuild encodes
+/// the whole scene at ~30 µs per shape. Measured: an 8k-shape patch cost 0.41 s against a 0.25 s
+/// rebuild at 10k bodies, but a 4.2k-shape patch cost 0.19 s against a 0.51 s rebuild at 50k — a
+/// patch wins while the batch is small next to the scene, so the bound sits between the two.
+const PROGRESSIVE_FULL_REBUILD_NODES = 4096;
+
+/// How many flushed batches `meshStats` keeps for its report.
+const PROGRESSIVE_FLUSH_HISTORY = 32;
+
+/// One coalesced redraw of the progressive mesh path: the shapes the Worker settled since the
+/// previous one, the nodes the flush marked, how they were drawn, and — once the frame behind it
+/// ran — what it cost. Diagnostics: the scenario in `test/scenarios/ginger-progressive-mesh-perf.json`
+/// reads them to tune the thresholds above.
+export interface MeshFlushStat {
+    readonly shapes: number;
+    readonly nodes: number;
+    readonly kind: "patch" | "rebuild" | "deferred";
+    readonly ms?: number;
+}
+
+/// The mutable record behind each `MeshFlushStat`: the cost is filled in by the frame that draws it.
+interface MeshFlushRecord {
+    shapes: number;
+    nodes: number;
+    kind: "patch" | "rebuild" | "deferred";
+    ms?: number;
+}
+
+/// What `prepareMeshes` hands the frame: `first` settles when the first Worker results are in (or
+/// immediately when nothing had to be queued), `done` when the whole wave is over.
+export interface MeshPreparation {
+    readonly first: Promise<void>;
+    readonly done: Promise<void>;
+}
 
 /// Pending committed changes queued when an incremental directory build begins. The cleanup after
 /// a successful build removes only entries in this snapshot whose current value still equals the
@@ -130,9 +195,57 @@ export class GingerVisualContext implements IVisualContext {
     private readonly adapter: SceneAdapter;
     private readonly occMeshes: OccMeshLoader;
     private readonly assembly: AssemblyResidencyManager;
+    /// Whether a frame draws the shapes the Worker pool has already meshed while the remaining ones
+    /// are still being meshed (`options.progressiveMesh`, on unless explicitly disabled).
+    readonly progressiveMesh: boolean;
+    /// Nodes whose Worker mesh landed and that the next coalesced redraw has to patch in.
+    private readonly meshNotifyOwners = new Set<INode>();
+    /// Shapes that landed since the last flush. Counted rather than owners: a ComponentNode owns
+    /// thousands of members under one visual, and the patch cost follows the members.
+    private meshNotifyShapes = 0;
+    private meshLastFlushShapes = 0;
+    private meshNotifyTimer: ReturnType<typeof setTimeout> | undefined;
+    private meshRedraws = 0;
+    /// The batches flushed so far, for `meshStats`; `pendingFlush` is the one whose frame has not
+    /// reported its cost yet.
+    private readonly meshFlushes: MeshFlushRecord[] = [];
+    /// The flushes whose frames have not reported a cost yet, oldest first. Frames commit in issue
+    /// order, so a cost fills the oldest record of its kind: a frame that never reports (superseded
+    /// by a full build) leaves its record empty instead of shifting every later cost onto the wrong
+    /// batch. Cleared per wave.
+    private readonly pendingFlushes: { record: MeshFlushRecord; kind: "patch" | "rebuild" }[] = [];
+    /// When the wave these arrivals belong to last drew a batch, and what its progressive redraws
+    /// have cost in total: [`PROGRESSIVE_MESH_DUTY_SHARE`] is measured against the former, the
+    /// latter is diagnostics.
+    private meshLastFlushAt = 0;
+    private meshRedrawSpentMs = 0;
+    /// The shapes drawn so far in this wave: what a rebuild of the next batch has to carry.
+    private meshDrawnShapes = 0;
+    private meshWaves = 0;
+    /// The last drawn frame of each kind, with the batch and scene it drew. The duty decision scales
+    /// it to the next batch — the scene grows under a wave, so its raw cost alone would under-estimate
+    /// a later frame by that factor. Kept per kind: a wave's batches straddle the patch/rebuild
+    /// threshold, and a single slot would make every alternating flush "first of its kind" and
+    /// unbudgeted. A missing kind lets that kind's first flush through.
+    private readonly lastFlushByKind: Partial<
+        Record<"patch" | "rebuild", { shapes: number; scene: number; ms: number }>
+    > = {};
+    /// A bulk flush asked for a full rebuild that has not run yet. Until it does, `buildPatch` must
+    /// decline: a structural change queued in between would otherwise draw only itself, leave the
+    /// batch out, and drop the removed visuals the flush cleared.
+    private meshRebuildPending = false;
+    /// Set by `dispose()`: the Worker's closing callbacks land after it and must not revive the context.
+    private disposed = false;
     /// Duration of the last incremental redraw (patch build + apply), used by the residency manager
     /// to keep the picture refreshing at a small share of the clock.
     private lastPatchMs = 0;
+    /// The engine's own split of the last patch (CPU preparation, reclaim, GPU upload): diagnostics
+    /// for the scenario, and the numbers that say where a large patch spends its time.
+    private lastPatchPhases?: { cpuPrepareMs: number; reclaimMs: number; gpuPrepareMs: number };
+    /// Duration of the last redraw of this kind — a patch or a full rebuild (`noteRedrawMs`), whichever
+    /// the progressive mesh path used last. Both are drawn from the same budget: a full rebuild is how
+    /// a bulk arrival is drawn.
+    private lastRedrawMs = 0;
     private patchStartedAt = 0;
     private readonly assemblyStreaming?: AssemblyStreamController;
     readonly transient = new GingerTransientRenderer();
@@ -185,6 +298,11 @@ export class GingerVisualContext implements IVisualContext {
     ) {
         this.adapter = new SceneAdapter(document, new GingerIdMap());
         this.occMeshes = new OccMeshLoader(document, { workerPoolSize: options.assemblyWorkers });
+        this.progressiveMesh = options.progressiveMesh !== false;
+        // A scene built while the pool is still working must leave a queued shape out instead of
+        // running the synchronous mesher for it: that would both freeze the frame and make the
+        // Worker's answer unusable (`OccShape.adoptMesh` refuses once a mesh exists).
+        this.adapter.pendingMesh = (shape) => shape instanceof OccShape && this.occMeshes.isPending(shape);
         this.incrementalAssemblyWriter = options.assemblyWriter === "incremental";
         const budget = options.assemblyBudgetBytes ?? Number.NaN;
         // A non-finite value (e.g. `Infinity`) is as invalid as NaN/0: the residency manager would reject
@@ -523,28 +641,193 @@ export class GingerVisualContext implements IVisualContext {
     /// the result once the mesh exists. The synchronous mesher stays a fallback for shapes the Worker
     /// path refuses — and for a batch too small for the pool to be worth a round trip, which the scene
     /// build meshes in the same frame.
-    async prepareMeshes(): Promise<void> {
-        const shapes = new Set<OccShape>();
-        const add = (node: INode) => {
+    ///
+    /// `first` settles as soon as one Worker chunk has landed, so a progressive frame can draw it
+    /// without waiting for the rest; `done` settles when the whole wave is over. The shapes each
+    /// chunk settles are also marked for a coalesced redraw, so they land as patches while the
+    /// remaining chunks are still meshing.
+    prepareMeshes(): MeshPreparation {
+        const owners = this.meshOwners();
+        let resolveFirst!: () => void;
+        const first = new Promise<void>((resolve) => {
+            resolveFirst = resolve;
+        });
+        let firstSettled = false;
+        const settleFirst = () => {
+            if (firstSettled) return;
+            firstSettled = true;
+            resolveFirst();
+        };
+        // A background wave is asynchronous work the app still owes: a scenario's settle signal has to
+        // wait for it, exactly as it waited when the frame blocked on the same meshing.
+        const releasePending = this.progressiveMesh ? pendingWork.begin() : undefined;
+        const done = this.occMeshes
+            .prepare(owners.keys(), {
+                // The redraw accounting belongs to this wave: a new one starts with no previous
+                // frame to estimate from (so its first batch is drawn) and no clock behind it.
+                onStart: () => {
+                    this.meshWaves++;
+                    this.meshLastFlushAt = performance.now();
+                    this.meshRedrawSpentMs = 0;
+                    this.meshDrawnShapes = 0;
+                    this.lastFlushByKind.patch = undefined;
+                    this.lastFlushByKind.rebuild = undefined;
+                    // A frame the previous wave queued may never have run: its record must not be
+                    // paired with this wave's first frame. A pending rebuild request survives: the
+                    // new wave's frames must keep off the patch path until a build consumes it.
+                    this.pendingFlushes.length = 0;
+                    // The flush report describes the wave that is running, not the previous one.
+                    this.meshFlushes.length = 0;
+                },
+                onReady: (shapes) => {
+                    this.scheduleMeshRedraw(shapes, owners);
+                    settleFirst();
+                },
+                // The wave's last arrivals must not wait for the coalescing interval — and must be
+                // drawn whatever the budget says: nothing else will ask for a frame after them.
+                onSettled: () => this.flushMeshRedraw(true),
+            })
+            .catch((error) => {
+                Logger.error("Worker mesh preparation failed", error);
+            })
+            .finally(() => {
+                releasePending?.();
+                settleFirst();
+            });
+        return { first, done };
+    }
+
+    /// Each shape the Worker pool has to mesh, mapped to the document nodes a frame redraws for it.
+    /// A member of a `ComponentNode` maps to the component: members have no visual of their own (the
+    /// component expands their merged mesh), and `redrawNode` only finds document nodes.
+    private meshOwners(): Map<OccShape, INode[]> {
+        const owners = new Map<OccShape, INode[]>();
+        const add = (node: INode, owner: INode) => {
             if (!(node instanceof ShapeNode)) return;
             const shape = node.shape;
-            if (shape.isOk && shape.value instanceof OccShape) shapes.add(shape.value);
+            if (!shape.isOk || !(shape.value instanceof OccShape)) return;
+            const list = owners.get(shape.value);
+            if (list === undefined) owners.set(shape.value, [owner]);
+            else if (!list.includes(owner)) list.push(owner);
         };
-        for (const visual of this.nodeMap.values()) {
-            add(visual.node);
-            // A component's members have no visual of their own: the `ComponentNode` expands their
-            // merged mesh, so their shapes are prepared through the definition (`array → group`).
-            if (visual.node instanceof ComponentNode) {
-                for (const member of visual.node.component.nodes) add(member);
+        // Components nest: a member may be another `ComponentNode`, whose own members the outermost
+        // component expands. Their shapes belong to the outermost owner, the only node with a visual.
+        const visit = (node: INode, owner: INode) => {
+            add(node, owner);
+            if (node instanceof ComponentNode) {
+                for (const member of node.component.nodes) visit(member, owner);
+            }
+        };
+        for (const visual of this.nodeMap.values()) visit(visual.node, visual.node);
+        return owners;
+    }
+
+    /// Marks the owners of the shapes a Worker chunk settled for the next coalesced redraw. A shape
+    /// the pool refused or failed is marked too: its owner is patched without the queue entry, so the
+    /// patch rebuilds it through the synchronous mesher instead of leaving it invisible.
+    private scheduleMeshRedraw(shapes: readonly OccShape[], owners: ReadonlyMap<OccShape, INode[]>): void {
+        // The Worker's closing callbacks land after `dispose()`; they must not mark nodes or start a
+        // timer on a context whose maps were already cleared.
+        if (!this.progressiveMesh || this.disposed) return;
+        this.meshNotifyShapes += shapes.length;
+        for (const shape of shapes) {
+            for (const node of owners.get(shape) ?? []) this.meshNotifyOwners.add(node);
+        }
+        if (this.meshNotifyOwners.size === 0 || this.meshNotifyTimer !== undefined) return;
+        // A redraw is not free (the assembly path measured ~100 ms for a whole 1457-instance robot):
+        // draw a batch of arrivals together, and give the frame it will draw the time the duty cycle
+        // owes it — a patch or a full rebuild, whichever this batch's size asks for.
+        this.meshNotifyTimer = setTimeout(() => this.flushMeshRedraw(), this.meshFlushWait());
+    }
+
+    /// How long arrivals wait before the next flush. The pacing term is the last frame's own cost
+    /// times [`PROGRESSIVE_MESH_COST_SHARE`] — a measured frame, so it includes the scene-wide part a
+    /// batch of any size pays; pacing by the batch estimate alone would cut the wave into dozens of
+    /// tiny patches, each mostly fixed cost (measured: 29 frames instead of 6 on a 50k import). The
+    /// duty term is the same rule against the estimate, which keeps a cheap patch from repeating
+    /// faster than the clock owes it. Both are bounded by the stale-view cap.
+    private meshFlushWait(): number {
+        const kind = this.meshNotifyShapes >= PROGRESSIVE_FULL_REBUILD_NODES ? "rebuild" : "patch";
+        const estimate = this.estimateFlushMs(kind, this.meshNotifyShapes);
+        const duty = estimate === undefined ? 0 : estimate / PROGRESSIVE_MESH_DUTY_SHARE;
+        const paced = this.lastRedrawMs * PROGRESSIVE_MESH_COST_SHARE;
+        return Math.min(PROGRESSIVE_MESH_MAX_WAIT_MS, Math.max(PROGRESSIVE_MESH_NOTIFY_MS, paced, duty));
+    }
+
+    /// Patches in the nodes whose Worker mesh landed since the last notice. Nothing else asks for a
+    /// frame here: the arrivals come from a Worker callback, so this is what draws them. `force` is
+    /// the wave's last flush, which no budget may skip.
+    private flushMeshRedraw(force = false): void {
+        // The Worker's last callbacks run after `dispose()`; they must not revive a disposed context.
+        if (this.disposed) return;
+        if (this.meshNotifyTimer !== undefined) {
+            clearTimeout(this.meshNotifyTimer);
+            this.meshNotifyTimer = undefined;
+        }
+        if (this.meshNotifyOwners.size === 0) return;
+        const nodes = [...this.meshNotifyOwners];
+        const settledShapes = this.meshNotifyShapes;
+        const kind = this.meshKind(nodes, settledShapes);
+        if (!force && this.overMeshBudget(kind, settledShapes)) {
+            // The nodes stay marked, so the next flush still carries them — and a later interruption
+            // finds more clock behind it, which is what the duty cycle needs to draw them.
+            this.recordFlush(settledShapes, nodes.length, "deferred");
+            this.scheduleMeshRetry();
+            return;
+        }
+        this.meshNotifyOwners.clear();
+        this.meshNotifyShapes = 0;
+        this.meshLastFlushShapes = settledShapes;
+        this.meshRedraws++;
+        this.meshDrawnShapes += settledShapes;
+        this.meshLastFlushAt = performance.now();
+        this.pendingFlushes.push({ record: this.recordFlush(settledShapes, nodes.length, kind), kind });
+        if (this.pendingFlushes.length > PROGRESSIVE_FLUSH_HISTORY) this.pendingFlushes.shift();
+        if (kind === "rebuild") {
+            // Sticky until a scene build consumes it: a later patch flush (or a new wave) must not
+            // re-open the patch path, or that frame draws only its own nodes and leaves this batch
+            // out of the picture.
+            this.meshRebuildPending = true;
+            // A patch this size is slower than a scene build. Drop the other pending structural
+            // changes too: `buildPatch` must decline, or the frame would patch only what was marked
+            // before this batch and leave these nodes out. A full build reads the current scene.
+            this.structuralChanges.clear();
+            this.removedVisuals.clear();
+            this.markDirty();
+        } else {
+            this.redrawNode(nodes);
+        }
+        this.document.visual.update();
+    }
+
+    /// How a batch is drawn: a patch, unless the batch or a component it touches carries enough
+    /// members that the patch (which re-expands every member present) costs more than a rebuild.
+    private meshKind(nodes: readonly INode[], shapes: number): "patch" | "rebuild" {
+        if (shapes >= PROGRESSIVE_FULL_REBUILD_NODES) return "rebuild";
+        for (const node of nodes) {
+            if (
+                node instanceof ComponentNode &&
+                node.component.nodes.length >= PROGRESSIVE_FULL_REBUILD_NODES
+            ) {
+                return "rebuild";
             }
         }
-        await this.occMeshes.prepare(shapes);
+        return "patch";
+    }
+
+    /// A skipped batch is retried even if no further chunk lands: the clock it waits for keeps
+    /// running, and a slow BREP can hold the rest of the wave for seconds.
+    private scheduleMeshRetry(): void {
+        if (this.meshNotifyTimer !== undefined || this.disposed) return;
+        this.meshNotifyTimer = setTimeout(() => this.flushMeshRedraw(), this.meshFlushWait());
     }
 
     buildScene() {
         // Transient visuals are no longer merged into the document scene: they go through the engine's
         // transient layer (`flushTransient`).
         const scene = this.adapter.build(this.visuals(), this.includeEdges);
+        // This frame is the rebuild a bulk flush asked for; patches may land again.
+        this.meshRebuildPending = false;
         if (scene.instances.length + scene.lineInstances.length === 0) {
             // The origin axes of the transient layer must always be drawn, and an empty document also
             // needs a hidden anchor for the engine to accept the scene.
@@ -563,7 +846,12 @@ export class GingerVisualContext implements IVisualContext {
     /// needs its overlay lines re-uploaded. Only called after solids have expanded—a node just added
     /// has no mesh yet.
     private markOverlayDirty(): void {
-        if (this.visuals().some((visual) => hasEdgeOverlay(visual) || visualHasPoints(visual))) {
+        if (
+            this.visuals().some(
+                (visual) =>
+                    hasEdgeOverlay(visual) || visualHasPoints(visual, (node) => this.isMeshPending(node)),
+            )
+        ) {
             this.markTransientDirty();
         }
     }
@@ -717,6 +1005,14 @@ export class GingerVisualContext implements IVisualContext {
         return overlays;
     }
 
+    /// Whether the Worker pool is meshing this node's shape right now, so it has no display mesh yet
+    /// and reading `node.mesh` must not happen on the main thread.
+    private isMeshPending(node: INode): boolean {
+        if (!(node instanceof ShapeNode)) return false;
+        const shape = node.shape;
+        return shape.isOk && shape.value instanceof OccShape && this.occMeshes.isPending(shape.value);
+    }
+
     /// Standalone points in the document (shapes with only vertices and no faces/edges): Three draws
     /// them with `Points`; the engine draws them as screen-space point primitives sized in physical
     /// pixels, so no world-size conversion or zoom re-upload is needed.
@@ -726,6 +1022,9 @@ export class GingerVisualContext implements IVisualContext {
             if (!this.drawsTransient(visual)) continue;
             if (visual.entities.length === 0) {
                 if (!(visual.node instanceof ShapeNode)) continue;
+                // A shape the Worker pool is still meshing has no entities yet and must not be read:
+                // `node.mesh` would run the synchronous mesher and the Worker's answer would be lost.
+                if (this.isMeshPending(visual.node)) continue;
                 const vertexs = pointOnlyVertices(visual.node.mesh);
                 if (vertexs) points.push(worldPoints(vertexs, visual.worldTransform()));
                 continue;
@@ -762,6 +1061,9 @@ export class GingerVisualContext implements IVisualContext {
 
     buildPatch(): { candidate: GingerPatchCandidate; changed: GingerVisualObject[] } | undefined {
         this.patchStartedAt = performance.now();
+        // A bulk flush queued a full rebuild: patching anything before it runs would draw that change
+        // alone and leave the batch out.
+        if (this.meshRebuildPending) return undefined;
         // Materials are not in the patch: any material change must fall back to a full rebuild,
         // otherwise color/roughness updates are lost.
         // Transient visuals have moved to the engine's transient layer and no longer block structural
@@ -781,6 +1083,13 @@ export class GingerVisualContext implements IVisualContext {
         changed: GingerVisualObject[],
     ): void {
         this.lastPatchMs = performance.now() - this.patchStartedAt;
+        this.lastRedrawMs = this.lastPatchMs;
+        this.lastPatchPhases = {
+            cpuPrepareMs: result.cpuPrepareMs,
+            reclaimMs: result.reclaimMs,
+            gpuPrepareMs: result.gpuPrepareMs,
+        };
+        this.noteFlushCost("patch", this.lastPatchMs);
         this.adapter.commitPatch(candidate, result, changed);
         for (const visual of changed) this.structuralChanges.delete(visual);
         this.removedVisuals.clear();
@@ -1057,6 +1366,91 @@ export class GingerVisualContext implements IVisualContext {
 
     assemblyStats(): AssemblyResidencyStats | NativeAssemblyResidencyStats {
         return this.assemblyStreaming?.stats() ?? this.assembly.stats();
+    }
+
+    /// How many coalesced redraws the progressive mesh path has asked for, the shapes the last one
+    /// covered, and the cost of the last patch / redraw: the overhead the "draw each shape as it
+    /// lands" behaviour adds to a rebuild. `flushes` is the same per batch, newest last.
+    meshStats(): {
+        redraws: number;
+        lastFlushShapes: number;
+        patchMs: number;
+        redrawMs: number;
+        spentMs: number;
+        waves: number;
+        patchPhases?: {
+            cpuPrepareMs: number;
+            reclaimMs: number;
+            gpuPrepareMs: number;
+        };
+        flushes: readonly MeshFlushStat[];
+    } {
+        return {
+            redraws: this.meshRedraws,
+            lastFlushShapes: this.meshLastFlushShapes,
+            patchMs: this.lastPatchMs,
+            redrawMs: this.lastRedrawMs,
+            spentMs: this.meshRedrawSpentMs,
+            waves: this.meshWaves,
+            patchPhases: this.lastPatchPhases,
+            // A copy: the report is diagnostics, and the live records gain their cost after the flush.
+            flushes: this.meshFlushes.map((flush) => ({ ...flush })),
+        };
+    }
+
+    /// Records how long the last full scene rebuild took. The progressive mesh path uses it like a
+    /// patch's cost: bulk arrivals are drawn by a rebuild, and the next one waits its share.
+    noteRedrawMs(ms: number): void {
+        this.lastRedrawMs = ms;
+        this.noteFlushCost("rebuild", ms);
+    }
+
+    /// Whether this batch would take more of the clock than the time since the last redraw gave it:
+    /// the redraws are a duty cycle over the wave, not a share of a total that can run out. A frame
+    /// under [`PROGRESSIVE_MESH_FREE_MS`] is always worth drawing. Until a flush of the same kind has
+    /// reported its cost there is nothing to estimate with, so the first batch of a wave (and the
+    /// first one of each kind) goes through.
+    private overMeshBudget(kind: "patch" | "rebuild", shapes: number): boolean {
+        const estimate = this.estimateFlushMs(kind, shapes);
+        if (estimate === undefined || estimate <= PROGRESSIVE_MESH_FREE_MS) return false;
+        const since = performance.now() - this.meshLastFlushAt;
+        return estimate > since * PROGRESSIVE_MESH_DUTY_SHARE;
+    }
+
+    /// What drawing this batch is expected to cost. A rebuild re-expands and re-uploads the whole
+    /// scene, so its cost scales with the scene the wave has drawn so far; a patch carries only the
+    /// batch. The last frame of the same kind gives the unit, scaled to this batch.
+    private estimateFlushMs(kind: "patch" | "rebuild", shapes: number): number | undefined {
+        const last = this.lastFlushByKind[kind];
+        if (last === undefined) return undefined;
+        if (kind === "rebuild") {
+            if (last.scene <= 0) return undefined;
+            return (last.ms * (this.meshDrawnShapes + shapes)) / last.scene;
+        }
+        return last.shapes > 0 ? (last.ms * shapes) / last.shapes : undefined;
+    }
+
+    private recordFlush(shapes: number, nodes: number, kind: MeshFlushRecord["kind"]): MeshFlushRecord {
+        const record: MeshFlushRecord = { shapes, nodes, kind };
+        this.meshFlushes.push(record);
+        if (this.meshFlushes.length > PROGRESSIVE_FLUSH_HISTORY) this.meshFlushes.shift();
+        return record;
+    }
+
+    /// Fills in the oldest flush of this kind a frame just drew. A rebuild the flush did not ask for
+    /// (the final one, or another view's) leaves the records alone; a frame that never reports leaves
+    /// its own record empty, so no later cost lands on it.
+    private noteFlushCost(kind: "patch" | "rebuild", ms: number): void {
+        const index = this.pendingFlushes.findIndex((pending) => pending.kind === kind);
+        if (index < 0) return;
+        const [pending] = this.pendingFlushes.splice(index, 1);
+        pending.record.ms = ms;
+        this.meshRedrawSpentMs += ms;
+        this.lastFlushByKind[kind] = {
+            shapes: pending.record.shapes,
+            scene: this.meshDrawnShapes,
+            ms,
+        };
     }
 
     private assemblyNodes(): AssemblyNode[] {
@@ -1495,7 +1889,7 @@ export class GingerVisualContext implements IVisualContext {
                 visual.isolated ||
                 visual.ghostFaces ||
                 visual.onTop ||
-                (visual.visible && visualHasPoints(visual))
+                (visual.visible && visualHasPoints(visual, (node) => this.isMeshPending(node)))
             ) {
                 value = false;
                 break;
@@ -1554,6 +1948,7 @@ export class GingerVisualContext implements IVisualContext {
     }
 
     dispose(): void {
+        this.disposed = true;
         PubSub.default.remove("activeViewChanged", this.handleActiveViewChanged);
         this.document.modelManager.removeNodeObserver(this.handleNodeChanged);
         this.document.modelManager.materials.removeCollectionChanged(this.handleMaterialsChanged);
@@ -1579,6 +1974,11 @@ export class GingerVisualContext implements IVisualContext {
         this.structuralChanges.clear();
         this.removedVisuals.clear();
         this.transient.clear();
+        this.meshNotifyOwners.clear();
+        if (this.meshNotifyTimer !== undefined) {
+            clearTimeout(this.meshNotifyTimer);
+            this.meshNotifyTimer = undefined;
+        }
         this.occMeshes.dispose();
         this.assembly.dispose();
     }
@@ -1730,7 +2130,7 @@ export class GingerVisualContext implements IVisualContext {
         if (
             property === "shape" ||
             property === "mesh" ||
-            ((hasEdgeOverlay(visual) || visualHasPoints(visual)) &&
+            ((hasEdgeOverlay(visual) || visualHasPoints(visual, (node) => this.isMeshPending(node))) &&
                 ["transform", "visible", "parentVisible"].includes(property))
         ) {
             this.markTransientDirty();
@@ -1777,9 +2177,12 @@ function pointOnlyVertices(mesh: IShapeMeshData | undefined): VertexMeshData | u
     return mesh.vertexs?.position.length ? mesh.vertexs : undefined;
 }
 
-function visualHasPoints(visual: GingerVisualObject): boolean {
+function visualHasPoints(visual: GingerVisualObject, pending?: (node: INode) => boolean): boolean {
     if (visual.entities.length === 0) {
-        return visual.node instanceof ShapeNode && pointOnlyVertices(visual.node.mesh) !== undefined;
+        if (!(visual.node instanceof ShapeNode)) return false;
+        // Reading a pending shape's mesh would run the synchronous mesher; it has no points yet.
+        if (pending?.(visual.node) === true) return false;
+        return pointOnlyVertices(visual.node.mesh) !== undefined;
     }
     return visual.entities.some((entity) => pointOnlyVertices(entity.mesh) !== undefined);
 }
