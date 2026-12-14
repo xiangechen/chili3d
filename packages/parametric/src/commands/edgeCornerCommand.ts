@@ -95,7 +95,13 @@ abstract class EdgeCornerFeatureCommand extends MultistepCommand {
             VisualStates.faceTransparent,
             ShapeTypes.shape,
         );
-        this.previewId = this.document.visual.context.displayMesh(meshes, { meshOpacity: 1 });
+        this.previewId = this.document.visual.context.displayMesh(meshes, {
+            meshOpacity: 1,
+            // Coplanar with the ghost on every face the round keeps: the preview must win that
+            // tie, and it reads in the body's own material rather than the neutral face colour.
+            push: true,
+            materialId: node.materialId,
+        });
         this.document.visual.update();
     };
 

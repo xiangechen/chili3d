@@ -153,12 +153,15 @@ const faceData = (node: unknown, index: number = 0): VisualShapeData => {
 function scenario(features: FeatureData[], faceIds: readonly (string | undefined)[]) {
     const app = createMockApplication();
     const doc = new TestDocument({ application: app });
-    // The view the arrow scales itself against; a stub is enough, it only has to answer.
+    // The view the arrow scales itself against; a stub is enough, it only has to answer — and to
+    // accept the camera subscription the arrow keeps so a zoom without a pointer event still
+    // rescales it.
     (app as any).activeView = {
         document: doc,
         direction: () => XYZ.unitZ,
         up: () => XYZ.unitY,
         worldToScreen: () => XY.zero,
+        cameraController: { onPropertyChanged: () => {}, removePropertyChanged: () => {} },
     };
     doc.visual = createMockVisualWithDocument(doc, {
         highlighter: { addState: rs.fn(), removeState: rs.fn() } as any,

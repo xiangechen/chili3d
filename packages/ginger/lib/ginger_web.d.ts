@@ -161,7 +161,7 @@ export class WebModel {
      * 当前 CPU 权威选择文档；未驻留 chunk 的条目也保留。
      */
     cadSelections(): string;
-    clearTransientScene(): void;
+    clearTransientScene(layer: number): void;
     deferStreamingCapacity(chunk_id: number, reason: string): string;
     deferStreamingChunk(chunk_id: number, reason: string): string;
     drawComputeOnly(yaw: number, pitch: number, distance: number): Promise<void>;
@@ -351,12 +351,15 @@ export class WebModel {
      */
     setSection(planes_json: string, capping: boolean): string;
     /**
-     * 替换轻量临时层：预览、吸附提示与半透明原几何。
+     * 替换某一层轻量临时层：预览、吸附提示与半透明原几何。
+     *
+     * 两层按 `layer` 顺序绘制（0 先、1 后）。1 层用于置顶手柄与标注：层内仍是
+     * 「面 → 线 → 点」，但 1 层的面片可以压住 0 层的线段。
      *
      * JSON 只描述结构与实例，几何走二进制切片，避免大预览逐帧经过 JSON。
      * `points` 每点 4 个 f32（世界坐标 xyz、物理像素直径）。
      */
-    setTransientScene(json: string, vertices: Float32Array, indices: Uint32Array, segments: Float32Array, points: Float32Array): string;
+    setTransientScene(layer: number, json: string, vertices: Float32Array, indices: Uint32Array, segments: Float32Array, points: Float32Array): string;
     setViewCamera(id: number, eye: Float32Array, target: Float32Array, up: Float32Array, fov_degrees: number, near: number): void;
     setViewOrthographicCamera(id: number, eye: Float32Array, target: Float32Array, up: Float32Array, height: number, near: number): void;
     statsJson(): string;
@@ -461,7 +464,7 @@ export interface InitOutput {
     readonly webmodel_cadEntityInstances: (a: number) => [number, number, number, number];
     readonly webmodel_cadSelectionStats: (a: number) => [number, number];
     readonly webmodel_cadSelections: (a: number) => [number, number];
-    readonly webmodel_clearTransientScene: (a: number) => void;
+    readonly webmodel_clearTransientScene: (a: number, b: number) => [number, number];
     readonly webmodel_deferStreamingCapacity: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly webmodel_deferStreamingChunk: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly webmodel_draw: (a: number, b: number, c: number, d: number) => any;
@@ -516,7 +519,7 @@ export interface InitOutput {
     readonly webmodel_setPickCone: (a: number, b: number) => void;
     readonly webmodel_setRenderScale: (a: number, b: number) => [number, number];
     readonly webmodel_setSection: (a: number, b: number, c: number, d: number) => [number, number, number, number];
-    readonly webmodel_setTransientScene: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number, number];
+    readonly webmodel_setTransientScene: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number, number];
     readonly webmodel_setViewCamera: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
     readonly webmodel_setViewOrthographicCamera: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
     readonly webmodel_statsJson: (a: number) => [number, number];

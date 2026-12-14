@@ -1284,10 +1284,33 @@ export class SceneAdapter {
     }
 
     private color(source: number | string): [number, number, number] {
-        const value = typeof source === "number" ? source : Number.parseInt(source.replace("#", ""), 16);
-        if (!Number.isFinite(value) || value < 0 || value > 0xffffff) unsupported(`Color ${source}`);
+        const value = parseColorHex(source);
+        if (value === undefined) unsupported(`Color ${source}`);
         return [((value >> 16) & 0xff) / 255, ((value >> 8) & 0xff) / 255, (value & 0xff) / 255];
     }
+}
+
+/// Parse a document material colour (`0xRRGGBB` number or `#rgb`/`#rrggbb`/`0xRRGGBB` string) into
+/// its 24-bit RGB value. Shared by the scene material adapter and transient preview colour lookup so
+/// the body and its preview agree on what a colour string means.
+export function parseColorHex(source: number | string | undefined): number | undefined {
+    if (typeof source === "number") {
+        return Number.isInteger(source) && source >= 0 && source <= 0xffffff ? source : undefined;
+    }
+    if (typeof source !== "string") return undefined;
+    const text = source.trim();
+    const hex = text.startsWith("#")
+        ? text.slice(1)
+        : text.toLowerCase().startsWith("0x")
+          ? text.slice(2)
+          : undefined;
+    if (hex === undefined) return undefined;
+    if (/^[0-9a-fA-F]{6}$/.test(hex)) return Number.parseInt(hex, 16);
+    if (/^[0-9a-fA-F]{3}$/.test(hex)) {
+        const [r, g, b] = hex;
+        return Number.parseInt(`${r}${r}${g}${g}${b}${b}`, 16);
+    }
+    return undefined;
 }
 
 /// One run folded out of an edge mesh by "line type + color": color `0` means the scene-wide uniform

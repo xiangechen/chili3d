@@ -14,7 +14,7 @@ import {
     VisualStates,
 } from "@chili3d/core";
 import { createMockVisual, TestDocument } from "@chili3d/core/test-utils";
-import { Group, MeshBasicMaterial, type MeshPhysicalMaterial, Object3D, Scene, Texture } from "three";
+import { Group, type Mesh, MeshBasicMaterial, MeshPhysicalMaterial, Object3D, Scene, Texture } from "three";
 import { ThreeGeometry } from "../src/threeGeometry";
 import { ThreeVisualContext } from "../src/threeVisualContext";
 import { createTestGeometryNode } from "./mocks";
@@ -331,6 +331,78 @@ describe("ThreeVisualContext (real instance)", () => {
             ];
             const id = context.displayMesh(data as any);
             expect(typeof id).toBe("number");
+        });
+
+        test("shows a preview in the material of the body it stands in for", () => {
+            const documentMaterial = new MeshPhysicalMaterial({ color: 0xff0000 });
+            context.materialMap.set("body", documentMaterial);
+            const data = [
+                {
+                    position: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+                    normal: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+                    uv: new Float32Array([0, 0, 1, 0, 0, 1]),
+                    index: new Uint32Array([0, 1, 2]),
+                    groups: [],
+                    range: [],
+                    color: 0x00ff00,
+                },
+            ];
+            const id = context.displayMesh(data as any, { materialId: "body", push: true });
+
+            const group = context.tempShapes.getObjectById(id) as Group;
+            const preview = (group.children[0] as Mesh).material as MeshPhysicalMaterial;
+            // The body's own material, not the neutral preview colour (or the mesh's own colour).
+            expect(preview).not.toBe(documentMaterial);
+            expect(preview.color.getHex()).toBe(0xff0000);
+            // The depth bias still applies, and it does not leak into the shared material.
+            expect(preview.polygonOffset).toBe(true);
+            expect(preview.polygonOffsetFactor).toBe(-8);
+            expect(documentMaterial.polygonOffset).toBe(false);
+        });
+
+        test("keeps a cloned preview solid and gives pushed edges a stronger bias than faces", () => {
+            const documentMaterial = new MeshPhysicalMaterial({
+                color: 0x112233,
+                opacity: 0.3,
+                transparent: true,
+                depthWrite: false,
+                polygonOffset: true,
+                polygonOffsetFactor: -2,
+                polygonOffsetUnits: -2,
+            });
+            context.materialMap.set("glass", documentMaterial);
+            const faceData = {
+                position: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+                normal: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+                uv: new Float32Array([0, 0, 1, 0, 0, 1]),
+                index: new Uint32Array([0, 1, 2]),
+                groups: [],
+                range: [],
+                color: 0x00ff00,
+            };
+            const edgeData = {
+                position: new Float32Array([0, 0, 0, 1, 0, 0]),
+                range: [],
+                color: 0x00ff00,
+                lineType: "solid",
+            };
+            const id = context.displayMesh([faceData, edgeData] as any, {
+                materialId: "glass",
+                meshOpacity: 1,
+                push: true,
+            });
+            const group = context.tempShapes.getObjectById(id) as Group;
+            const faceMaterial = (group.children[0] as Mesh).material as MeshPhysicalMaterial;
+            const edgeMaterial = (group.children[1] as any).material;
+            expect(faceMaterial.opacity).toBe(1);
+            expect(faceMaterial.depthWrite).toBe(true);
+            expect(faceMaterial.depthTest).toBe(true);
+            expect(faceMaterial.polygonOffsetFactor).toBe(-8);
+            expect(edgeMaterial.polygonOffsetFactor).toBe(-16);
+            expect(edgeMaterial.polygonOffsetUnits).toBe(-16);
+            // The shared document material keeps its own settings.
+            expect(documentMaterial.opacity).toBe(0.3);
+            expect(documentMaterial.depthWrite).toBe(false);
         });
 
         test("should return a group id for edge mesh data", () => {

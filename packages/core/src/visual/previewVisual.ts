@@ -12,13 +12,28 @@ export interface PreviewVisualOptions {
     standsInFor?: INode[];
     /**
      * Node visuals whose faces are ghosted (faceTransparent) while the preview shows. Use this
-     * instead of `standsInFor` when the original must stay visible and pickable — a fillet's
-     * preview is recessed into the solid, so hiding the body would leave nothing to pick on.
+     * instead of `standsInFor` when the original must stay visible and pickable: a hidden body
+     * cannot be picked, and picking more edges or faces is the whole point of leaving the
+     * gesture open.
+     *
+     * The preview is drawn ahead of the ghost: it reads as the solid result on every face the
+     * operation keeps, and the ghost shows where the operation removes material. Without that
+     * the two are coplanar and the ghost veils the whole preview. Renderers differ on removed
+     * geometry that lies in front of the preview surface: Three's depth test blends the ghost
+     * over the preview there, while Ginger's transient layer draws ghosts first without depth
+     * test, so they are overwritten wherever the preview covers them and show only outside the
+     * preview's covered pixels.
      */
     ghost?: INodeVisual[];
     /** How opaque the preview is drawn. Defaults to the translucent picking preview. */
     opacity?: number;
     onTop?: boolean;
+    /**
+     * The material of the node the preview stands in for: the preview then reads in the body's
+     * own material rather than the neutral face colour, so it shows the result instead of a
+     * stand-in. Renderers without a material model approximate it with the material's base colour.
+     */
+    materialId?: string | string[];
 }
 
 /**
@@ -53,6 +68,11 @@ export class PreviewVisual {
         this.id = document.visual.context.displayMesh(meshes, {
             meshOpacity: options.opacity ?? 0.5,
             onTop: options.onTop,
+            // A preview drawn beside a ghost stands in for the whole body and is coplanar with the
+            // original on every face the operation keeps. It asks for the depth tie so it reads as
+            // the solid result, leaving the ghost visible only where the original sticks out of it.
+            push: (options.ghost?.length ?? 0) > 0,
+            materialId: options.materialId,
         });
         this.ghosted = retainedGhost;
         this.standingInFor = retainedStanding;

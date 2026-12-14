@@ -21,6 +21,22 @@ export type MeshOption = {
      * quad) leave this off.
      */
     unlit?: boolean;
+    /**
+     * Draw the faces slightly ahead of coplanar geometry. A preview that stands in for the whole
+     * body overlaps the ghosted original on every face the operation keeps; without the bias the
+     * two fight over that depth tie (or the ghost wins it and veils the result), so the preview
+     * asks for it to read as the solid result — the ghost then shows only where the original
+     * sticks out of the preview, which is the material the operation removes.
+     */
+    push?: boolean;
+    /**
+     * The document material of the node these faces stand in for. A preview that shows a body's
+     * new shape reads in the body's own material instead of the neutral face colour, so the
+     * picture is the result rather than a stand-in for it. A renderer whose overlay layer has no
+     * material model (Ginger's transient layer) approximates it with the material's base colour;
+     * a body with per-face materials previews in its primary one.
+     */
+    materialId?: string | string[];
 };
 
 export interface IVisualContext extends IDisposable {

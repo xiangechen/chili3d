@@ -43,10 +43,7 @@ export class ThreeGeometryFactory {
         return material;
     }
 
-    private static setMaterialParameter(
-        material: MeshLambertMaterial | MeshBasicMaterial | PointsMaterial | LineMaterial | LineBasicMaterial,
-        meshOption?: MeshOption,
-    ) {
+    static setMaterialParameter(material: Material, meshOption?: MeshOption) {
         if (material instanceof LineMaterial || material instanceof LineBasicMaterial) {
             if (meshOption?.lineOpacity !== undefined) {
                 material.transparent = true;
@@ -57,9 +54,38 @@ export class ThreeGeometryFactory {
                 material.transparent = true;
                 material.opacity = meshOption.vertexOpacity;
             }
-        } else if (meshOption?.meshOpacity !== undefined) {
-            material.transparent = true;
-            material.opacity = meshOption.meshOpacity;
+        } else {
+            if (meshOption?.meshOpacity !== undefined) {
+                material.transparent = true;
+                material.opacity = meshOption.meshOpacity;
+            }
+        }
+
+        ThreeGeometryFactory.setOverlayParameter(material, meshOption);
+    }
+
+    /**
+     * The depth options of an overlay: the bias that wins a coplanar tie, and the on-top pass.
+     * Split from the material-type handling because a preview that takes a document material
+     * replaces the material it was created with and still needs these.
+     */
+    static setOverlayParameter(material: Material, meshOption?: MeshOption) {
+        // A preview drawn beside a ghost is coplanar with it on every face the operation keeps.
+        // The ghost's material carries a smaller bias (-4), so this one wins the tie: the preview
+        // reads as the solid result and the ghost only shows the material the operation removes.
+        if (meshOption?.push) {
+            // Lines and points are screen-space quads whose depth slope is smaller than the face they
+            // outline, so a bias matching the preview face (-8) lets the face win a grazing coplanar
+            // tie and break the outline. Give them a stronger bias than the faces while both still
+            // beat the ghost's -4.
+            const primitive =
+                material instanceof LineMaterial ||
+                material instanceof LineBasicMaterial ||
+                material instanceof PointsMaterial;
+            const bias = primitive ? -16 : -8;
+            material.polygonOffset = true;
+            material.polygonOffsetFactor = bias;
+            material.polygonOffsetUnits = bias;
         }
 
         if (meshOption?.onTop) {
@@ -81,7 +107,12 @@ export class ThreeGeometryFactory {
         return cloned;
     }
 
-    static createFaceGeometry(data: FaceMeshData, meshOption?: MeshOption) {
+    /**
+     * A face mesh with its own overlay material. The material is only the default one: a preview
+     * that stands in for a body replaces it with a clone of the document material, so the type
+     * is kept open.
+     */
+    static createFaceGeometry(data: FaceMeshData, meshOption?: MeshOption): Mesh<BufferGeometry, Material> {
         const buff = ThreeGeometryFactory.createFaceBufferGeometry(data);
         const material = ThreeGeometryFactory.createMeshMaterial(meshOption);
         ThreeGeometryFactory.setColor(buff, data, material);

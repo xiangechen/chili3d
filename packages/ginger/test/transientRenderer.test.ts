@@ -2,7 +2,11 @@
 // See LICENSE file in the project root for full license information.
 
 import { Matrix4, MeshDataUtils, VisualConfig, XYZ } from "@chili3d/core";
-import { GingerTransientRenderer } from "../src/transientRenderer";
+import {
+    GingerTransientRenderer,
+    TRANSIENT_BASE_LAYER,
+    TRANSIENT_OVERLAY_LAYER,
+} from "../src/transientRenderer";
 
 const UNLIT = 1;
 const ON_TOP = 2;
@@ -23,8 +27,9 @@ function face(color = 0x3b82f6) {
 function parsed(
     transient: GingerTransientRenderer,
     ghosts: Parameters<GingerTransientRenderer["buildPayload"]>[0] = [],
+    layer = TRANSIENT_BASE_LAYER,
 ) {
-    const payload = transient.buildPayload(ghosts);
+    const payload = transient.buildPayload(ghosts, false, [], [], [], [], 1, layer);
     return { ...payload, json: JSON.parse(payload.json) };
 }
 
@@ -39,7 +44,8 @@ describe("GingerTransientRenderer", () => {
             ],
             { meshOpacity: 0.5, onTop: true },
         );
-        const payload = parsed(transient);
+        // On-top visuals are published in the overlay engine layer.
+        const payload = parsed(transient, [], TRANSIENT_OVERLAY_LAYER);
         const data = payload.json as {
             meshes: unknown[];
             faces: { color: number[]; emissive: number[]; flags: number }[];
@@ -88,7 +94,7 @@ describe("GingerTransientRenderer", () => {
         const transient = new GingerTransientRenderer();
         transient.displayMesh([face(0xffff00)], { unlit: true, onTop: true });
 
-        const payload = parsed(transient);
+        const payload = parsed(transient, [], TRANSIENT_OVERLAY_LAYER);
         const data = payload.json as {
             faces: { color: number[]; emissive: number[]; flags: number }[];
         };
@@ -104,12 +110,13 @@ describe("GingerTransientRenderer", () => {
             MeshDataUtils.createVertexMesh(new XYZ(1, 2, 3), 10, 0xff0000),
             MeshDataUtils.createVertexMesh(new XYZ(-2, 0, 5), 10, 0xff0000),
         ]);
-        const payload = parsed(transient);
+        const payload = parsed(transient, [], TRANSIENT_OVERLAY_LAYER);
         const data = payload.json as {
             meshes: unknown[];
             faces: unknown[];
             pointRuns: { start: number; count: number; color: number[] }[];
         };
+        // Vertex markers default to on-top and therefore live in the overlay layer.
         // The size is the physical-pixel diameter; no worldPerPixel conversion happens any more.
         expect(Array.from(payload.points)).toEqual([1, 2, 3, 10, -2, 0, 5, 10]);
         // Same size + colour + flags share one run.
@@ -124,7 +131,7 @@ describe("GingerTransientRenderer", () => {
     test("scales marker diameters from CSS to physical pixels with the view's pixel ratio", () => {
         const transient = new GingerTransientRenderer();
         transient.displayMesh([MeshDataUtils.createVertexMesh(XYZ.zero, 5, 0xff0000)]);
-        const payload = transient.buildPayload([], false, [], [], [], [], 2);
+        const payload = transient.buildPayload([], false, [], [], [], [], 2, TRANSIENT_OVERLAY_LAYER);
         // `VertexMeshData.size` is a CSS-pixel diameter (Three's PointsMaterial semantics); the
         // engine expands a quad in physical pixels, so it must be scaled by the canvas ratio.
         expect(Array.from(payload.points)).toEqual([0, 0, 0, 10]);
@@ -138,7 +145,7 @@ describe("GingerTransientRenderer", () => {
             MeshDataUtils.createVertexMesh(new XYZ(2, 0, 0), 6, 0x0000ff),
             MeshDataUtils.createVertexMesh(new XYZ(3, 0, 0), 4, 0xff0000),
         ]);
-        const data = parsed(transient).json as {
+        const data = parsed(transient, [], TRANSIENT_OVERLAY_LAYER).json as {
             pointRuns: { start: number; count: number; color: number[] }[];
         };
         // Runs are contiguous ranges over the point buffer: red(4) × 2, blue(6), red(4).
@@ -223,9 +230,120 @@ describe("GingerTransientRenderer", () => {
             VisualConfig.selectedFaceColor & 0xff,
         ];
         expect(data.faces[0].color.slice(0, 3)).toEqual([r / 255, g / 255, b / 255]);
-        // The ghost carries the depth-bias flag: it must beat the opaque preview when coplanar with it
-        // (Three uses polygonOffset).
-        expect(data.faces[0].flags).toBe(8);
+        // Unlit, and with no depth bias: the ghost is one even tint, and a preview that stands in for
+        // the result wins the coplanar tie, leaving the ghost only the material the operation removes.
+        expect(data.faces[0].flags).toBe(1);
+    });
+
+    test("ignores the Three preview depth bias: the transient layer relies on draw order and depth write", () => {
+        const transient = new GingerTransientRenderer();
+        transient.displayMesh([face()], { meshOpacity: 1, push: true });
+        const data = parsed(transient).json as { faces: { flags: number }[] };
+
+        // Bit 3 (coplanar push) is for annotations only. A pushed preview face skips depth write
+        // and could not occlude its own back faces; the ghost is drawn first without writing depth,
+        // so the unpushed preview overwrites it on the kept faces.
+        expect(data.faces[0].flags).toBe(0);
+    });
+
+    test("draws the ghosts before the transient entries so a preview covers them", () => {
+        const transient = new GingerTransientRenderer();
+        const mesh = face();
+        transient.displayMesh([face()], { meshOpacity: 1 });
+        const data = parsed(transient, [
+            {
+                position: mesh.position,
+                normal: mesh.normal,
+                uv: mesh.uv,
+                index: mesh.index,
+                transform: Matrix4.identity().toArray(),
+            },
+        ]).json as { faces: { color: number[]; flags: number }[] };
+
+        // Ghost first: at equal depth the later (preview) draw wins, while the ghost still draws
+        // where the original stands out of the preview.
+        expect(data.faces).toHaveLength(2);
+        expect(data.faces[0].color[3]).toBeCloseTo(0.1);
+        expect(data.faces[1].color[3]).toBe(1);
+    });
+
+    test("splits a group without options: faces stay in the base layer, vertex markers go to the overlay", () => {
+        const transient = new GingerTransientRenderer();
+        transient.displayMesh([face(0x123456), MeshDataUtils.createVertexMesh(XYZ.zero, 6, 0x00ff00)]);
+        const base = parsed(transient).json as { faces: unknown[]; pointRuns: unknown[] };
+        const overlay = parsed(transient, [], TRANSIENT_OVERLAY_LAYER).json as {
+            faces: unknown[];
+            pointRuns: unknown[];
+        };
+        expect(base.faces).toHaveLength(1);
+        expect(base.pointRuns).toEqual([]);
+        expect(overlay.faces).toEqual([]);
+        expect(overlay.pointRuns).toHaveLength(1);
+    });
+
+    test("publishes on-top visuals into the overlay layer, apart from the base layer", () => {
+        const transient = new GingerTransientRenderer();
+        // The handle goes in first (a drag refreshes it before the preview body). Within one engine
+        // layer the faces are painter-ordered by upload, and lines always paint after faces; separate
+        // layers are what let the handle's faces cover the body's edges.
+        transient.displayMesh([face(0x3b82f6)], { meshOpacity: 1, onTop: true });
+        transient.displayMesh([face(0xdedede)], { meshOpacity: 1 });
+        transient.displayMesh([face(0xff0000)], { meshOpacity: 1, unlit: true, onTop: true });
+
+        const base = parsed(transient).json as { faces: { color: number[]; flags: number }[] };
+        const overlay = parsed(transient, [], TRANSIENT_OVERLAY_LAYER).json as {
+            faces: { color: number[]; flags: number }[];
+        };
+
+        // The base layer holds only the depth-tested preview body.
+        expect(base.faces).toHaveLength(1);
+        expect(base.faces[0].color.slice(0, 3)).toEqual([0xde / 255, 0xde / 255, 0xde / 255]);
+        expect(base.faces[0].flags & ON_TOP).toBe(0);
+        // The overlay layer holds both on-top handles, in upload order.
+        expect(overlay.faces.map((entry) => entry.color.slice(0, 3))).toEqual([
+            [0x3b / 255, 0x82 / 255, 0xf6 / 255],
+            [1, 0, 0],
+        ]);
+        expect(overlay.faces.every((entry) => (entry.flags & ON_TOP) === ON_TOP)).toBe(true);
+    });
+
+    test("splits on-top edge overlays and annotations into the overlay layer", () => {
+        const transient = new GingerTransientRenderer();
+        const segments = new Float32Array([0, 0, 0, 1, 0, 0]);
+        const base = transient.buildPayload(
+            [],
+            false,
+            [],
+            [
+                { segments, color: 0xff0000, dashed: false, onTop: false },
+                { segments, color: 0x00ff00, dashed: false, onTop: true },
+            ],
+            [],
+            [],
+            1,
+            TRANSIENT_BASE_LAYER,
+        );
+        const overlay = transient.buildPayload(
+            [],
+            false,
+            [],
+            [
+                { segments, color: 0xff0000, dashed: false, onTop: false },
+                { segments, color: 0x00ff00, dashed: false, onTop: true },
+            ],
+            [],
+            [],
+            1,
+            TRANSIENT_OVERLAY_LAYER,
+        );
+        const baseRuns = (JSON.parse(base.json) as { lineRuns: { color: number[]; flags: number }[] })
+            .lineRuns;
+        const overlayRuns = (JSON.parse(overlay.json) as { lineRuns: { color: number[]; flags: number }[] })
+            .lineRuns;
+        // The depth-tested overlay stays with the model; the on-top one moves above it.
+        expect(baseRuns.map((run) => run.color.slice(0, 3))).toEqual([[1, 0, 0]]);
+        expect(overlayRuns.map((run) => run.color.slice(0, 3))).toEqual([[0, 1, 0]]);
+        expect(overlayRuns[0].flags & ON_TOP).toBe(ON_TOP);
     });
 
     test("marks dashed lines for the engine dash shader", () => {
@@ -316,7 +434,7 @@ describe("GingerTransientRenderer invalid point markers", () => {
             MeshDataUtils.createVertexMesh(new XYZ(10, 11, 12), 0, 0xff0000),
             MeshDataUtils.createVertexMesh(new XYZ(13, 14, 15), 8, 0xff0000),
         ]);
-        const payload = parsed(transient);
+        const payload = parsed(transient, [], TRANSIENT_OVERLAY_LAYER);
         // Only the two valid markers are packed; the bad ones neither reach the buffer nor take the
         // valid ones down with them.
         expect(Array.from(payload.points)).toEqual([1, 2, 3, 8, 13, 14, 15, 8]);
@@ -341,7 +459,7 @@ describe("GingerTransientRenderer invalid point markers", () => {
             color: 0x00ff00,
         };
         transient.displayMesh([nanX, infinityY]);
-        const payload = parsed(transient);
+        const payload = parsed(transient, [], TRANSIENT_OVERLAY_LAYER);
         expect(Array.from(payload.points)).toEqual([1, 2, 3, 6, 6, 7, 8, 6]);
         const data = payload.json as { pointRuns: unknown[] };
         expect(data.pointRuns).toEqual([

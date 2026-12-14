@@ -138,6 +138,53 @@ describe("ValueArrowPickHandler", () => {
         }
     });
 
+    test("draws the arrow unlit so the light does not darken its state colour", () => {
+        const { handler, view, displayMesh } = scene();
+        handler.refreshArrow(view);
+
+        expect(displayMesh).toHaveBeenCalledWith(expect.anything(), {
+            meshOpacity: 1,
+            onTop: true,
+            unlit: true,
+        });
+        handler.dispose();
+    });
+
+    test("follows the camera from the arrow's first frame, not from the first pointer event", () => {
+        const document = createMockDocument();
+        const displayMesh = rs.fn(() => 7);
+        (document.visual.context as any).displayMesh = displayMesh;
+        (document.visual.context as any).removeMesh = rs.fn();
+        let cameraChanged: (() => void) | undefined;
+        const view = createMockView({
+            cameraController: {
+                onPropertyChanged: (handler: () => void) => {
+                    cameraChanged = handler;
+                },
+                removePropertyChanged: rs.fn(),
+            } as any,
+        });
+        const handler = new ValueArrowPickHandler(
+            document,
+            new AsyncController(),
+            { shapeType: ShapeTypes.edge },
+            { allow: () => true },
+            {
+                arrowData: () => ({ anchor: XYZ.zero, direction: XYZ.unitX, value: 1 }),
+                setValue: () => {},
+            },
+        );
+
+        handler.refreshArrow(view);
+        expect(cameraChanged).toBeDefined();
+        const calls = displayMesh.mock.calls.length;
+        // A zoom needs no pointer event to arrive: the camera listener rebuilds the arrow, which
+        // is what keeps it at its fixed pixel size.
+        cameraChanged!();
+        expect(displayMesh.mock.calls.length).toBeGreaterThan(calls);
+        handler.dispose();
+    });
+
     test("disposing releases the arrow meshes and the camera listener", () => {
         const { handler, view, displayMesh, removeMesh, removeCamera } = scene();
         handler.refreshArrow(view);

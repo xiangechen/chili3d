@@ -42,6 +42,7 @@ import {
     LineBasicMaterial,
     LineSegments,
     Mesh,
+    MeshBasicMaterial,
     type MeshLambertMaterial,
     type MeshPhysicalMaterial,
     Object3D,
@@ -387,17 +388,55 @@ export class ThreeVisualContext implements IVisualContext {
 
     displayMesh(datas: ShapeMeshData[], meshOption?: MeshOption): number {
         const group = new Group();
+        const material = this.previewMaterial(meshOption);
         datas.forEach((data) => {
             if (MeshDataUtils.isVertexMesh(data)) {
                 group.add(ThreeGeometryFactory.createVertexGeometry(data, meshOption));
             } else if (MeshDataUtils.isEdgeMesh(data)) {
                 group.add(ThreeGeometryFactory.createEdgeGeometry(data, meshOption));
             } else if (MeshDataUtils.isFaceMesh(data)) {
-                group.add(ThreeGeometryFactory.createFaceGeometry(data, meshOption));
+                const mesh = ThreeGeometryFactory.createFaceGeometry(data, meshOption);
+                if (material !== undefined) {
+                    // The preview stands in for a body: it wears the body's own material (colour,
+                    // texture, PBR response), cloned so the preview's depth bias cannot leak into
+                    // the shared one. An explicit meshOpacity/unlit option still overrides the
+                    // document material's own settings, as it does for the default preview material.
+                    const source = material as MeshBasicMaterial;
+                    const preview = meshOption?.unlit
+                        ? new MeshBasicMaterial({
+                              color: source.color,
+                              map: source.map,
+                              side: source.side,
+                              opacity: source.opacity,
+                              transparent: source.transparent,
+                          })
+                        : material.clone();
+                    // The preview is a solid result unless explicitly on-top; a document material
+                    // meant for a datum overlay (depthWrite off, polygonOffset on) must not carry
+                    // those rendering hints into the preview.
+                    preview.depthTest = true;
+                    preview.depthWrite = !meshOption?.onTop;
+                    if (!meshOption?.push) {
+                        preview.polygonOffset = false;
+                        preview.polygonOffsetFactor = 0;
+                        preview.polygonOffsetUnits = 0;
+                    }
+                    mesh.material.dispose();
+                    mesh.material = preview;
+                    ThreeGeometryFactory.setMaterialParameter(mesh.material, meshOption);
+                }
+                group.add(mesh);
             }
         });
         this.tempShapes.add(group);
         return group.id;
+    }
+
+    /// The document material a preview stands in for, or none for every other overlay. A body with
+    /// per-face materials has no single material for a remeshed result, so its primary one is used.
+    private previewMaterial(meshOption?: MeshOption): ThreeMaterial | undefined {
+        const id = Array.isArray(meshOption?.materialId) ? meshOption.materialId[0] : meshOption?.materialId;
+        return id === undefined ? undefined : this.materialMap.get(id);
     }
 
     setMeshColor(id: number, color: number): void {

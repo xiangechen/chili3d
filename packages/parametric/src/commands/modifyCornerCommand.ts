@@ -486,7 +486,7 @@ abstract class ModifyCornerFeatureCommand extends MultistepCommand implements Pi
         const shape = cornerRebuilt(target.body, target.feature, this.value, target.body.worldTransform());
         if (shape === undefined) return;
         const owner = this.document.visual.context.getVisual(target.body) as INodeVisual | undefined;
-        const previewId = this.displayWorldMesh(shape);
+        const previewId = this.displayWorldMesh(shape, target.body);
         if (previewId === undefined) return;
 
         // The body is GHOSTED, not hidden: a hidden node cannot be picked, and picking another
@@ -504,12 +504,18 @@ abstract class ModifyCornerFeatureCommand extends MultistepCommand implements Pi
      * The shape is disposed either way: it does not outlive the call, the mesh data having been
      * handed to the viewport first (the same discipline the re-pick previews keep).
      */
-    private displayWorldMesh(shape: IShape): number | undefined {
+    private displayWorldMesh(shape: IShape, body: ParametricBodyNode): number | undefined {
         try {
             const { faces, edges } = shape.mesh;
             const datas = [faces, edges].filter((x) => x !== undefined);
             return datas.length > 0
-                ? this.document.visual.context.displayMesh(datas, { meshOpacity: 1 })
+                ? this.document.visual.context.displayMesh(datas, {
+                      meshOpacity: 1,
+                      // Coplanar with the ghost on every face the rebuild keeps: win that tie,
+                      // and read in the body's own material rather than the neutral face colour.
+                      push: true,
+                      materialId: body.materialId,
+                  })
                 : undefined;
         } finally {
             shape.dispose();

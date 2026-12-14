@@ -180,7 +180,9 @@ export abstract class EdgeCornerCommand extends MultistepCommand {
         this.preview.show(
             this.document,
             [faces, edges].filter((x) => x !== undefined),
-            { ghost: [picked.edges[0].owner], opacity: 1 },
+            // The result keeps the body: it reads in the body's own material, not the preview's
+            // neutral face colour.
+            { ghost: [picked.edges[0].owner], opacity: 1, materialId: node.materialId },
         );
     };
 

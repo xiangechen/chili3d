@@ -44,7 +44,7 @@ export const webmodel_applyCadPatch: (a: number, b: number, c: number, d: number
 export const webmodel_cadEntityInstances: (a: number) => [number, number, number, number];
 export const webmodel_cadSelectionStats: (a: number) => [number, number];
 export const webmodel_cadSelections: (a: number) => [number, number];
-export const webmodel_clearTransientScene: (a: number) => void;
+export const webmodel_clearTransientScene: (a: number, b: number) => [number, number];
 export const webmodel_deferStreamingCapacity: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const webmodel_deferStreamingChunk: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const webmodel_draw: (a: number, b: number, c: number, d: number) => any;
@@ -99,7 +99,7 @@ export const webmodel_setMsaa: (a: number, b: number) => [number, number];
 export const webmodel_setPickCone: (a: number, b: number) => void;
 export const webmodel_setRenderScale: (a: number, b: number) => [number, number];
 export const webmodel_setSection: (a: number, b: number, c: number, d: number) => [number, number, number, number];
-export const webmodel_setTransientScene: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number, number];
+export const webmodel_setTransientScene: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number, number];
 export const webmodel_setViewCamera: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
 export const webmodel_setViewOrthographicCamera: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number];
 export const webmodel_statsJson: (a: number) => [number, number];

@@ -20,18 +20,29 @@ import { keepNonDegenerateSegments } from "./segments";
 import { unsupported } from "./types";
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-/// The engine transient layer's face/line flags: bit0 unlit, bit1 on top, bit2 dashed, bit3 depth push.
+/// The engine transient layer's face/line flags: bit0 unlit, bit1 on top, bit2 dashed,
+/// bit3 coplanar push (annotations only).
 const UNLIT = 1;
 const ON_TOP = 2;
 const DASH = 4;
-/// The semi-transparent original geometry is coplanar with the preview (`displayMesh`): this makes the
-/// ghost win over an opaque preview at the same position, for the same purpose as Three's `polygonOffset -4`.
+/// Coplanar overlay bias: annotation triangles sit on the surface they annotate, so they are
+/// pushed a few depth steps toward the camera (Three's `polygonOffsetFactor = -10`) and do not
+/// write depth. Previews do not use it: the ghost is drawn first without writing depth, so the
+/// later opaque preview overwrites it; a pushed preview face would skip depth write and could not
+/// occlude its own back faces.
 const PUSH = 8;
 /// World-origin axes: Three's `ThreeVisual.initScene` uses `AxesHelper(250)`—solid lines from the origin
 /// 250 mm along each of +X/+Y/+Z, colored pure red/green/blue. The transient layer draws them in world
 /// coordinates and takes part in the depth test normally (occluded by solids), matching Three.
 const AXIS_LENGTH = 250;
 const AXIS_COLORS: readonly [number, number, number] = [0xff0000, 0x00ff00, 0x0000ff];
+
+/// The engine's two transient layers, drawn in index order. The engine always paints a layer's faces,
+/// then its lines, then its points, so a line uploaded after a face still covers it; separating the
+/// on-top visuals into their own layer is the only way an on-top face (a drag arrow) can cover the
+/// base layer's lines (the preview body's edges).
+export const TRANSIENT_BASE_LAYER = 0;
+export const TRANSIENT_OVERLAY_LAYER = 1;
 
 function lineWidthPx(width: number | undefined, pixelRatio: number): number | undefined {
     return width === undefined ? undefined : physicalLineWidthPx(width, pixelRatio);
@@ -152,8 +163,16 @@ class PayloadBuilder {
         }
     }
 
-    /// Semi-transparent original geometry: the color is Three faceTransparent's selectedFaceColor, at
-    /// 10% opacity.
+    /// Semi-transparent original geometry: Three faceTransparent's selectedFaceColor at 10% opacity,
+    /// drawn unlit. A lit ghost takes the transient layer's lighting, which is much harsher than the
+    /// document's, and lands as a dark green film over the geometry; unlit it is one even tint.
+    ///
+    /// Drawn before the preview entries and without a depth bias: the ghost blends first, the
+    /// opaque preview then overwrites it on every pixel the preview covers (kept faces and removed
+    /// geometry that happens to project inside the preview silhouette alike). The ghost therefore
+    /// shows only where the original projects outside the preview — unlike Three, whose depth test
+    /// also blends the ghost over the preview where removed geometry lies in front of it. It does
+    /// not write depth (alpha < 1), so it never occludes transient geometry or lines behind it.
     addGhost(mesh: TransientGhostMesh): void {
         if (!mesh.position.length || !mesh.index.length) return;
         const index = this.appendMesh(mesh.position, mesh.normal, mesh.index);
@@ -163,7 +182,7 @@ class PayloadBuilder {
             transform: [...mesh.transform],
             color: [r, g, b, 0.1],
             emissive: [0, 0, 0],
-            flags: PUSH,
+            flags: UNLIT,
         });
     }
 
@@ -351,12 +370,17 @@ export class GingerTransientRenderer {
         this.entries.clear();
     }
 
-    /// Encode the current entries into one frame of content for the engine's transient layer; `ghosts` is
-    /// the semi-transparent original geometry, `annotations` are the document's annotations (dimension
-    /// lines/arrows/text). `axes` appends the world-origin axes (enabled on the production path; disabled
-    /// by default in tests to keep payload assertions simple). `pixelRatio` converts the CSS-pixel marker
-    /// sizes (`VertexMeshData.size`, Three's `PointsMaterial` semantics) and line widths into physical
-    /// pixels for the engine's screen-space primitives.
+    /// Encode one layer of the current entries for the engine's transient layers; `ghosts` is the
+    /// semi-transparent original geometry, `annotations` are the document's annotations (dimension
+    /// lines/arrows/text). `axes` appends the world-origin axes (enabled on the production path;
+    /// disabled by default in tests to keep payload assertions simple). `pixelRatio` converts the
+    /// CSS-pixel marker sizes (`VertexMeshData.size`, Three's `PointsMaterial` semantics) and line
+    /// widths into physical pixels for the engine's screen-space primitives.
+    ///
+    /// `layer` selects what belongs in the payload. `TRANSIENT_BASE_LAYER` carries previews, ghosts,
+    /// axes, document points and overlays that test depth (sketch constraint colours); the
+    /// `TRANSIENT_OVERLAY_LAYER` carries the on-top visuals — drag arrows and annotations, the things
+    /// that must stay readable over a preview — so their faces paint over the base layer's lines.
     buildPayload(
         ghosts: readonly TransientGhostMesh[] = [],
         axes = false,
@@ -365,12 +389,18 @@ export class GingerTransientRenderer {
         frames: readonly SectionFrameDraw[] = [],
         points: readonly { position: Float32Array; size: number; color: number }[] = [],
         pixelRatio = 1,
+        layer: number = TRANSIENT_BASE_LAYER,
     ): TransientPayload {
         const builder = new PayloadBuilder();
-        if (axes) this.appendAxes(builder);
-        this.appendAnnotations(builder, annotations);
-        for (const frame of frames) this.appendSectionFrame(builder, frame);
+        const overlay = layer === TRANSIENT_OVERLAY_LAYER;
+        if (overlay) {
+            this.appendAnnotations(builder, annotations);
+            for (const frame of frames) this.appendSectionFrame(builder, frame);
+        } else if (axes) {
+            this.appendAxes(builder);
+        }
         for (const edge of edges) {
+            if (edge.onTop !== overlay) continue;
             builder.addLines(
                 edge.segments,
                 edge.color,
@@ -380,7 +410,24 @@ export class GingerTransientRenderer {
                 lineWidthPx(edge.width, pixelRatio),
             );
         }
+        if (!overlay) {
+            // Ghosts go in before the transient entries: a preview that stands in for the result is
+            // coplanar with the ghost on every face the operation keeps, and an equal-depth draw of the
+            // ghost would veil it. Drawn first, the ghost keeps the pixels the preview does not cover —
+            // the material the operation removes — which is what a ghost is for.
+            for (const ghost of ghosts) builder.addGhost(ghost);
+        }
         for (const entry of this.entries.values()) {
+            if (entry.kind === "group" && entry.options?.onTop === undefined) {
+                // Vertex markers default to on-top even without an option, so a mixed group splits
+                // by kind: faces/edges test depth in the base layer, markers join the overlay so
+                // annotations and drag arrows cannot paint over them.
+                const datas = entry.datas.filter((data) => MeshDataUtils.isVertexMesh(data) === overlay);
+                if (datas.length > 0) this.appendGroup(builder, datas, entry.options, pixelRatio);
+                continue;
+            }
+            const entryOnTop = entry.kind !== "lines" && !!entry.options?.onTop;
+            if (entryOnTop !== overlay) continue;
             if (entry.kind === "group") {
                 this.appendGroup(builder, entry.datas, entry.options, pixelRatio);
             }
@@ -405,21 +452,22 @@ export class GingerTransientRenderer {
                 );
             }
         }
-        for (const ghost of ghosts) builder.addGhost(ghost);
-        // Standalone points in the document use the same implementation as transient vertex markers
-        // (world position plus a CSS-pixel diameter scaled by the canvas ratio).
-        for (const point of points) {
-            this.appendVertices(
-                builder,
-                {
-                    position: point.position,
-                    range: [],
-                    size: point.size,
-                    color: point.color,
-                } as VertexMeshData,
-                undefined,
-                pixelRatio,
-            );
+        if (!overlay) {
+            // Standalone points in the document use the same implementation as transient vertex markers
+            // (world position plus a CSS-pixel diameter scaled by the canvas ratio).
+            for (const point of points) {
+                this.appendVertices(
+                    builder,
+                    {
+                        position: point.position,
+                        range: [],
+                        size: point.size,
+                        color: point.color,
+                    } as VertexMeshData,
+                    undefined,
+                    pixelRatio,
+                );
+            }
         }
         return builder.build();
     }

@@ -192,13 +192,23 @@ export class ValueArrowPickHandler extends SubshapeSelectionHandler {
 
         const data = this.callbacks.arrowData();
         if (data !== undefined) {
-            if (view !== undefined) this.updateArrowScale(view, data);
+            // A value change from the panel (or the preview refresher) arrives without a view;
+            // the remembered one keeps the arrow at its fixed pixel size anyway.
+            const scaleView = view ?? this._cameraView;
+            if (scaleView !== undefined) this.updateArrowScale(scaleView, data);
             const length = this._arrowLength ?? ARROW_LENGTH;
             const start = data.anchor.add(data.direction.multiply(data.value));
             const color = this._hovered ? ARROW_HOVER_COLOR : ARROW_COLOR;
             for (const mesh of arrowMeshes(start, data.direction, length, color)) {
                 this._arrowIds.push(
-                    this.document.visual.context.displayMesh([mesh], { meshOpacity: 1, onTop: true }),
+                    this.document.visual.context.displayMesh([mesh], {
+                        meshOpacity: 1,
+                        onTop: true,
+                        // The arrow's colour IS its state (blue, lighter while hovered): lit, the
+                        // transient layer's shading darkens it and the normal state reads as a
+                        // thinner, smaller arrow than the hovered one.
+                        unlit: true,
+                    }),
                 );
             }
         }
@@ -226,6 +236,10 @@ export class ValueArrowPickHandler extends SubshapeSelectionHandler {
 
     /** Adapts the world-space arrow length so the arrow renders at a fixed pixel size. */
     private updateArrowScale(view: IView, data: ValueArrowData) {
+        // Track the camera from the arrow's first frame: its world length is what keeps it at a
+        // fixed pixel size, and waiting for the first pointer event left a zoom before it with the
+        // old length — the arrow shrank on screen until a hover rebuilt it.
+        this.trackCamera(view);
         const length = pxSizedArrowLength(view, data.anchor, data.direction);
         if (length !== undefined) this._arrowLength = length;
     }

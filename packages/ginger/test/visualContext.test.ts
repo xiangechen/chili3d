@@ -20,6 +20,7 @@ import {
     SectionPlaneNode,
     ShapeTypes,
     TextAnnotation,
+    VisualConfig,
     VisualStates,
     XYZ,
 } from "@chili3d/core";
@@ -28,6 +29,7 @@ import type { WebModel } from "../lib/ginger_web";
 import { type AnnotationCamera, annotationDraws } from "../src/annotations";
 import type { AssemblyMeshLoadResult, IAssemblyMeshLoader } from "../src/assemblyMeshLoader";
 import { GingerHighlighter } from "../src/highlighter";
+import { TRANSIENT_BASE_LAYER, TRANSIENT_OVERLAY_LAYER } from "../src/transientRenderer";
 import type { GingerDocument } from "../src/types";
 import { GingerVisualContext } from "../src/visualContext";
 import { GHOST_FLAG, type GingerVisualObject, HIDDEN_FLAG } from "../src/visualObject";
@@ -688,14 +690,25 @@ describe("GingerVisualContext incremental editing", () => {
         context.redrawNode([node]);
 
         const setTransientScene = rs.fn(
-            (_json: string, _v: Float32Array, _i: Uint32Array, _s: Float32Array, _p: Float32Array) => "ok",
+            (
+                _layer: number,
+                _json: string,
+                _v: Float32Array,
+                _i: Uint32Array,
+                _s: Float32Array,
+                _p: Float32Array,
+            ) => "ok",
         );
         const renderer = { setTransientScene } as unknown as WebModel;
         context.flushTransient(renderer);
-        expect(setTransientScene).toHaveBeenCalledTimes(1);
-        const [json, , , segments, points] = setTransientScene.mock.calls[0];
-        // The five-argument contract: geometry binary slices plus the screen-space point buffer.
-        expect(setTransientScene.mock.calls[0]).toHaveLength(5);
+        // Both layers are published: the base layer with the content, the overlay layer empty (which
+        // is also how a stale on-top handle is cleared).
+        expect(setTransientScene).toHaveBeenCalledTimes(2);
+        const [baseLayer, json, , , segments, points] = setTransientScene.mock.calls[0];
+        // The six-argument contract: layer index, geometry binary slices plus the screen-space point buffer.
+        expect(setTransientScene.mock.calls[0]).toHaveLength(6);
+        expect(baseLayer).toBe(TRANSIENT_BASE_LAYER);
+        expect(setTransientScene.mock.calls[1][0]).toBe(TRANSIENT_OVERLAY_LAYER);
         // The three world origin axes come first, followed by the document transient visual's single line.
         expect(JSON.parse(json).lineRuns).toHaveLength(4);
         expect(segments.length).toBe(28);
@@ -703,10 +716,48 @@ describe("GingerVisualContext incremental editing", () => {
         expect(points.length).toBe(0);
         // When the content has not changed, nothing is republished.
         context.flushTransient(renderer);
-        expect(setTransientScene).toHaveBeenCalledTimes(1);
+        expect(setTransientScene).toHaveBeenCalledTimes(2);
         // The transient visual is no longer in the document scene, so structural changes can still go through
         // a partial patch.
         expect(context.buildPatch()).toBeDefined();
+        context.dispose();
+    });
+
+    test("a preview that stands in for a body draws in the body's material colour", () => {
+        const document = new TestDocument();
+        document.modelManager.materials.push(
+            new Material({ document, id: "painted", name: "painted", color: 0xff0000 }),
+        );
+        const context = new GingerVisualContext(document);
+        const preview = {
+            position: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+            normal: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+            uv: new Float32Array([0, 0, 1, 0, 0, 1]),
+            index: new Uint32Array([0, 1, 2]),
+            range: [],
+            groups: [],
+            color: VisualConfig.defaultFaceColor,
+        };
+        context.displayMesh([preview], { meshOpacity: 1, materialId: "painted" });
+
+        const setTransientScene = rs.fn(
+            (
+                _layer: number,
+                _json: string,
+                _v: Float32Array,
+                _i: Uint32Array,
+                _s: Float32Array,
+                _p: Float32Array,
+            ) => "ok",
+        );
+        context.flushTransient({ setTransientScene } as unknown as WebModel);
+        const json = JSON.parse(setTransientScene.mock.calls[0][1]) as {
+            faces: { color: number[] }[];
+        };
+        expect(json.faces).toHaveLength(1);
+        expect(json.faces[0].color).toEqual([1, 0, 0, 1]);
+        // The caller's mesh data keeps its colour; only the transient copy is recoloured.
+        expect(preview.color).toBe(VisualConfig.defaultFaceColor);
         context.dispose();
     });
 
@@ -734,12 +785,27 @@ describe("GingerVisualContext incremental editing", () => {
         expect(context.sceneRevision).toBe(revision);
 
         const setTransientScene = rs.fn(
-            (_json: string, _v: Float32Array, _i: Uint32Array, _s: Float32Array, _p: Float32Array) => "ok",
+            (
+                _layer: number,
+                _json: string,
+                _v: Float32Array,
+                _i: Uint32Array,
+                _s: Float32Array,
+                _p: Float32Array,
+            ) => "ok",
         );
         const renderer = { setTransientScene } as unknown as WebModel;
         context.flushTransient(renderer);
-        expect(setTransientScene).toHaveBeenCalledTimes(1);
+        expect(setTransientScene).toHaveBeenCalledTimes(2);
         expect(context.annotationStats()).toEqual({ annotations: 1, segments: 3, triangles: 2 });
+        // The annotation geometry is published in the overlay layer, above any preview below it.
+        expect(setTransientScene.mock.calls[1][0]).toBe(TRANSIENT_OVERLAY_LAYER);
+        const overlayJson = JSON.parse(setTransientScene.mock.calls[1][1]) as {
+            faces: unknown[];
+            lineRuns: unknown[];
+        };
+        expect(overlayJson.faces).toHaveLength(1);
+        expect(overlayJson.lineRuns.length).toBeGreaterThan(0);
 
         // The camera moves to the other side of the annotation plane: the transient layer is not dirty, but
         // the text mirror bit changed, so it still must be re-uploaded.
@@ -754,18 +820,18 @@ describe("GingerVisualContext incremental editing", () => {
             up: XYZ.unitZ,
         };
         context.flushTransient(renderer, above);
-        expect(setTransientScene).toHaveBeenCalledTimes(2);
+        expect(setTransientScene).toHaveBeenCalledTimes(4);
         context.flushTransient(renderer, below);
-        expect(setTransientScene).toHaveBeenCalledTimes(3);
+        expect(setTransientScene).toHaveBeenCalledTimes(6);
         context.flushTransient(renderer, below);
-        expect(setTransientScene).toHaveBeenCalledTimes(3);
+        expect(setTransientScene).toHaveBeenCalledTimes(6);
 
         // Removing the annotation likewise only re-uploads the transient layer.
         context.removeNode([annotation]);
         expect(context.sceneRevision).toBe(revision);
         context.flushTransient(renderer, below);
         expect(context.annotationStats()).toEqual({ annotations: 0, segments: 0, triangles: 0 });
-        expect(setTransientScene).toHaveBeenCalledTimes(4);
+        expect(setTransientScene).toHaveBeenCalledTimes(8);
         context.dispose();
     });
 
@@ -798,11 +864,19 @@ describe("GingerVisualContext incremental editing", () => {
         context.displayMesh([MeshDataUtils.createVertexMesh(XYZ.zero, 6, 0x33ff33)]);
 
         const setTransientScene = rs.fn(
-            (_json: string, _v: Float32Array, _i: Uint32Array, _s: Float32Array, _p: Float32Array) => "ok",
+            (
+                _layer: number,
+                _json: string,
+                _v: Float32Array,
+                _i: Uint32Array,
+                _s: Float32Array,
+                _p: Float32Array,
+            ) => "ok",
         );
         const renderer = { setTransientScene } as unknown as WebModel;
         context.flushTransient(renderer);
-        const json = JSON.parse(setTransientScene.mock.calls[0][0]) as {
+        expect(setTransientScene).toHaveBeenCalledTimes(2);
+        const json = JSON.parse(setTransientScene.mock.calls[0][1]) as {
             lineRuns: { color: number[]; count: number; width?: number; flags: number }[];
         };
         // After the three world axes come two overlay segments whose colors are the per-segment colors.
@@ -817,8 +891,10 @@ describe("GingerVisualContext incremental editing", () => {
         // A plain node is not on-top, so neither is its overlay (UNLIT only).
         expect(json.lineRuns.slice(3).map((run) => run.flags)).toEqual([1, 1]);
 
-        // The point goes out in the fifth (screen-space) buffer with its pixel diameter intact.
-        expect(Array.from(setTransientScene.mock.calls[0][4])).toEqual([0, 0, 0, 6]);
+        // The point goes out in the overlay layer's screen-space (5th argument) buffer with its
+        // pixel diameter intact; vertex markers default to on-top.
+        expect(setTransientScene.mock.calls[1][0]).toBe(TRANSIENT_OVERLAY_LAYER);
+        expect(Array.from(setTransientScene.mock.calls[1][5])).toEqual([0, 0, 0, 6]);
         // Point size no longer depends on the camera scale: camera changes that only alter the
         // world units per pixel (a zoom) must not re-upload the transient layer.
         const zoomedIn: AnnotationCamera = {
@@ -827,14 +903,14 @@ describe("GingerVisualContext incremental editing", () => {
             up: XYZ.unitZ,
         };
         context.flushTransient(renderer, zoomedIn);
-        expect(setTransientScene).toHaveBeenCalledTimes(1);
+        expect(setTransientScene).toHaveBeenCalledTimes(2);
         const zoomedOut: AnnotationCamera = {
             eye: new XYZ(0, 0, 5000),
             forward: new XYZ(0, 0, -1),
             up: XYZ.unitZ,
         };
         context.flushTransient(renderer, zoomedOut);
-        expect(setTransientScene).toHaveBeenCalledTimes(1);
+        expect(setTransientScene).toHaveBeenCalledTimes(2);
 
         // An explicit per-edge width is carried onto the overlay instead of the default.
         const edgeMesh = solid.mesh.edges;
@@ -842,21 +918,27 @@ describe("GingerVisualContext incremental editing", () => {
         edgeMesh.lineWidth = 3;
         context.touchTransient();
         context.flushTransient(renderer);
-        expect(setTransientScene).toHaveBeenCalledTimes(2);
-        const explicit = JSON.parse(setTransientScene.mock.calls[1][0]) as {
+        expect(setTransientScene).toHaveBeenCalledTimes(4);
+        const explicit = JSON.parse(setTransientScene.mock.calls[2][1]) as {
             lineRuns: { width?: number }[];
         };
         expect(explicit.lineRuns.slice(3).map((run) => run.width)).toEqual([3, 3]);
 
         // A sketch being edited is on-top, and its document line is drawn at the near plane: an
         // overlay at the true depth loses to it, so the overlay carries the on-top flag as well.
+        // On-top overlays move to the overlay engine layer, after the axes-free base layer.
         context.setNodeOnTop([node], true);
         context.flushTransient(renderer);
-        expect(setTransientScene).toHaveBeenCalledTimes(3);
-        const onTop = JSON.parse(setTransientScene.mock.calls[2][0]) as {
+        expect(setTransientScene).toHaveBeenCalledTimes(6);
+        const onTopBase = JSON.parse(setTransientScene.mock.calls[4][1]) as {
+            lineRuns: unknown[];
+        };
+        expect(onTopBase.lineRuns).toHaveLength(3);
+        const onTop = JSON.parse(setTransientScene.mock.calls[5][1]) as {
             lineRuns: { flags: number }[];
         };
-        expect(onTop.lineRuns.slice(3).map((run) => run.flags)).toEqual([3, 3]);
+        expect(setTransientScene.mock.calls[5][0]).toBe(TRANSIENT_OVERLAY_LAYER);
+        expect(onTop.lineRuns.map((run) => run.flags)).toEqual([3, 3]);
         context.dispose();
     });
 
@@ -866,21 +948,29 @@ describe("GingerVisualContext incremental editing", () => {
         context.displayMesh([MeshDataUtils.createVertexMesh(XYZ.zero, 5, 0x33ff33)]);
 
         const setTransientScene = rs.fn(
-            (_json: string, _v: Float32Array, _i: Uint32Array, _s: Float32Array, _p: Float32Array) => "ok",
+            (
+                _layer: number,
+                _json: string,
+                _v: Float32Array,
+                _i: Uint32Array,
+                _s: Float32Array,
+                _p: Float32Array,
+            ) => "ok",
         );
         const renderer = { setTransientScene } as unknown as WebModel;
         context.flushTransient(renderer, undefined, 1);
-        expect(setTransientScene).toHaveBeenCalledTimes(1);
-        expect(Array.from(setTransientScene.mock.calls[0][4])).toEqual([0, 0, 0, 5]);
+        expect(setTransientScene).toHaveBeenCalledTimes(2);
+        expect(setTransientScene.mock.calls[1][0]).toBe(TRANSIENT_OVERLAY_LAYER);
+        expect(Array.from(setTransientScene.mock.calls[1][5])).toEqual([0, 0, 0, 5]);
 
         // The same ratio does not need another upload.
         context.flushTransient(renderer, undefined, 1);
-        expect(setTransientScene).toHaveBeenCalledTimes(1);
+        expect(setTransientScene).toHaveBeenCalledTimes(2);
 
         // Moving to a 2× display resizes the markers, so the cached upload is stale.
         context.flushTransient(renderer, undefined, 2);
-        expect(setTransientScene).toHaveBeenCalledTimes(2);
-        expect(Array.from(setTransientScene.mock.calls[1][4])).toEqual([0, 0, 0, 10]);
+        expect(setTransientScene).toHaveBeenCalledTimes(4);
+        expect(Array.from(setTransientScene.mock.calls[3][5])).toEqual([0, 0, 0, 10]);
 
         // A camera-only change (a zoom) keeps the physical point size, so it must not re-upload.
         const zoomedIn: AnnotationCamera = {
@@ -889,7 +979,7 @@ describe("GingerVisualContext incremental editing", () => {
             up: XYZ.unitZ,
         };
         context.flushTransient(renderer, zoomedIn, 2);
-        expect(setTransientScene).toHaveBeenCalledTimes(2);
+        expect(setTransientScene).toHaveBeenCalledTimes(4);
         context.dispose();
     });
 });
@@ -1516,11 +1606,19 @@ describe("GingerVisualContext isolation", () => {
         context.addNode([node]);
         context.buildScene();
         const setTransientScene = rs.fn(
-            (_json: string, _v: Float32Array, _i: Uint32Array, _s: Float32Array, _p: Float32Array) => "ok",
+            (
+                _layer: number,
+                _json: string,
+                _v: Float32Array,
+                _i: Uint32Array,
+                _s: Float32Array,
+                _p: Float32Array,
+            ) => "ok",
         );
         const renderer = { setTransientScene } as unknown as WebModel;
         context.flushTransient(renderer);
-        const visible = JSON.parse(setTransientScene.mock.calls[0][0]) as { lineRuns: unknown[] };
+        // Both layers are uploaded per flush; the base layer comes first.
+        const visible = JSON.parse(setTransientScene.mock.calls[0][1]) as { lineRuns: unknown[] };
         // Three world axes plus the two per-segment overlay lines.
         expect(visible.lineRuns).toHaveLength(5);
 
@@ -1528,7 +1626,7 @@ describe("GingerVisualContext isolation", () => {
         // keep floating over the rest of the scene.
         context.isolate([]);
         context.flushTransient(renderer);
-        const isolated = JSON.parse(setTransientScene.mock.calls[1][0]) as { lineRuns: unknown[] };
+        const isolated = JSON.parse(setTransientScene.mock.calls[2][1]) as { lineRuns: unknown[] };
         expect(isolated.lineRuns).toHaveLength(3);
         context.dispose();
     });
@@ -1635,23 +1733,24 @@ describe("GingerVisualContext annotation picking", () => {
         expect(targets[0].visual).toBe(visual);
         expect(targets[0].segments.length).toBeGreaterThan(0);
 
-        const upload = rs.fn((_json: string) => "ok");
+        // The annotation geometry is published in the overlay layer: calls[1] of each flush.
+        const upload = rs.fn((_layer: number, _json: string) => "ok");
         const renderer = { setTransientScene: upload } as unknown as WebModel;
         context.flushTransient(renderer);
-        expect(upload).toHaveBeenCalledTimes(1);
-        const before = JSON.parse(upload.mock.calls[0][0]);
+        expect(upload).toHaveBeenCalledTimes(2);
+        const before = JSON.parse(upload.mock.calls[1][1]);
 
         context.setAnnotationState(annotation, VisualStates.edgeSelected);
         context.flushTransient(renderer);
-        expect(upload).toHaveBeenCalledTimes(2);
-        const after = JSON.parse(upload.mock.calls[1][0]);
+        expect(upload).toHaveBeenCalledTimes(4);
+        const after = JSON.parse(upload.mock.calls[3][1]);
         // Once selected, the dimension line switches to the selection color, which differs from the
         // annotation's own color.
         expect(after.lineRuns).not.toEqual(before.lineRuns);
 
         context.setAnnotationState(annotation, VisualStates.normal);
         context.flushTransient(renderer);
-        const restored = JSON.parse(upload.mock.calls[2][0]);
+        const restored = JSON.parse(upload.mock.calls[5][1]);
         expect(restored.lineRuns).toEqual(before.lineRuns);
         context.dispose();
     });

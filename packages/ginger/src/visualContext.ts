@@ -20,6 +20,7 @@ import {
     isReferenceGeometryNode,
     Logger,
     type Matrix4,
+    MeshDataUtils,
     type MeshLike,
     MeshNode,
     type MeshOption,
@@ -56,7 +57,7 @@ import {
 import { GingerHighlighter } from "./highlighter";
 import { GingerIdMap } from "./idMap";
 import { OccMeshLoader } from "./occMeshLoader";
-import { edgeColorRuns, type GingerPatchCandidate, SceneAdapter } from "./sceneAdapter";
+import { edgeColorRuns, type GingerPatchCandidate, parseColorHex, SceneAdapter } from "./sceneAdapter";
 import {
     type SectionMeshInput,
     sectionEdgePositions,
@@ -66,7 +67,7 @@ import {
 } from "./sectionEdges";
 import { type SectionFrameDraw, sectionFrameDraws } from "./sectionFrame";
 import type { TransientGhostMesh, TransientLineOverlay } from "./transientRenderer";
-import { GingerTransientRenderer } from "./transientRenderer";
+import { GingerTransientRenderer, TRANSIENT_BASE_LAYER, TRANSIENT_OVERLAY_LAYER } from "./transientRenderer";
 import type { GingerDocument, GingerPatchResult } from "./types";
 import { unsupported } from "./types";
 import type { GingerRendererOptions } from "./visual";
@@ -898,8 +899,10 @@ export class GingerVisualContext implements IVisualContext {
     }
 
     /// Hand transient visuals (previews, snap hints, semi-transparent original geometry), per-segment
-    /// edge colors, and document annotations to the engine's transient layer. `pixelRatio` is the
-    /// canvas's quantized physical-pixels-per-CSS-pixel ratio: marker sizes and line widths are scaled by it.
+    /// edge colors, and document annotations to the engine's two transient layers, base (previews,
+    /// ghosts, axes, document points) then overlay (on-top handles and annotations). `pixelRatio` is
+    /// the canvas's quantized physical-pixels-per-CSS-pixel ratio: marker sizes and line widths are
+    /// scaled by it.
     flushTransient(renderer: WebModel, camera?: AnnotationCamera, pixelRatio = 1): void {
         const draws = annotationDraws(this.annotationMap.values(), camera, (node) =>
             this.annotationColor(node),
@@ -918,22 +921,34 @@ export class GingerVisualContext implements IVisualContext {
         if (!stale) return;
         const edges = this.edgeOverlays();
         const frames = this.sectionFrameValues;
-        const payload = this.transient.buildPayload(
-            this.ghostMeshes(),
-            true,
-            draws,
-            edges,
-            frames,
-            this.documentPoints(),
-            pixelRatio,
-        );
-        renderer.setTransientScene(
-            payload.json,
-            payload.vertices,
-            payload.indices,
-            payload.segments,
-            payload.points,
-        );
+        const ghosts = this.ghostMeshes();
+        const points = this.documentPoints();
+        // The engine paints a layer's faces before its lines, so within one layer the preview body's
+        // edges would always be drawn over the drag arrow. The arrow and the annotations live in the
+        // overlay layer instead, whose faces paint after the base layer's lines — and, in the 4×
+        // display path, after the selection overlay the engine draws between the two layers, so the
+        // selected edge's highlight no longer shows through the arrow either. The overlay layer is
+        // uploaded even when empty: that is what clears a stale arrow when a drag ends.
+        for (const layer of [TRANSIENT_BASE_LAYER, TRANSIENT_OVERLAY_LAYER]) {
+            const payload = this.transient.buildPayload(
+                ghosts,
+                true,
+                draws,
+                edges,
+                frames,
+                points,
+                pixelRatio,
+                layer,
+            );
+            renderer.setTransientScene(
+                layer,
+                payload.json,
+                payload.vertices,
+                payload.indices,
+                payload.segments,
+                payload.points,
+            );
+        }
         this.transientDirty = false;
         this.transientOwner = renderer;
         this.transientPixelRatio = pixelRatio;
@@ -1965,9 +1980,28 @@ export class GingerVisualContext implements IVisualContext {
     }
 
     displayMesh(datas: ShapeMeshData[], meshOption?: MeshOption): number {
-        const id = this.transient.displayMesh(datas, meshOption);
+        const id = this.transient.displayMesh(this.previewDatas(datas, meshOption), meshOption);
         this.markTransientDirty();
         return id;
+    }
+
+    /// The transient layer has no material model: a face carries one colour and the engine lights
+    /// it with its own rig, without textures or PBR response. A preview that stands in for a body
+    /// therefore goes in the body's base colour — the closest that layer reaches to its material.
+    private previewDatas(datas: ShapeMeshData[], meshOption?: MeshOption): ShapeMeshData[] {
+        const color = this.previewColor(meshOption?.materialId);
+        if (color === undefined) return datas;
+        return datas.map((data) =>
+            MeshDataUtils.isFaceMesh(data) ? ({ ...data, color } as ShapeMeshData) : data,
+        );
+    }
+
+    private previewColor(materialId?: string | string[]): number | undefined {
+        const id = Array.isArray(materialId) ? materialId[0] : materialId;
+        if (id === undefined) return undefined;
+        const material = this.document.modelManager.materials.find((item) => item.id === id);
+        if (material === undefined) return undefined;
+        return parseColorHex(material.color);
     }
 
     setMeshColor(id: number, color: number): void {

@@ -6,6 +6,7 @@ import { TestDocument } from "@chili3d/core/test-utils";
 import type { WebModel } from "../lib/ginger_web";
 import type { GingerHighlighter } from "../src/highlighter";
 import { GingerSharedContext } from "../src/sharedContext";
+import { TRANSIENT_OVERLAY_LAYER } from "../src/transientRenderer";
 import type { GingerView } from "../src/view";
 import { GingerVisualContext } from "../src/visualContext";
 
@@ -55,7 +56,14 @@ function modelMock() {
         setEdgeCullPixels: rs.fn((_pixels: number) => {}),
         setEdgeColor: rs.fn((_red: number, _green: number, _blue: number) => {}),
         setTransientScene: rs.fn(
-            (_json: string, _v: Float32Array, _i: Uint32Array, _s: Float32Array, _p: Float32Array) => "ok",
+            (
+                _layer: number,
+                _json: string,
+                _v: Float32Array,
+                _i: Uint32Array,
+                _s: Float32Array,
+                _p: Float32Array,
+            ) => "ok",
         ),
         setBackgroundTransparent: rs.fn((_enabled: boolean) => {}),
         setEdgeWidth: rs.fn((_width: number) => {}),
@@ -572,8 +580,11 @@ describe("GingerSharedContext", () => {
 
         await shared.enqueue(primary);
 
-        expect(calls.setTransientScene).toHaveBeenCalledTimes(1);
-        expect(Array.from(calls.setTransientScene.mock.calls[0][4])).toEqual([0, 0, 0, 10]);
+        // Both engine transient layers are published: the marker defaults to on-top and goes to the
+        // overlay layer.
+        expect(calls.setTransientScene).toHaveBeenCalledTimes(2);
+        expect(calls.setTransientScene.mock.calls[1][0]).toBe(TRANSIENT_OVERLAY_LAYER);
+        expect(Array.from(calls.setTransientScene.mock.calls[1][5])).toEqual([0, 0, 0, 10]);
         context.dispose();
     });
 
