@@ -204,6 +204,17 @@ describe("GingerCpuPicker", () => {
         ).toEqual([]);
     });
 
+    test("keeps a locked visual pickable, as Three's raycast does", () => {
+        const { near, far, picker, centerRay, projection } = fixture();
+        near.visual.locked = true;
+
+        expect(picker.pickVisuals(centerRay(), 100, 100, projection)).toEqual([near.visual, far.visual]);
+        expect(
+            picker.pick(centerRay(), 100, 100, ShapeTypes.face, projection).map((hit) => hit.shape),
+        ).toEqual([near.face, far.face]);
+        expect(picker.rect(rectAround(100, 100), ShapeTypes.shape, projection)).toHaveLength(2);
+    });
+
     test("continues through rejected shapes and nodes", () => {
         const { near, far, picker, centerRay, projection } = fixture();
         const faces = picker.pick(centerRay(), 100, 100, ShapeTypes.face, projection, {

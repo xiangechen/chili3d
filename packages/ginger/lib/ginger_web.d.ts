@@ -366,6 +366,14 @@ export class WebModel {
     undoEdit(): Promise<string>;
     updateAnnotation(index: number, generation: number, json: string): string;
     /**
+     * 批量设置实例 flags：`payload` 是 little-endian 的 `(index: u32, flags: u32)` 定长记录。
+     *
+     * 编辑会话锁定/解锁会改掉整个文档的实例 flags。这条路径不经过 `updateInstances` 的
+     * JSON（10 万条对象），也不走逐槽的 refit/背面/CAD 映射校验：flags 不改变包围盒与
+     * region，直接重写 SoA flags 区里覆盖到的连续段并重绘一帧。
+     */
+    updateInstanceFlagsBinary(payload: Uint8Array): Promise<string>;
+    /**
      * 合并提交一帧内的实例变换与 flags；全部输入预检后只同步、上传并绘制一次。
      */
     updateInstances(json: string): Promise<string>;
@@ -514,6 +522,7 @@ export interface InitOutput {
     readonly webmodel_statsJson: (a: number) => [number, number];
     readonly webmodel_undoEdit: (a: number) => any;
     readonly webmodel_updateAnnotation: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly webmodel_updateInstanceFlagsBinary: (a: number, b: number, c: number) => any;
     readonly webmodel_updateInstances: (a: number, b: number, c: number) => any;
     readonly webmodel_validateAnnotations: (a: number) => any;
     readonly webmodel_validateScene: (a: number) => any;
@@ -521,10 +530,10 @@ export interface InitOutput {
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___js_sys_19083a7a31dfa9ad___Function_fn_wasm_bindgen_dac1bbe17b7ddd8d___JsValue_____wasm_bindgen_dac1bbe17b7ddd8d___sys__Undefined___js_sys_19083a7a31dfa9ad___Function_fn_wasm_bindgen_dac1bbe17b7ddd8d___JsValue_____wasm_bindgen_dac1bbe17b7ddd8d___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___JsValue__core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___sys__JsNullable_wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true_: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___sys__JsNullable_wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true__110: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___sys__JsNullable_wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true__111: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wasm_bindgen_dac1bbe17b7ddd8d___sys__JsNullable_wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_d941ad8722425d2e___result__Result_____wasm_bindgen_dac1bbe17b7ddd8d___JsError___true__112: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true__109: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_dac1bbe17b7ddd8d___convert__closures_____invoke___wgpu_5c5cbce1ec808efb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true__110: (a: number, b: number, c: any) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_exn_store: (a: number) => void;

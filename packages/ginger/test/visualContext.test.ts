@@ -30,7 +30,7 @@ import type { AssemblyMeshLoadResult, IAssemblyMeshLoader } from "../src/assembl
 import { GingerHighlighter } from "../src/highlighter";
 import type { GingerDocument } from "../src/types";
 import { GingerVisualContext } from "../src/visualContext";
-import type { GingerVisualObject } from "../src/visualObject";
+import { GHOST_FLAG, type GingerVisualObject, HIDDEN_FLAG } from "../src/visualObject";
 
 function addSolid(context: GingerVisualContext, document: TestDocument) {
     const solid = new MockShape({ id: "solid" });
@@ -227,6 +227,89 @@ describe("GingerVisualContext incremental editing", () => {
         expect(rebuilt.instances[0].flags).toBe((1 << 4) + (1 << 5));
         expect(rebuilt.lineInstances[0].flags).toBe((1 << 4) + (1 << 5));
         expect(initial.meshes[0].key).toBe(rebuilt.meshes[0].key);
+        context.dispose();
+    });
+
+    test("sends locked-only changes as one binary flag batch", async () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        const node = addSolid(context, document);
+        context.buildScene();
+        const entityId = (context.getVisual(node) as GingerVisualObject).metadata!.entityId;
+        context.applyInstanceMapping({ [entityId]: { surface: [0], line: [1] } });
+        const updateInstances = rs.fn(async (_json: string) => "Refitted");
+        const updateInstanceFlagsBinary = rs.fn(async (_payload: Uint8Array) => "Refitted");
+        const renderer = { updateInstances, updateInstanceFlagsBinary } as unknown as WebModel;
+        const transientRevision = context.transientRevision;
+
+        // Locking is what an edit session does to every other visual. It changes the instance
+        // flags the shader paints grey, so it still uploads — as fixed pairs, not JSON, and
+        // without re-sending the transient layer.
+        const visual = context.getVisual(node) as GingerVisualObject;
+        visual.locked = true;
+        await context.syncIncremental(renderer);
+
+        expect(updateInstances).not.toHaveBeenCalled();
+        expect(updateInstanceFlagsBinary).toHaveBeenCalledTimes(1);
+        const payload = updateInstanceFlagsBinary.mock.calls[0][0];
+        const words = new Uint32Array(payload.buffer, payload.byteOffset, payload.byteLength / 4);
+        expect([...words]).toEqual([0, 1 << 5, 1, 1 << 5]);
+        expect(context.transientRevision).toBe(transientRevision);
+        expect(visual.flags).toBe(1 << 5);
+        context.dispose();
+    });
+
+    test("binary flag batch keeps the wireframe and ghost bits on surfaces", async () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        const node = addSolid(context, document);
+        context.buildScene();
+        const entityId = (context.getVisual(node) as GingerVisualObject).metadata!.entityId;
+        context.applyInstanceMapping({ [entityId]: { surface: [0], line: [1] } });
+        const updateInstances = rs.fn(async (_json: string) => "Refitted");
+        const updateInstanceFlagsBinary = rs.fn(async (_payload: Uint8Array) => "Refitted");
+        const renderer = { updateInstances, updateInstanceFlagsBinary } as unknown as WebModel;
+
+        const visual = context.getVisual(node) as GingerVisualObject;
+        visual.ghostFaces = true;
+        visual.locked = true;
+        context.setFacesVisible(false);
+        await context.syncIncremental(renderer);
+
+        expect(updateInstances).not.toHaveBeenCalled();
+        const payload = updateInstanceFlagsBinary.mock.calls[0][0];
+        const words = new Uint32Array(payload.buffer, payload.byteOffset, payload.byteLength / 4);
+        expect(words[1]).toBe((1 << 5) | HIDDEN_FLAG | GHOST_FLAG);
+        expect(words[3]).toBe(1 << 5);
+        context.dispose();
+    });
+
+    test("re-queues transforms and flags when the binary flag upload fails", async () => {
+        const document = new TestDocument();
+        const context = new GingerVisualContext(document);
+        const node = addSolid(context, document);
+        context.buildScene();
+        const entityId = (context.getVisual(node) as GingerVisualObject).metadata!.entityId;
+        context.applyInstanceMapping({ [entityId]: { surface: [0], line: [1] } });
+        let fail = true;
+        const updateInstances = rs.fn(async (_json: string) => "Refitted");
+        const updateInstanceFlagsBinary = rs.fn(async (_payload: Uint8Array) => {
+            if (fail) throw new Error("flags failed");
+            return "Refitted";
+        });
+        const renderer = { updateInstances, updateInstanceFlagsBinary } as unknown as WebModel;
+
+        node.transform = Matrix4.fromTranslation(4, 5, 6);
+        (context.getVisual(node) as GingerVisualObject).locked = true;
+        await expect(context.syncIncremental(renderer)).rejects.toThrow("flags failed");
+
+        fail = false;
+        await context.syncIncremental(renderer);
+        expect(updateInstances).toHaveBeenCalledTimes(2);
+        expect(updateInstanceFlagsBinary).toHaveBeenCalledTimes(2);
+        const retried = updateInstanceFlagsBinary.mock.calls[1][0];
+        const words = new Uint32Array(retried.buffer, retried.byteOffset, retried.byteLength / 4);
+        expect([...words]).toEqual([0, 1 << 5, 1, 1 << 5]);
         context.dispose();
     });
 

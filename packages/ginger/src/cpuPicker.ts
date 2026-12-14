@@ -230,6 +230,8 @@ export class GingerCpuPicker {
 
     private eligible(entity: GingerVisualEntity, filters: CpuPickFilters): boolean {
         return (
+            // Locked visuals stay pickable, as Three's `initIntersectableShapes` only filters
+            // visibility: the lock is a display state, not a picking one.
             entity.owner.pickable(filters.includeHiddenVisuals) &&
             entity.mesh !== undefined &&
             (!filters.candidateEntityIds ||

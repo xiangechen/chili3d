@@ -117,6 +117,11 @@ export class GingerVisualEntity {
     }
 }
 
+/// Which state a visual's flag callback reports. Every kind reaches the engine, but `locked` travels
+/// through the cheaper binary flag batch (and skips the transient re-upload) while the others also
+/// refresh the transient layer, so the context has to tell them apart.
+export type VisualFlagKind = "visible" | "ghost" | "onTop" | "isolated" | "locked";
+
 export class GingerVisualObject implements INodeVisual {
     entities: GingerVisualEntity[] = [];
     shapeDirty = false;
@@ -131,7 +136,7 @@ export class GingerVisualObject implements INodeVisual {
 
     constructor(
         readonly node: VisualNode,
-        private readonly onFlagsChanged: () => void,
+        private readonly onFlagsChanged: (kind: VisualFlagKind) => void,
     ) {}
 
     get metadata(): GingerEntityMetadata | undefined {
@@ -162,7 +167,7 @@ export class GingerVisualObject implements INodeVisual {
     set isolated(value: boolean) {
         if (this.isolationHidden === value) return;
         this.isolationHidden = value;
-        this.onFlagsChanged();
+        this.onFlagsChanged("isolated");
     }
 
     /// Surface instance flags: when ghosted the surface steps aside (`GHOST_FLAG`), while the edge instance still uses
@@ -184,7 +189,7 @@ export class GingerVisualObject implements INodeVisual {
     set ghostFaces(value: boolean) {
         if (this.isGhosted === value) return;
         this.isGhosted = value;
-        this.onFlagsChanged();
+        this.onFlagsChanged("ghost");
     }
 
     /// Session-level "on top": the sketch being edited must show through the entities occluding it.
@@ -198,17 +203,21 @@ export class GingerVisualObject implements INodeVisual {
     set onTop(value: boolean) {
         if (this.isOnTop === value) return;
         this.isOnTop = value;
-        this.onFlagsChanged();
+        this.onFlagsChanged("onTop");
     }
 
     get locked(): boolean {
         return this.isLocked;
     }
 
+    /// Lock is a display state, not a pick state: Three swaps the surface/edge materials for grey and
+    /// leaves the visual raycastable, and the engine paints the same grey from the flag bit in `flags`.
+    /// The bit is pushed incrementally through the binary flag batch, so locking every other visual in
+    /// a 50k-body document does not build one upload message per surface and edge.
     set locked(value: boolean) {
         if (this.isLocked === value) return;
         this.isLocked = value;
-        this.onFlagsChanged();
+        this.onFlagsChanged("locked");
     }
 
     get visible(): boolean {
@@ -222,7 +231,7 @@ export class GingerVisualObject implements INodeVisual {
     set visible(value: boolean) {
         if (this.contextVisible === value) return;
         this.contextVisible = value;
-        this.onFlagsChanged();
+        this.onFlagsChanged("visible");
     }
 
     get transform(): Matrix4 {

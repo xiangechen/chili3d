@@ -1485,15 +1485,72 @@ export class GingerVisualContext implements IVisualContext {
         this.flagChanges.clear();
         const changes: object[] = [];
         for (const visual of transforms) this.appendTransformChanges(changes, visual);
-        for (const visual of flags) this.appendFlagChanges(changes, visual);
-        if (changes.length === 0) return;
+        const payload = this.flagPayload(flags);
+        if (changes.length === 0 && payload.length === 0) return;
         try {
-            await renderer.updateInstances(JSON.stringify(changes));
+            // A frame that moves a node and also changes its display flags pays two engine calls
+            // (and two draws) instead of the merged `updateInstances` upload: the flag batch needs
+            // the binary entry to stay affordable when a whole edit session locks the document.
+            // Both operations are absolute, so a retry after a failure re-applies the same state.
+            if (changes.length > 0) await renderer.updateInstances(JSON.stringify(changes));
+            if (payload.length > 0) await this.applyFlagPayload(renderer, payload, flags);
         } catch (error) {
             for (const visual of transforms) this.transformChanges.add(visual);
             for (const visual of flags) this.flagChanges.add(visual);
             throw error;
         }
+    }
+
+    /// Instance flags as fixed `(index, flags)` u32 pairs. An edit session locks every other
+    /// visual in the document; the JSON path parsed 100k objects (~4 MB) for what the engine
+    /// applies as plain pairs, and the binary entry carries them in the same upload.
+    private flagPayload(visuals: readonly GingerVisualObject[]): Uint32Array {
+        let count = 0;
+        for (const visual of visuals) {
+            for (const entity of visual.entities) {
+                count += entity.surfaceInstanceIndexes.length + entity.lineInstanceIndexes.length;
+            }
+        }
+        const payload = new Uint32Array(count * 2);
+        let offset = 0;
+        for (const visual of visuals) {
+            for (const entity of visual.entities) {
+                for (const index of entity.surfaceInstanceIndexes) {
+                    payload[offset++] = index;
+                    // Same rule as `appendFlagChanges`: wireframe hides surface instances only.
+                    payload[offset++] = visual.surfaceFlags | (this.facesVisible ? 0 : HIDDEN_FLAG);
+                }
+                for (const index of entity.lineInstanceIndexes) {
+                    payload[offset++] = index;
+                    payload[offset++] = visual.flags;
+                }
+            }
+        }
+        return payload;
+    }
+
+    /// Send the flag batch through the engine's binary entry, falling back to the JSON change
+    /// list for a renderer that does not have it (older engine builds and test doubles).
+    private async applyFlagPayload(
+        renderer: WebModel,
+        payload: Uint32Array,
+        visuals: readonly GingerVisualObject[],
+    ): Promise<void> {
+        const binary = (
+            renderer as WebModel & {
+                updateInstanceFlagsBinary?: (payload: Uint8Array) => Promise<string>;
+            }
+        ).updateInstanceFlagsBinary;
+        if (typeof binary === "function") {
+            await binary.call(
+                renderer,
+                new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength),
+            );
+            return;
+        }
+        const changes: object[] = [];
+        for (const visual of visuals) this.appendFlagChanges(changes, visual);
+        await renderer.updateInstances(JSON.stringify(changes));
     }
 
     private appendTransformChanges(changes: object[], visual: GingerVisualObject): void {
@@ -1617,11 +1674,14 @@ export class GingerVisualContext implements IVisualContext {
             ) {
                 unsupported(`Node type ${node.constructor.name}`);
             }
-            const visual = new GingerVisualObject(node, () => {
+            const visual = new GingerVisualObject(node, (kind) => {
                 this.flagChanges.add(visual);
                 // Visibility/on-top/ghost changes affect the semi-transparent original geometry in the
-                // transient layer.
-                this.markTransientDirty();
+                // transient layer. `locked` only changes the instance flags the shader reads for the
+                // grey lock colour, so it skips the transient re-upload. The flags travel as a binary
+                // pair batch (`syncIncremental`), which keeps an edit session's whole-document lock
+                // affordable.
+                if (kind !== "locked") this.markTransientDirty();
             });
             // Nodes added during isolation are hidden by default (in Three they are not on the
             // Isolation layer).
