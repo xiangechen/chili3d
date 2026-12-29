@@ -263,6 +263,39 @@ function channelCrosses(ring: readonly Point2[], m: Point2, v: Point2, touch: Po
     return false;
 }
 
+/** Whether two signed values lie on strictly opposite sides of zero. */
+const oppositeSigns = (a: number, b: number) => (a > 0 && b < 0) || (a < 0 && b > 0);
+
+/** Whether `p` lies inside or on the axis-aligned box `[minX, maxX] × [minY, maxY]`. */
+const inBounds = (p: Point2, minX: number, maxX: number, minY: number, maxY: number) =>
+    p[0] >= minX && p[0] <= maxX && p[1] >= minY && p[1] <= maxY;
+
+/**
+ * Whether collinear segments `m`→`v` and `a`→`b` share any length, or share a single
+ * point away from `touch` — projected along `m`→`v`.
+ */
+function collinearSegmentsMeet(m: Point2, v: Point2, a: Point2, b: Point2, touch?: Point2): boolean {
+    const dx = v[0] - m[0];
+    const dy = v[1] - m[1];
+    const len2 = dx * dx + dy * dy;
+    const ta = (a[0] - m[0]) * dx + (a[1] - m[1]) * dy;
+    const tb = (b[0] - m[0]) * dx + (b[1] - m[1]) * dy;
+    const lo = Math.max(0, Math.min(ta, tb));
+    const hi = Math.min(len2, Math.max(ta, tb));
+    if (hi < lo) return false;
+    if (hi > lo) return true;
+    if (touch === undefined) return true;
+    if (samePoint(touch, v)) return hi !== len2;
+    return hi !== 0;
+}
+
+/** Whether endpoint `p` (with cross product `d` against `m`→`v`) lies on the channel away from `touch`. */
+function endpointBlocksChannel(p: Point2, d: number, m: Point2, v: Point2, touch?: Point2): boolean {
+    if (d !== 0) return false;
+    if (touch !== undefined && samePoint(p, touch)) return false;
+    return onSegment(p, m, v);
+}
+
 /**
  * Whether the segments `m`→`v` and `a`→`b` meet anywhere but at `touch`, an endpoint
  * of `m`→`v`: crossing interiors count, as does grazing a point of the other segment
@@ -273,34 +306,14 @@ function segmentsMeet(m: Point2, v: Point2, a: Point2, b: Point2, touch: Point2 
     const d2 = cross2(a, b, v);
     const d3 = cross2(m, v, a);
     const d4 = cross2(m, v, b);
-    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
-        return true;
-    }
-    const touches = (p: Point2) => touch !== undefined && samePoint(p, touch);
-    if (d3 === 0 && d4 === 0) {
-        // collinear: project on the channel; shared length blocks, a lone shared point away from `touch` too
-        const dx = v[0] - m[0];
-        const dy = v[1] - m[1];
-        const len2 = dx * dx + dy * dy;
-        const ta = (a[0] - m[0]) * dx + (a[1] - m[1]) * dy;
-        const tb = (b[0] - m[0]) * dx + (b[1] - m[1]) * dy;
-        const lo = Math.max(0, Math.min(ta, tb));
-        const hi = Math.min(len2, Math.max(ta, tb));
-        if (hi < lo) return false;
-        const touchT = touch === undefined ? -1 : samePoint(touch, v) ? len2 : 0;
-        return hi > lo || hi !== touchT;
-    }
-    if (d3 === 0 && !touches(a) && onSegment(a, m, v)) return true;
-    if (d4 === 0 && !touches(b) && onSegment(b, m, v)) return true;
-    return false;
+    if (oppositeSigns(d1, d2) && oppositeSigns(d3, d4)) return true;
+    if (d3 === 0 && d4 === 0) return collinearSegmentsMeet(m, v, a, b, touch);
+    return endpointBlocksChannel(a, d3, m, v, touch) || endpointBlocksChannel(b, d4, m, v, touch);
 }
 
 /** Whether `p` — known to sit on the line through `a` and `b` — lies between them. */
 const onSegment = (p: Point2, a: Point2, b: Point2) =>
-    p[0] >= Math.min(a[0], b[0]) &&
-    p[0] <= Math.max(a[0], b[0]) &&
-    p[1] >= Math.min(a[1], b[1]) &&
-    p[1] <= Math.max(a[1], b[1]);
+    inBounds(p, Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[1], b[1]));
 
 /** Whether `p` lies inside the triangle, boundary excluded. */
 function strictlyInside(p: Point2, a: Point2, b: Point2, c: Point2): boolean {
@@ -393,6 +406,14 @@ function earClip(polygon: Point2[]): Point2[] {
     return triangles;
 }
 
+/** Whether `p` coincides with one of the triangle's corners. */
+const isTriangleCorner = (p: Point2, a: Point2, b: Point2, c: Point2) =>
+    samePoint(p, a) || samePoint(p, b) || samePoint(p, c);
+
+/** Whether `p` lies on or inside the counter-clockwise ear triangle `a`–`b`–`c`. */
+const pointInOrOnTriangle = (p: Point2, a: Point2, b: Point2, c: Point2) =>
+    cross2(a, b, p) >= 0 && cross2(b, c, p) >= 0 && cross2(c, a, p) >= 0;
+
 /** Whether any live vertex falls on or inside the ear — its own corners excepted. */
 function vertexBlocks(
     polygon: readonly Point2[],
@@ -411,12 +432,9 @@ function vertexBlocks(
     for (let i = 0; i < polygon.length; i++) {
         if (!alive[i] || i === ia || i === ib || i === ic) continue;
         const p = polygon[i];
-        if (p[0] < minX || p[0] > maxX || p[1] < minY || p[1] > maxY) continue;
-        if (samePoint(p, a) || samePoint(p, b) || samePoint(p, c)) continue;
-        const d1 = cross2(a, b, p);
-        const d2 = cross2(b, c, p);
-        const d3 = cross2(c, a, p);
-        if (d1 >= 0 && d2 >= 0 && d3 >= 0) return true;
+        if (!inBounds(p, minX, maxX, minY, maxY)) continue;
+        if (isTriangleCorner(p, a, b, c)) continue;
+        if (pointInOrOnTriangle(p, a, b, c)) return true;
     }
     return false;
 }
